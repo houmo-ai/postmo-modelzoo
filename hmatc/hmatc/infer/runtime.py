@@ -47,8 +47,7 @@ def _same_tensor_buffer(left, right):
         return True
     if isinstance(left, np.ndarray) and isinstance(right, np.ndarray):
         return (
-            left.__array_interface__["data"][0]
-            == right.__array_interface__["data"][0]
+            left.__array_interface__["data"][0] == right.__array_interface__["data"][0]
             and left.shape == right.shape
             and left.strides == right.strides
         )
@@ -304,9 +303,7 @@ def _get_shared_hmonnx_types():
         from xhquant.xhonnxruntime.llm_hmonnx_loader import LLMHMONNXLoader
     except ModuleNotFoundError as exc:
         if exc.name and exc.name.startswith("xhquant"):
-            raise ImportError(
-                "shared HMONNX runtime requires XHQuantTool V2"
-            ) from exc
+            raise ImportError("shared HMONNX runtime requires XHQuantTool V2") from exc
         raise
     return LLMHMONNXLoader, HMONNXInferenceConfig, HMONNXInferenceV2
 
@@ -383,9 +380,7 @@ class WeightManager:
 
         _, config_type, inference_type = _get_shared_hmonnx_types()
         if key == group.paths["decode"] and group.layer_infos is None:
-            raise RuntimeError(
-                "prefill session must be created before decode session"
-            )
+            raise RuntimeError("prefill session must be created before decode session")
         config = config_type()
         config.enable_auto_offload = group.auto_offload
         config.enable_cuda_graph = group.cuda_graph
@@ -485,15 +480,20 @@ def _allocate_hmonnx_input(metadata, device, cache=False):
     if not _is_static_shape(shape):
         return None
 
+    if cache:
+        # Dummy inputs are externally owned buffers.  The caller must bind
+        # them explicitly with set_input/set_dev_input after load().
+        return None
+
     import torch
 
     dtype = getattr(metadata, "dtype")
-    value = torch.zeros(shape, dtype=dtype, device=device) if cache else torch.empty(
-        shape, dtype=dtype, device=device
-    )
-    if not cache:
-        return value
+    value = torch.empty(shape, dtype=dtype, device=device)
 
+    # Every input allocated by the compatibility runtime is externally
+    # bindable.  Use CacheTensor uniformly so callers do not need to know
+    # which graph inputs are consumed by HMONNX cache operators.  Inputs
+    # declared as dummy are handled above and remain unallocated.
     from xhquant.api import CacheTensor
 
     return CacheTensor(value)
@@ -559,8 +559,6 @@ class Module:
                 target_device,
                 cache=name in dummy_names,
             )
-            if value is None and name in dummy_names:
-                raise ValueError(f"dummy tensor {name!r} must have a static shape")
             if value is not None:
                 inputs[name] = value
         return inputs
@@ -639,10 +637,6 @@ class Module:
     def set_input(self, name, value):
         self._check_input_name(name)
         unwrapped = self._unwrap_input(value)
-        if _is_backend_cache_tensor(unwrapped):
-            raise TypeError(
-                f"input {name!r} uses CacheTensor through the ordinary input API"
-            )
         self.inputs[name] = unwrapped
         return self
 
@@ -652,12 +646,6 @@ class Module:
             value = value.value
         if not hasattr(value, "shape"):
             raise TypeError("device input must expose a tensor shape")
-        if _is_backend_cache_tensor(value) and name not in self.option.dummy_tensor_names:
-            raise TypeError(
-                f"input {name!r} uses CacheTensor without being declared as dummy"
-            )
-        if name in self.option.dummy_tensor_names and not _is_backend_cache_tensor(value):
-            raise TypeError(f"dummy input {name!r} requires a CacheTensor")
         self.inputs[name] = value
         return self
 
