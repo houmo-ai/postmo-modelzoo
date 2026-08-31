@@ -415,7 +415,6 @@ class Xh2Exec(BaseExec):
             work_dir=self.build_output_dir,
             one_img_multi_roi=self.roi_num > 1,
             j=self.build_parallel_jobs,
-            cpp_backend=self.cpp_backend,
             custom_msg=json.dumps(self.custom_msg, ensure_ascii=False),
             dump_compiled_mlir=self.dump_compiled_mlir,
             skip_check=True,
@@ -1199,9 +1198,7 @@ class Xh2Exec(BaseExec):
 
         global_metrics = Xh2Exec._calculate_global_error_metrics(aggregate)
         average_cosine = float(np.mean(valid_cosines))
-        Xh2Exec._add_output_metrics_row(
-            table, "GLOBAL", average_cosine, global_metrics
-        )
+        Xh2Exec._add_output_metrics_row(table, "GLOBAL", average_cosine, global_metrics)
         logger.info(
             f"\n{table}\n"
             "MAE=mean absolute error; Max abs=maximum absolute error; "
@@ -1410,7 +1407,6 @@ class Xh2Exec(BaseExec):
         subgraph_repeat_hint=None,
         all_logits=False,
         work_dir=None,
-        cpp_backend="v2",
         target="xh2",
         **kwargs,
     ):
@@ -1513,7 +1509,6 @@ class Xh2Exec(BaseExec):
             "enable_common_subgraph": enable_common_subgraph,
             "subgraph_repeat_hint": subgraph_repeat_hint,
             "skip_mlir_compile": skip_mlir_compile,
-            "cpp_backend": cpp_backend,
             "opt_level": opt_level,
             "is_prefill": is_prefill,
         }
@@ -1546,7 +1541,6 @@ class Xh2Exec(BaseExec):
             enable_xh2_stable_output=enable_xh2_stable_output,
             enable_common_subgraph=enable_common_subgraph,
             flash_attention=flash_attn,
-            cpp_backend=cpp_backend,
             j=parallel_jobs,
             custom_msg=json.dumps(custom_msg, ensure_ascii=False),
             skip_check=True,

@@ -201,17 +201,19 @@ class XH2LmRunner(object):
     def __init__(self, cfg: dict):
         target = cfg.get("target") or os.environ.get("HOUMO_TARGET", "xh2")
         self.target = target
-        save_dir = (
-            os.environ.get("HMATC_SAVE_DIR")
-            or cfg.get("save_dir")
-            or "./output"
-        )
+        save_dir = os.environ.get("HMATC_SAVE_DIR") or cfg.get("save_dir") or "./output"
         if not isinstance(save_dir, str) or not save_dir.strip():
             logger.fatal("save_dir must be a non-empty string")
         self.save_dir = os.path.join(save_dir, target)
+        self.build_input_dir = os.environ.get("HMATC_BUILD_INPUT_DIR") or os.path.join(
+            self.save_dir, "hmquant"
+        )
         self.build_output_dir = (
             os.environ.get("HMATC_BUILD_OUTPUT_DIR") or self.save_dir
         )
+        self.quant_output_dir = os.environ.get(
+            "HMATC_QUANT_OUTPUT_DIR"
+        ) or os.path.join(self.save_dir, "hmquant")
         os.makedirs(self.save_dir, exist_ok=True)
         self.model_cfg = cfg.get("model")
         if not isinstance(self.model_cfg, dict):
@@ -227,14 +229,27 @@ class XH2LmRunner(object):
             logger.fatal("model.model_size must be a non-empty string")
         self.model_size = self.model_size.strip()
 
-        self.model_dir = self.model_cfg.get("model_dir")
+        quant_input_dir = os.environ.get("HMATC_QUANT_INPUT_DIR")
+        self.model_dir = quant_input_dir or self.model_cfg.get("model_dir")
+        self.model_type = (
+            None if quant_input_dir else self.model_cfg.get("model_type")
+        )
+        self.quant_cfg = cfg.get("quant")
+        self.build_cfg = cfg.get("build")
+        self.build_components_cfg = {}
+        self._quant_config_validated = False
+        self._build_config_validated = False
+
+    def validate_quant_config(self):
+        if self._quant_config_validated:
+            return
+
         if not isinstance(self.model_dir, str) or not self.model_dir.strip():
             logger.fatal("model.model_dir must be a non-empty string")
         self.model_dir = os.path.abspath(os.path.expanduser(self.model_dir))
         if not os.path.isdir(self.model_dir):
             logger.fatal(f"Model directory does not exist: {self.model_dir}")
 
-        self.model_type = self.model_cfg.get("model_type")
         if self.model_type is None:
             self.model_type = self.get_model_type(self.model_dir)
             if self.model_type is None:
@@ -248,14 +263,24 @@ class XH2LmRunner(object):
                 f"got {self.model_type!r}"
             )
 
-        quant_cfg = cfg.get("quant")
+        quant_cfg = self.quant_cfg
         if quant_cfg is None:
             quant_cfg = {}
         if not isinstance(quant_cfg, dict):
             logger.fatal("quant must be a mapping")
         self.quant_cfg = quant_cfg
+        if (
+            not isinstance(self.quant_output_dir, str)
+            or not self.quant_output_dir.strip()
+        ):
+            logger.fatal("HMATC_QUANT_OUTPUT_DIR must be a non-empty string")
+        self._quant_config_validated = True
 
-        build_cfg = cfg.get("build")
+    def validate_build_config(self):
+        if self._build_config_validated:
+            return
+
+        build_cfg = self.build_cfg
         if build_cfg is None:
             build_cfg = {}
         if not isinstance(build_cfg, dict):
@@ -273,8 +298,11 @@ class XH2LmRunner(object):
             if not isinstance(component_cfg, dict):
                 logger.fatal(f"build.components.{component_name} must be a mapping")
         self.build_components_cfg = components_cfg
+        self._build_config_validated = True
 
     def quant(self, device=None):
+        self.validate_quant_config()
+        self.validate_quant_output_dir()
         # get() with a default intentionally distinguishes an omitted method
         # (GPTQ) from an explicit YAML null (export only for raw models).
         requested_method = self.quant_cfg.get("method", "gptq")
@@ -305,7 +333,7 @@ class XH2LmRunner(object):
             f"method={requested_method!r}, "
             f"speculative_decode={speculative_decode!r}, "
             f"attention={attention!r}, input={self.model_dir!r}, "
-            f"output={self.save_dir!r}"
+            f"output={self.quant_output_dir!r}"
         )
 
         try:
@@ -426,8 +454,8 @@ class XH2LmRunner(object):
             device=device,
             config_overrides=runtime_overrides,
         )
-        export_dir = os.path.join(self.save_dir, "hmquant", "export")
-        shutil.rmtree(os.path.dirname(export_dir), ignore_errors=True)
+        export_dir = os.path.join(self.quant_output_dir, "export")
+        shutil.rmtree(self.quant_output_dir, ignore_errors=True)
         export_result = workflow.export(
             quant_result=quant_result,
             output_dir=export_dir,
@@ -440,6 +468,29 @@ class XH2LmRunner(object):
             f"config={export_result.config_file!r}"
         )
         return export_result
+
+    def validate_quant_output_dir(self):
+        output_dir = os.path.abspath(os.path.expanduser(self.quant_output_dir))
+        model_dir = os.path.abspath(self.model_dir)
+        save_dir = os.path.abspath(self.save_dir)
+        try:
+            model_common_path = os.path.commonpath((output_dir, model_dir))
+            save_common_path = os.path.commonpath((output_dir, save_dir))
+        except ValueError:
+            model_common_path = None
+            save_common_path = None
+
+        if model_common_path == output_dir:
+            logger.fatal(
+                "HMATC_QUANT_OUTPUT_DIR must not be the quantization input "
+                f"directory or one of its parents: {output_dir}"
+            )
+        if save_common_path == output_dir:
+            logger.fatal(
+                "HMATC_QUANT_OUTPUT_DIR must not be the save directory or one "
+                f"of its parents: {output_dir}"
+            )
+        self.quant_output_dir = output_dir
 
     def move_export_artifacts(self, export_result, export_dir):
         export_dir = os.path.abspath(export_dir)
@@ -834,7 +885,8 @@ class XH2LmRunner(object):
         )
 
     def discover_build_components(self):
-        hmquant_dir = os.path.join(self.save_dir, "hmquant")
+        self.validate_build_config()
+        hmquant_dir = self.build_input_dir
         if not os.path.isdir(hmquant_dir):
             logger.fatal(
                 f"HMQuant directory does not exist: {hmquant_dir}; "
@@ -1148,6 +1200,7 @@ class XH2LmRunner(object):
         return effective
 
     def build(self):
+        self.validate_build_config()
         try:
             from .exec.xh2_exec import Xh2Exec
         except ImportError as exc:
@@ -1156,7 +1209,7 @@ class XH2LmRunner(object):
             )
 
         os.makedirs(self.build_output_dir, exist_ok=True)
-        hmquant_dir = os.path.join(self.save_dir, "hmquant")
+        hmquant_dir = self.build_input_dir
         logger.info(
             f"Build stage started: model={self.model_name!r}, "
             f"size={self.model_size!r}, target={self.target!r}, "
@@ -1292,8 +1345,7 @@ def lm_main(args, cfg):
     logger.info(
         f"Large-model task selected: command={command!r}, "
         f"target={runner.target!r}, model={runner.model_name!r}, "
-        f"size={runner.model_size!r}, model_type={runner.model_type!r}, "
-        f"output={runner.save_dir!r}"
+        f"size={runner.model_size!r}, output={runner.save_dir!r}"
     )
     if command == "quant":
         runner.quant()
