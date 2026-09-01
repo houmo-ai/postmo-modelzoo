@@ -110,6 +110,13 @@ HMATC 是公共工具。评审其 CLI、配置或执行行为变化时，必须�
 - 大模型 README：`large-model-readme-generation`
 - 单文件 Python Demo 迁移到 Demo/Engine/Process/Module：`houmo-python-engine-support`
 
+以下变更同时使用 `imodelzoo-postmo_engine-review`：
+
+- `utils/python/postmo_engine/**`
+- 直接修改 `postmo_engine` 的 `examples/**` 生产入口、Engine/Process/Module/Backend/Perf 集成或其直接耦合文档的变更。
+
+该专项 skill 继承 `imodelzoo-code-review` 的通用规则，并对 PostMo Engine 的职责边界、Prefill/Decode 循环归属、`context_length` 所有权和 Perf 打点 contract 执行 P0 规则。
+
 辅助 skill 不替代 `imodelzoo-code-review` 和所属子系统的专项 review skill。
 
 ## 未命中专项路由的变更

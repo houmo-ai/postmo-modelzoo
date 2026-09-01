@@ -1,0 +1,63 @@
+# PostMo Engine Review Rules
+
+本文件是 `imodelzoo-postmo_engine-review` 的核对表。它固化 PostMo Engine 的稳定
+分层职责和 Perf contract。Qwen3.5 Text-only 仅作为当前参考实现；新增模型或模态时，
+应沿对应 `examples/**` 入口识别具体类和阶段，不得机械要求使用 Qwen3.5 类名或拓扑。
+
+## 当前 Text-only LLM 参考锚点
+
+| Layer | Current responsibility | Hard prohibition |
+|---|---|---|
+| `Qwen35Engine` | 请求编排、一次逻辑 Prefill、Decode 外循环、采样、停止和流式输出 | Chunk loop、Runtime API、写 `context_length`、接触 TCIM/Tensor |
+| `Qwen35Process` | Chat Template、Tokenize、CPU Embedding、逻辑 Position/Mask、输出解析、文本增量 | 真实 Cache 长度、Runtime Chunk、Cache binding、Runtime execution |
+| `Qwen35Module` | 图加载、Cache/session、Prefill Chunk Loop、Padding/Mask/Length、单步 Decode、`context_length` | EOS/max token/streaming/完整 Decode loop |
+| `TcimBackend` | Load、Host input、Run+Sync、Output，以及 Tensor/Cache Runtime primitives | Token、EOS、Sampling、Prefill/Decode 语义、请求调度、`context_length` |
+
+## 必查源码证据
+
+先枚举 `utils/python/postmo_engine/examples/**` 中本次变更直接影响的生产入口，按每个
+入口的 import、构造和调用关系确定具体 Engine、Process、Module 与 Backend。下面的
+Qwen3.5 路径只用于当前 Text-only LLM 的参考，不是未来入口白名单：
+
+- Engine 的一次逻辑 Prefill：`engine/qwen35_engine.py` 中 `module.prefill(...)` 的调用点。
+- Engine 的 Decode 外循环：`engine/qwen35_engine.py` 中围绕 `module.decode(...)` 的 `while` 或等价控制流。
+- Module 的 Prefill Chunk Loop：`module/qwen35_module.py` 中根据 `prefill_length` 计算和遍历 Chunk 的代码。
+- Module 的状态提交：Prefill 成功后和 Decode 成功后的 `context_length` 写入。
+- Processor 的完整逻辑输入：`process/qwen35_process.py` 中不包含 Chunk/runtime context 的 Prefill 构造。
+- Backend 的 Runtime boundary：`backend/base.py` 和 `backend/tcim_backend.py` 中 load/set/run+sync/get 的计时与调用顺序。
+- 当前 Text-only LLM 参考入口：`examples/qwen35_text_generate.py`。
+
+## P0 触发矩阵
+
+| 违规 | 典型静态证据 | 影响 |
+|---|---|---|
+| Engine 切 Prefill Chunk | Engine 出现按 `prefill_length`/Chunk index 遍历并多次调用 Runtime 或 Chunk API | Engine 与模型图细节耦合，逻辑 Prefill 语义被拆散 |
+| Process 维护真实上下文 | Process 写入 `context_length`、Cache length 或 Session offset | Processor 与设备 Cache 状态形成第二真值 |
+| Module 控制完整 Decode | Module 内出现 EOS/max-token/token sampling 外循环 | Module 不能回到 Process 构造下一轮 Embedding，层职责反转 |
+| Engine 写 Module 状态 | Engine 对 `context_length` 或设备 session state 赋值/递增 | 请求状态与设备状态失配 |
+| Backend 承担模型语义 | Backend 判断 EOS、Token、Prefill/Decode 或 Sampling | Runtime adapter 与模型/任务语义耦合 |
+| Runtime scope 越界 | Scope 把 CPU prep/normalize 算入，或 `run` 漏掉 sync | 指标口径错误，Perf 数据不可比较 |
+| Scope 名称不合约 | 使用未定义 root、动态路径或不稳定 synonym | 下游报告无法稳定分类 |
+| Timing 配对错误 | 非连续生命周期使用 path string 配对、异常路径泄漏 open span | E2E/TTFT 样本错误或状态污染 |
+| Count 伪造 | 手工把 token/chunk/request 数写成 timing count | 性能报告统计含义错误 |
+
+以上问题均为 `[P0]`，不按影响范围降级。
+
+## 允许的层间关系
+
+- Module 可以调用 Backend 的 Tensor bind/zero/copy/clone 原语；这是 Runtime primitive，不等于 Backend 拥有 Cache 语义。
+- Engine 可以读取 `module.remaining_context` 或 `module.context_length` 做停止判断；只能读，不能写。
+- Process 可以生成 request-relative positions；Module 负责叠加当前真实 `context_length` 并生成 Runtime-specific position/length。
+- Engine 可以使用 `PerfTracker` 记录请求级 E2E/TTFT；Backend public API 负责 Runtime operation timing。
+- `tests/unit/` 可以使用 Fake Process/Module/Backend 验证调用次数和 contract；这不改变生产链路的职责归属。
+- 新模型可以增加新的 `examples/**` 入口、具体 Engine/Process/Module 类和模型阶段；只要遵守稳定分层职责和对应模型已声明的阶段 contract，就不因名称或拓扑不同形成 finding。
+
+## 误报排除
+
+不要仅因为以下情况报告 finding：
+
+- `backend/` 有 Tensor handle 或 Cache binding primitive。
+- 测试没有替代真实设备验证，除非本次变更已经静态引入 contract 错误。
+- 历史设计文档或 `docs/*.mmd` 描述未来 VLM/ASR/TTS/LALM 能力，且本次变更未把它们宣称为当前实现。
+- Module 内部有一次 Decode 的 `set/run/get` 调用；硬规则是 Module 只能执行单步，而不是禁止底层 Runtime 调用。
+- 纯 scope 名称风格偏好，若名称符合已声明的 PostMo 命名 contract 且没有消费者错误。
