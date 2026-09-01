@@ -14,6 +14,8 @@ postmo_perf -> Qwen35Process -> Qwen35Module -> TcimBackend -> TCIM Lite
 
 ## 配置
 
+输入配置仅支持 YAML。YAML 支持注释，便于在性能 Case 中保留测试说明、环境备注和人工标注；JSON 不支持注释，因此不作为配置格式。
+
 单 Case：
 
 ```yaml
@@ -100,7 +102,7 @@ python cli.py path/to/perf.yaml
 `python -m tools.postmo_perf` 依赖当前 Python 搜索路径包含仓库根目录，因此不能直接在
 `tools/postmo_perf` 目录中运行；该场景请使用 `python cli.py`。
 
-工具会打印每个 Case 的 Average 摘要。设置 `dump_file` 后，同一个 YAML 文件使用与 C++
+`dump_file` 和 `--dump-file` 仅支持 YAML 输出，不会根据扩展名切换为 JSON。工具会打印每个 Case 的 Average 摘要。设置 `dump_file` 后，同一个 YAML 文件使用与 C++
 `tools/llm_perf` 一致的 `PerfMetrics` Schema 保存所有 Case 的正式平均结果，不写入 Warmup
 或逐 Loop 明细：
 
@@ -128,7 +130,7 @@ Host/Device Monitor 和 ModelLoadMemory 字段保留但值为空。
 ## 指标
 
 - Runtime Operation：Prefill/Decode 的 Load、SetInput、Run+Sync 和 GetOutput。
-- Stage：`postmo.prefill`、`postmo.decode`、`postmo.e2e`。
+- Stage：`llm.prefill`、`llm.decode`、`llm.e2e`。
 - 派生指标：Prefill TPS、Prefill Runtime TPS、Decode TPS、Decode Runtime TPS、TTFT、
   TPOT 和 E2E TPS。
 - Prefill Chunk Count：`llm.prefill.run.count`。

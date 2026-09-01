@@ -84,9 +84,9 @@ def average_reports(reports: list[PerfReport]) -> PerfReport:
     aggregate.derived = derive_metrics(aggregate)
     aggregate.speeds = derive_speeds(aggregate)
     llm = aggregate.derived.setdefault("llm", {})
-    prefill = aggregate.scopes.get("postmo.prefill")
-    decode = aggregate.scopes.get("postmo.decode")
-    e2e = aggregate.scopes.get("postmo.e2e")
+    prefill = aggregate.scopes.get("llm.prefill")
+    decode = aggregate.scopes.get("llm.decode")
+    e2e = aggregate.scopes.get("llm.e2e")
     input_tokens = aggregate.metrics.get("llm", {}).get("input_tokens")
     decode_tokens = aggregate.metrics.get("llm", {}).get("decode_tokens")
     if prefill and prefill.avg_ms > 0 and input_tokens:

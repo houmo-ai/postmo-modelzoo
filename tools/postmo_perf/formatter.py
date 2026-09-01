@@ -64,12 +64,10 @@ def _runtime_lines(report) -> list[str]:
 def _stage_lines(report) -> list[str]:
     rows = []
     for path in (
-        "postmo.prefill",
-        "postmo.decode",
-        "postmo.e2e",
         "llm.load",
         "llm.prefill",
         "llm.decode",
+        "llm.e2e",
     ):
         stats = report.scopes.get(path)
         if stats is not None:

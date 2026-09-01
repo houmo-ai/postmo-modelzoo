@@ -71,9 +71,9 @@ def _build_perf_settings(result: CaseResult) -> dict[str, Any]:
 
 
 def _build_perf_results(result: CaseResult) -> dict[str, Any]:
-    prefill_ms = _scope_ms(result, "postmo.prefill", per_loop=True)
-    decode_ms = _scope_ms(result, "postmo.decode", per_loop=True)
-    e2e_ms = _scope_ms(result, "postmo.e2e", per_loop=True)
+    prefill_ms = _scope_ms(result, "llm.prefill", per_loop=True)
+    decode_ms = _scope_ms(result, "llm.decode", per_loop=True)
+    e2e_ms = _scope_ms(result, "llm.e2e", per_loop=True)
     prefill_infer_ms = _scope_ms(result, "llm.prefill.run", per_loop=True)
     decode_infer_ms = _scope_ms(result, "llm.decode.run", per_loop=True)
     e2e_seconds = e2e_ms / 1000.0

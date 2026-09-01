@@ -117,8 +117,8 @@ class PerfRunner:
         prefill_inputs = self.process.build_prefill_inputs_from_token_ids(self.input_ids)
         if progress is not None:
             progress.phase(f"{label} | Prefill chunks")
-        with self.perf.scope("postmo.e2e"):
-            with self.perf.scope("postmo.prefill"):
+        with self.perf.scope("llm.e2e"):
+            with self.perf.scope("llm.prefill"):
                 if progress is None:
                     self.module.prefill(prefill_inputs)
                 else:
@@ -129,7 +129,7 @@ class PerfRunner:
             if progress is not None:
                 progress.phase(f"{label} | Decode")
                 progress.reset_total(self.case.output_tokens)
-            with self.perf.scope("postmo.decode"):
+            with self.perf.scope("llm.decode"):
                 for index, token_id in enumerate(self.decode_ids, start=1):
                     self.module.decode(self.process.build_decode_inputs(int(token_id)))
                     if progress is not None:
