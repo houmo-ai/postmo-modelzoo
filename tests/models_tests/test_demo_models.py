@@ -179,6 +179,15 @@ def test_embedding_gte_demo(setup_logging) -> None:
     _demo_func("gte", setup_logging)
 
 
+@pytest.mark.laguna_s_2dot1
+@pytest.mark.ndevice_2
+@pytest.mark.dev_mem_96g
+@pytest.mark.demo
+def test_llm_laguna_s_2dot1_demo(setup_logging) -> None:
+    """test_llm_laguna_s_2dot1_demo"""
+    _demo_func("laguna-s-2.1", setup_logging)
+
+
 @pytest.mark.lprnet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
