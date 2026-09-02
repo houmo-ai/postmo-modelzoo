@@ -51,7 +51,7 @@ class PerfRunner:
         if process is not None:
             self.perf = getattr(module, "perf", None) or PerfTracker.create(
                 enabled=True,
-                aggregate_parents=True,
+                aggregate_parents=False,
             )
             self.backend = backend
             self.process, self.module = process, module
@@ -59,11 +59,11 @@ class PerfRunner:
             self.perf = (
                 backend.perf
                 if backend is not None
-                else PerfTracker.create(enabled=True, aggregate_parents=True)
+                else PerfTracker.create(enabled=True, aggregate_parents=False)
             )
             self.backend = backend if backend is not None else TcimBackend(perf=self.perf)
             self.process, self.module = self._create_model(case.model_dir)
-        self.perf.aggregate_parents = True
+        self.perf.aggregate_parents = False
         self.initialization_report = self.perf.summary()
         self.perf.reset()
         if case.input_tokens + case.output_tokens > self.module.context_max_length:

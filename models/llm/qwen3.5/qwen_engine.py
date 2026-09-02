@@ -1,8 +1,8 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen3_5.py
+# File: qwen_engine.py
 # Description:
-#   Qwen3.5 inference Engine implementation.
+#   Qwen3.5 text and vision request orchestration, sampling, and streaming.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,211 +18,386 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from houmo_engine import HoumoEngine
-from houmo_engine.core.types import GenerationState, Stage
-from houmo_engine.perf import PerfTracker
-from houmo_engine.sampling import GreedySampler, GreedySamplingParams
+"""Qwen3.5 text and vision Engine: request loop, sampling, and streaming."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+from postmo_engine.backend import TcimBackend
+from postmo_engine.core import (
+    CapabilityAccess,
+    EngineCapabilities,
+    EngineRequest,
+    OutputChunk,
+    PostMoEngine,
+    RequestResult,
+    StopReason,
+)
 from qwen_module import Qwen35Module
+from postmo_engine.perf import PerfTracker
 from qwen_process import Qwen35Process
+from qwen_types import Qwen35Request
+from postmo_engine.sampling import GreedySampler, GreedySamplingParams
 
-E2E_METRIC = "llm.e2e"
-TTFT_METRIC = "llm.ttft"
+_LLM_E2E_SCOPE = "llm.e2e"
+_LLM_TTFT_SCOPE = "llm.ttft"
+_LLM_PREFILL_SCOPE = "llm.prefill"
+_LLM_DECODE_SCOPE = "llm.decode"
 
-
-class Qwen35Engine(HoumoEngine):
-    """Qwen3.5 inference orchestration over process and module layers."""
+class Qwen35Engine(PostMoEngine):
+    """Orchestrate one Qwen3.5 text request without owning Runtime tensors."""
 
     def __init__(
         self,
-        prefill_path,
-        decode_path,
-        embedding_path,
-        tokenizer_path,
+        process: Qwen35Process,
+        module: Qwen35Module,
         *,
-        vision_paths,
-        lora_path=None,
-        ndevice: int = 1,
-        batch: int = 1,
+        sampler: GreedySampler | None = None,
+        sampling_params: GreedySamplingParams | None = None,
         vision_min_pixels: int = 65536,
         num_position_embeddings: int = 2304,
         visual_rope_cache_length: int = 3072,
         patch_size: int = 16,
+        lora_path: str | Path | None = None,
+        ndevice: int = 1,
+        perf: PerfTracker | None = None,
+    ) -> None:
+        self.process = process
+        self.module = module
+        self._vision_config = (
+            vision_min_pixels,
+            num_position_embeddings,
+            visual_rope_cache_length,
+            patch_size,
+        )
+        self._lora_path = lora_path
+        self._ndevice = ndevice
+        self.sampler = sampler or GreedySampler(sampling_params)
+        if perf is not None:
+            self.perf = perf
+        elif getattr(module, "perf", None) is not None:
+            self.perf = module.perf
+        else:
+            self.perf = PerfTracker.create(enabled=False)
+        self.last_result: RequestResult | None = None
+
+    @classmethod
+    def from_model_dir(
+        cls,
+        model_dir: str | Path,
+        *,
+        model_name: str | None = None,
+        model_size: str | None = None,
+        ndevice: int = 1,
+        batch: int = 1,
         sampling_params: GreedySamplingParams | None = None,
-        perf: bool = False,
-    ):
-        super().__init__(batch=batch)
-        if self.batch != 1:
+        vision_paths: dict[int, str] | None = None,
+        vision_min_pixels: int = 65536,
+        num_position_embeddings: int = 2304,
+        visual_rope_cache_length: int = 3072,
+        patch_size: int = 16,
+        lora_path: str | Path | None = None,
+        prefill_path: str | Path | None = None,
+        decode_path: str | Path | None = None,
+        tokenizer_path: str | Path | None = None,
+        embedding_path: str | Path | None = None,
+        perf: bool | PerfTracker = False,
+        aggregate_parents: bool = False,
+    ) -> "Qwen35Engine":
+        root = Path(model_dir)
+        uses_model_dir = any(
+            path is None
+            for path in (
+                prefill_path,
+                decode_path,
+                tokenizer_path,
+                embedding_path,
+            )
+        )
+        if uses_model_dir and not root.is_dir():
+            raise FileNotFoundError(f"model directory does not exist: {root}")
+        tracker = (
+            perf
+            if isinstance(perf, PerfTracker)
+            else PerfTracker.create(
+                enabled=bool(perf),
+                aggregate_parents=aggregate_parents,
+            )
+        )
+        backend = TcimBackend(perf=tracker)
+        if isinstance(ndevice, bool) or not isinstance(ndevice, int) or ndevice <= 0:
+            raise ValueError("ndevice must be a positive integer")
+        if isinstance(batch, bool) or not isinstance(batch, int) or batch != 1:
             raise ValueError("Qwen35Engine only supports batch=1")
-        self.perf = PerfTracker.create(perf)
-        self.sampler = GreedySampler(sampling_params)
-        self.module = Qwen35Module(
+        prefix = ""
+        if model_name is not None or model_size is not None:
+            if not model_name or not model_size:
+                raise ValueError("model_name and model_size must be provided together")
+            prefix = f"{model_name}-{model_size}_"
+        suffixes = (".hmms", ".hmm") if ndevice > 1 else (".hmm",)
+        if prefill_path is None:
+            prefill_models = tuple(
+                path for suffix in suffixes for path in root.glob(f"{prefix}prefill{suffix}")
+            )
+            if len(prefill_models) != 1:
+                raise ValueError("model directory must contain one Prefill HMM")
+            prefill_path = prefill_models[0]
+        if decode_path is None:
+            decode_models = tuple(
+                path for suffix in suffixes for path in root.glob(f"{prefix}decode{suffix}")
+            )
+            if len(decode_models) != 1:
+                raise ValueError("model directory must contain one Decode HMM")
+            decode_path = decode_models[0]
+        tokenizer = Path(tokenizer_path) if tokenizer_path is not None else root / "hmquant" / "hf_config"
+        embedding = Path(embedding_path) if embedding_path is not None else root / "hmquant" / "quant_embedding.pt"
+        module = Qwen35Module(
+            backend,
             prefill_path,
             decode_path,
+            perf=tracker,
             vision_paths=vision_paths,
             vision_min_pixels=vision_min_pixels,
             num_position_embeddings=num_position_embeddings,
             visual_rope_cache_length=visual_rope_cache_length,
+            patch_size=patch_size,
             lora_path=lora_path,
             ndevice=ndevice,
-            perf=self.perf,
         )
-        self.process = Qwen35Process(
-            tokenizer_path,
-            embedding_path,
-            self.module.embedding_size,
+        process = Qwen35Process(
+            tokenizer,
+            embedding,
+            module.embedding_size,
             vision_min_pixels=vision_min_pixels,
-            vision_max_pixels=self.module.vision_patch_capacity * patch_size**2,
+            vision_max_pixels=module.vision_patch_capacity * patch_size**2 if module.vision_models else 1536 * 32 * 32,
             patch_size=patch_size,
-            perf=self.perf,
         )
-        eos = self.process.tokenizer.eos_token_id
-        self.stop_token_ids = set(eos if isinstance(eos, list) else [eos])
-        self.state = GenerationState()
+        return cls(
+            process,
+            module,
+            sampling_params=sampling_params,
+            vision_min_pixels=vision_min_pixels,
+            num_position_embeddings=num_position_embeddings,
+            visual_rope_cache_length=visual_rope_cache_length,
+            patch_size=patch_size,
+            lora_path=lora_path,
+            ndevice=ndevice,
+            perf=tracker,
+        )
 
     @property
-    def context_length(self) -> int:
-        return self.state.context_length
-
-    @property
-    def context_max_length(self) -> int:
-        return self.module.context_max_length
-
-    @property
-    def prefill_length(self) -> int:
-        return self.module.prefill_length
-
-    @property
-    def embedding_size(self) -> int:
-        return self.module.embedding_size
-
-    @property
-    def tokenizer(self):
-        return self.process.tokenizer
+    def capabilities(self) -> EngineCapabilities:
+        vision = bool(getattr(self.module, "vision_models", ()))
+        return EngineCapabilities(
+            features={
+                "text": CapabilityAccess.AVAILABLE,
+                "chunked_prefill": CapabilityAccess.AVAILABLE,
+                "greedy_sampling": CapabilityAccess.AVAILABLE,
+                "vision": (
+                    CapabilityAccess.AVAILABLE
+                    if vision
+                    else CapabilityAccess.BLOCKED
+                ),
+                "prefix_cache": CapabilityAccess.BLOCKED,
+                "keep_history": CapabilityAccess.AVAILABLE,
+                "random_sampling": CapabilityAccess.PLANNED,
+                "continuous_batching": CapabilityAccess.PLANNED,
+                "paged_attention": CapabilityAccess.BLOCKED,
+            },
+            reasons={
+                "vision": "no Qwen3.5 Vision graphs are loaded",
+                "prefix_cache": "use Qwen35PrefixCachingEngine for Prefix Cache",
+                "random_sampling": "only greedy sampling is supported",
+                "continuous_batching": "only batch-1 sequential requests are supported",
+                "paged_attention": "PagedAttention is not supported by the compiled graph",
+            },
+        )
 
     def clear_session(self) -> None:
-        self.state = GenerationState()
         self.module.clear_session()
 
-    def _vision(self, request) -> None:
-        if not request.uses_vision:
-            return
-        with self.perf.scope("llm.vision"):
-            outputs = self.module.run_vision(
-                request.vision_values,
-                request.image_grid_thw,
-            )
-            self.process.merge_vision(request, outputs, self.state)
-
-    def _prefill(self, request):
-        with self.perf.scope("llm.prefill"):
-            input_length = int(request.input_ids.shape[1])
-            if self.state.context_length + input_length >= self.context_max_length:
-                raise ValueError("input exceeds model context length")
-            logits = None
-            for start in range(0, input_length, self.prefill_length):
-                inputs = self.process.prepare_prefill_chunk(
-                    request,
-                    self.state,
-                    start,
-                    self.prefill_length,
-                    self.embedding_size,
-                )
-                self.module.set_input(Stage.PREFILL, inputs)
-                self.module.run(Stage.PREFILL)
-                logits = self.module.get_output(Stage.PREFILL).tensors[0]
-            token = self.sampler.sample(logits)
-        self.state.context_length += input_length
-        return token, input_length
-
-    def _decode(self, token: int) -> int:
-        with self.perf.scope("llm.decode"):
-            inputs = self.process.prepare_decode(token, self.state)
-            self.module.set_input(Stage.DECODE, inputs)
-            self.module.run(Stage.DECODE)
-            logits = self.module.get_output(Stage.DECODE).tensors[0]
-            token = self.sampler.sample(logits, previous_tokens=self.state.generated_ids)
-        self.state.context_length += 1
-        return token
-
-    def _emit(self, text: str):
-        if not text:
-            return
-        self.perf.end(E2E_METRIC)
-        try:
-            yield text
-        finally:
-            self.perf.start(E2E_METRIC)
-
-    def _decode_until_stop(self, token: int, max_new_tokens: int | None, counters: dict[str, int]):
-        while token not in self.stop_token_ids:
-            if max_new_tokens is not None and len(self.state.generated_ids) >= max_new_tokens:
-                break
-            if self.state.context_length >= self.context_max_length:
-                break
-            token = self._decode(token)
-            counters["decode_tokens"] += 1
-            if token in self.stop_token_ids:
-                break
-            self.state.generated_ids.append(token)
-            yield from self._emit(self.process.postprocess(self.state))
-
-    def generate(
-        self,
-        prompt: str,
-        *,
-        images=None,
-        sampling_params: GreedySamplingParams | None = None,
-        max_new_tokens: int | None = None,
-        keep_history: bool = False,
-        system_prompt: str | None = None,
-        **kwargs,
-    ):
-        del kwargs
-        if not prompt:
-            raise ValueError("prompt must not be empty")
-        if max_new_tokens is not None and max_new_tokens <= 0:
-            raise ValueError("max_new_tokens must be greater than zero")
-        images = self.process.normalize_images(images)
+    def generate(self, request: EngineRequest | Qwen35Request) -> Iterator[OutputChunk]:
+        if isinstance(request, Qwen35Request):
+            request_id = request.request_id
+            prompt = request.prompt
+            max_new_tokens = request.max_new_tokens
+            images = request.images
+            keep_history = request.keep_history
+            system_prompt = request.system_prompt
+        elif isinstance(request, EngineRequest):
+            request_id = request.request_id
+            prompt = request.prompt
+            max_new_tokens = request.max_new_tokens
+            images = ()
+            keep_history = False
+            system_prompt = None
+        else:
+            raise TypeError("request must be an EngineRequest or Qwen35Request")
+        self.capabilities.require("text")
+        if images:
+            self.capabilities.require("vision")
+        if keep_history:
+            self.capabilities.require("keep_history")
+        self.last_result = None
         if system_prompt is None:
             system_prompt = "介绍一下这些图片" if images else "You are a helpful assistant."
-        self.perf.reset(preserve_prefixes=("llm.init",))
-        if not keep_history:
-            self.clear_session()
-        if sampling_params is not None:
-            self.sampler = GreedySampler(sampling_params)
-        # RoPE delta describes the current request's multimodal layout, not
-        # the retained session cache. A vision request will set it again in
-        # Process.merge_vision(); a text-only continuation must keep it None.
-        self.state.rope_deltas = None
-        self.state.generated_ids = []
-        self.state.emitted_text = ""
-        decode_tokens = 0
-        ttft_active = True
-        e2e_active = True
-        self.perf.start(E2E_METRIC)
-        self.perf.start(TTFT_METRIC)
+        sampled_tokens: list[int] = []
+        visible_tokens: list[int] = []
+        emitted_token_count = 0
+        emitted_text = ""
+        sequence_no = 0
+        submitted_decode_tokens = 0
+        stop_reason = StopReason.MAX_NEW_TOKENS
+        self.perf.start(_LLM_E2E_SCOPE)
+        self.perf.start(_LLM_TTFT_SCOPE)
+        ttft_open = True
+        e2e_open = True
+        completed = False
+
         try:
-            request = self.process.preprocess(prompt, images, system_prompt)
-            self._vision(request)
-            token, input_tokens = self._prefill(request)
-            self.state.generated_ids.append(token)
-            self.perf.end(TTFT_METRIC)
-            ttft_active = False
-            yield from self._emit(self.process.postprocess(self.state))
-            counters = {"decode_tokens": 0}
-            yield from self._decode_until_stop(token, max_new_tokens, counters)
-            decode_tokens = counters["decode_tokens"]
-            yield from self._emit(self.process.postprocess(self.state, final=True))
+            if not keep_history:
+                self.clear_session()
+            prepared = self.process.preprocess(
+                prompt,
+                images=images,
+                system_prompt=system_prompt,
+            )
+            rope_delta = 0
+            if prepared.uses_vision:
+                vision_output = self.module.run_vision(
+                    prepared.vision_values,
+                    prepared.image_grid_thw,
+                )
+                prepared = self.process.merge_vision(prepared, vision_output)
+                positions, rope_delta = self.process.build_vision_positions(prepared)
+                prepared = prepared.__class__(
+                    input_ids=prepared.input_ids,
+                    embeddings=prepared.embeddings,
+                    positions=positions,
+                    attention_mask=prepared.attention_mask,
+                    vision_values=prepared.vision_values,
+                    image_grid_thw=prepared.image_grid_thw,
+                )
+            prefill_inputs = self.process.build_prefill_inputs(prepared)
+            with self.perf.scope(_LLM_PREFILL_SCOPE):
+                prefill_outputs = self.module.prefill(prefill_inputs)
+            logits = self.process.process_prefill_outputs(prefill_outputs)
+            token = self.sampler.sample(logits).token_id
+            sampled_tokens.append(token)
+            self.perf.end(_LLM_TTFT_SCOPE)
+            ttft_open = False
+            if token in self.process.eos_token_ids:
+                stop_reason = StopReason.EOS
+            else:
+                visible_tokens.append(token)
+                delta = self.process.decode_text(tuple(visible_tokens), emitted_text)
+                if delta:
+                    chunk_tokens = tuple(visible_tokens[emitted_token_count:])
+                    emitted_token_count = len(visible_tokens)
+                    emitted_text += delta
+                    sequence_no += 1
+                    self.perf.end(_LLM_E2E_SCOPE)
+                    e2e_open = False
+                    yield OutputChunk(
+                        request_id=request_id,
+                        sequence_no=sequence_no,
+                        text_delta=delta,
+                        token_ids=chunk_tokens,
+                        is_final=False,
+                    )
+                    self.perf.start(_LLM_E2E_SCOPE)
+                    e2e_open = True
+                while stop_reason is not StopReason.EOS and len(sampled_tokens) < max_new_tokens:
+                    if self.module.remaining_context <= 0:
+                        stop_reason = StopReason.CONTEXT_CAPACITY
+                        break
+                    with self.perf.scope(_LLM_DECODE_SCOPE):
+                        decode_inputs = self.process.build_decode_inputs(
+                            token,
+                            position=self.module.context_length + rope_delta,
+                        )
+                        decode_outputs = self.module.decode(decode_inputs)
+                        submitted_decode_tokens += 1
+                        logits = self.process.process_decode_outputs(decode_outputs)
+                        token = self.sampler.sample(
+                            logits,
+                            previous_tokens=sampled_tokens,
+                        ).token_id
+                    sampled_tokens.append(token)
+                    if token in self.process.eos_token_ids:
+                        stop_reason = StopReason.EOS
+                        break
+                    visible_tokens.append(token)
+                    delta = self.process.decode_text(tuple(visible_tokens), emitted_text)
+                    if delta:
+                        chunk_tokens = tuple(visible_tokens[emitted_token_count:])
+                        emitted_token_count = len(visible_tokens)
+                        emitted_text += delta
+                        sequence_no += 1
+                        self.perf.end(_LLM_E2E_SCOPE)
+                        e2e_open = False
+                        yield OutputChunk(
+                            request_id=request_id,
+                            sequence_no=sequence_no,
+                            text_delta=delta,
+                            token_ids=chunk_tokens,
+                            is_final=False,
+                        )
+                        self.perf.start(_LLM_E2E_SCOPE)
+                        e2e_open = True
+            remainder = self.process.decode_text(
+                tuple(visible_tokens),
+                emitted_text,
+                final=True,
+            )
+            if remainder:
+                chunk_tokens = tuple(visible_tokens[emitted_token_count:])
+                emitted_token_count = len(visible_tokens)
+                sequence_no += 1
+                self.perf.end(_LLM_E2E_SCOPE)
+                e2e_open = False
+                yield OutputChunk(
+                    request_id=request_id,
+                    sequence_no=sequence_no,
+                    text_delta=remainder,
+                    token_ids=chunk_tokens,
+                    is_final=False,
+                )
+                self.perf.start(_LLM_E2E_SCOPE)
+                e2e_open = True
+            sequence_no += 1
+            self.last_result = RequestResult(
+                request_id=request_id,
+                stop_reason=stop_reason,
+                input_tokens=prefill_inputs.input_length,
+                sampled_tokens=len(sampled_tokens),
+                visible_tokens=len(visible_tokens),
+                submitted_decode_tokens=submitted_decode_tokens,
+                output_chunks=sequence_no,
+            )
             self.perf.set_metrics(
                 "llm",
-                input_tokens=input_tokens,
-                output_tokens=1 + decode_tokens,
-                decode_tokens=decode_tokens,
-                num_images=len(images) if images else 0,
+                input_tokens=prefill_inputs.input_length,
+                output_tokens=len(sampled_tokens),
+                decode_tokens=submitted_decode_tokens,
+            )
+            completed = True
+            self.perf.end(_LLM_E2E_SCOPE)
+            e2e_open = False
+            yield OutputChunk(
+                request_id=request_id,
+                sequence_no=sequence_no,
+                text_delta="",
+                token_ids=(),
+                is_final=True,
+                stop_reason=stop_reason,
             )
         finally:
-            if ttft_active:
-                self.perf.end(TTFT_METRIC)
-            if e2e_active:
-                self.perf.end(E2E_METRIC)
+            if ttft_open:
+                self.perf.end(_LLM_TTFT_SCOPE)
+            if e2e_open:
+                self.perf.end(_LLM_E2E_SCOPE)
+            if not completed:
+                self.clear_session()

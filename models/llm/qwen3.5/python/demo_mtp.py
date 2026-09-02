@@ -4,7 +4,7 @@
 #
 # File: demo_mtp.py
 # Description:
-#   Run Qwen3.6 MTP speculative generation through Houmo Python Engine.
+#   Run Qwen3.6 MTP speculative generation through the PostMo Engine.
 # Inference on HOUMO AI device.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,6 +18,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
 
 import argparse
 import os
@@ -31,7 +33,7 @@ ENGINE_SRC = HOUMO_EXAMPLES_PATH / "utils" / "python"
 sys.path.insert(0, str(MODEL_DIR))
 sys.path.insert(0, str(ENGINE_SRC))
 
-from houmo_engine.sampling import GreedySamplingParams
+from postmo_engine.sampling import GreedySamplingParams
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET", "xh2")
 DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
@@ -59,17 +61,9 @@ class HmQwen36Mtp:
         from qwen_mtp_engine import Qwen36MtpEngine
 
         self.engine = Qwen36MtpEngine(
-            prefill_path=prefill_path,
-            prefill_mtp_path=prefill_mtp_path,
-            decode_mtp_path=decode_mtp_path,
-            decode_verify_path=decode_verify_path,
-            embedding_path=embedding_path,
-            tokenizer_path=tokenizer_path,
-            ndevice=ndevice,
-            batch=batch,
-            sampling_params=sampling_params,
-            perf=perf,
-            debug=debug,
+            prefill_path, prefill_mtp_path, decode_mtp_path, decode_verify_path,
+            embedding_path, tokenizer_path, ndevice=ndevice, batch=batch,
+            sampling_params=sampling_params, perf=perf, debug=debug,
         )
 
     def generate(
@@ -80,12 +74,9 @@ class HmQwen36Mtp:
         keep_history: bool = False,
         system_prompt: str | None = None,
     ):
-        yield from self.engine.generate(
-            prompt,
-            max_new_tokens=max_new_tokens,
-            keep_history=keep_history,
-            system_prompt=system_prompt,
-        )
+        yield from self.engine.generate(prompt, max_new_tokens=max_new_tokens,
+                                        keep_history=keep_history,
+                                        system_prompt=system_prompt)
 
     def print_perf(self) -> None:
         self.engine.perf.print_summary()

@@ -49,10 +49,25 @@ class TcimBackend(PostMoBackend):
         super().__init__(perf=perf)
         self._runtime = runtime if runtime is not None else _load_tcim_runtime()
 
-    def create_weight_manager(self, device_id: int = 0) -> Any:
-        if isinstance(device_id, bool) or not isinstance(device_id, int) or device_id < 0:
-            raise ValueError("device_id must be a non-negative integer")
-        return self._runtime.WeightManager(device_id)
+    def create_weight_manager(
+        self,
+        device_id: int = 0,
+        *,
+        device_ids: tuple[int, ...] | None = None,
+    ) -> Any:
+        if device_ids is None:
+            device_ids = (device_id,)
+        if not device_ids or any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in device_ids
+        ):
+            raise ValueError("device_ids must contain non-negative integers")
+        if len(set(device_ids)) != len(device_ids):
+            raise ValueError("device_ids must not contain duplicates")
+        if len(device_ids) == 1:
+            return self._runtime.WeightManager(device_ids[0])
+        manager = self._runtime.DevManager(list(device_ids), "Xh2HalBackend")
+        return self._runtime.WeightManager(manager)
 
     def model_info(self, path) -> str:
         return self._runtime.load_model_info(str(path))
@@ -72,6 +87,9 @@ class TcimBackend(PostMoBackend):
     def _get_device_input(self, model: Any, name: str) -> Any:
         return model.get_dev_input(name)
 
+    def _get_device_output(self, model: Any, name: str) -> Any:
+        return model.get_dev_output(name)
+
     def _bind_device_input(self, model: Any, name: str, tensor: Any) -> None:
         model.set_dev_input(name, tensor)
 
@@ -89,6 +107,23 @@ class TcimBackend(PostMoBackend):
 
     def _clone_tensor(self, tensor: Any) -> Any:
         return tcim_tensor.clone_tensor(tensor)
+
+    def _copy_tensor_roi(
+        self,
+        source: Any,
+        destination: Any,
+        *,
+        source_start: tuple[int, ...],
+        destination_start: tuple[int, ...],
+        shape: tuple[int, ...],
+    ) -> None:
+        tcim_tensor.copy_tensor_roi(
+            source,
+            destination,
+            source_start=source_start,
+            destination_start=destination_start,
+            shape=shape,
+        )
 
     def _prepare_model_load(
         self,

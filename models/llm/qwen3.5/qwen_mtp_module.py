@@ -1,0 +1,370 @@
+# Copyright (c) 2026 HOUMO AI
+#
+# File: qwen_mtp_module.py
+# Description:
+#   Qwen3.6 MTP Runtime graphs, caches, and execution for PostMo Engine.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Qwen MTP Runtime Module using the PostMo Backend contract."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from postmo_engine.backend import PostMoBackend
+from postmo_engine.perf import PerfTracker
+
+from qwen_mtp_types import MtpPrefillResult, MtpStepResult, QwenMtpPrefillInputs
+
+_MTP_PREFILL_SCOPE = "llm_mtp.mtp_prefill"
+
+
+def _pick(names: tuple[str, ...], *keywords: str) -> str:
+    for keyword in keywords:
+        for name in names:
+            if keyword in name:
+                return name
+    raise ValueError(f"missing Runtime tensor matching {keywords!r}")
+
+
+def _pick_output(names: tuple[str, ...], *keywords: str) -> str:
+    """Pick an output using the aliases used by the Qwen MTP graphs."""
+    return _pick(names, *keywords)
+
+
+def _scalar(names: tuple[str, ...], backend: PostMoBackend, model, *keywords: str) -> str:
+    matches = []
+    for name in names:
+        info = backend.input_info(model, name)
+        if int(np.prod(tuple(info.shape))) == 1 and any(keyword in name for keyword in keywords):
+            matches.append(name)
+    if len(matches) != 1:
+        raise ValueError(f"expected one scalar tensor matching {keywords!r}, got {matches!r}")
+    return matches[0]
+
+
+class Qwen36MtpModule:
+    """Own MTP graphs, device caches, and committed context lengths."""
+
+    def __init__(
+        self,
+        backend: PostMoBackend,
+        prefill_path,
+        prefill_mtp_path,
+        decode_mtp_path,
+        decode_verify_path,
+        *,
+        ndevice: int = 1,
+        perf: PerfTracker | None = None,
+        debug: bool = False,
+    ) -> None:
+        self.backend = backend
+        self.perf = perf if perf is not None else backend.perf
+        self.debug = debug
+        manager = backend.create_weight_manager(
+            0 if ndevice == 1 else 0,
+            device_ids=None if ndevice == 1 else tuple(range(ndevice)),
+        )
+        self.prefill_model = backend.load_model(prefill_path, model_category="llm_mtp", model_role="prefill", weight_manager=manager)
+        self.mtp_prefill_model = backend.load_model(prefill_mtp_path, model_category="llm_mtp", model_role="mtp_prefill", weight_manager=manager)
+        verify_dummy = tuple(name for name in backend.input_names(self.prefill_model) if "model_layers" in name)
+        self.verify_model = backend.load_model(decode_verify_path, model_category="llm_mtp", model_role="verify", weight_manager=manager, dummy_inputs=verify_dummy)
+        self.draft_model = backend.load_model(decode_mtp_path, model_category="llm_mtp", model_role="draft", weight_manager=manager)
+        self._describe_graphs()
+        self._bind_caches()
+        self.context_length = 0
+        self.mtp_context_length = 0
+        self._draft_context_length = 0
+        self.clear_session()
+
+    def _describe_graphs(self) -> None:
+        b = self.backend
+        self.prefill_inputs = b.input_names(self.prefill_model)
+        self.prefill_outputs = b.output_names(self.prefill_model)
+        self.mtp_inputs = b.input_names(self.mtp_prefill_model)
+        self.mtp_outputs = b.output_names(self.mtp_prefill_model)
+        self.verify_inputs = b.input_names(self.verify_model)
+        self.verify_outputs = b.output_names(self.verify_model)
+        self.draft_inputs = b.input_names(self.draft_model)
+        self.draft_outputs = b.output_names(self.draft_model)
+        self.prefill_embedding = _pick(self.prefill_inputs, "input_1", "embedding")
+        self.prefill_length = int(b.input_info(self.prefill_model, self.prefill_embedding).shape[1])
+        self.embedding_size = int(b.input_info(self.prefill_model, self.prefill_embedding).shape[-1])
+        self.mtp_hidden = _pick(
+            self.mtp_inputs,
+            "hidden_states",
+            "post_norm_hidden",
+            "pre_norm_hidden",
+        )
+        self.mtp_embedding = _pick(self.mtp_inputs, "input_embedding", "next_token_embedding")
+        self.mtp_prefill_length = int(b.input_info(self.mtp_prefill_model, self.mtp_hidden).shape[1])
+        self.verify_embedding = _pick(self.verify_inputs, "input_1", "embedding")
+        self.verify_length = int(b.input_info(self.verify_model, self.verify_embedding).shape[1])
+        self.draft_hidden = _pick(
+            self.draft_inputs,
+            "hidden_states",
+            "post_norm_hidden",
+            "pre_norm_hidden",
+        )
+        self.draft_embedding = _pick(self.draft_inputs, "input_embedding", "next_token_embedding")
+        self.draft_block_size = self.verify_length - 1
+        self.prefill_valid = _pick(self.prefill_inputs, "valid_length", "past_seq")
+        self.prefill_current = _pick(self.prefill_inputs, "current_length", "current_input")
+        self.verify_valid = _pick(self.verify_inputs, "valid_length", "past_seq")
+        self.verify_current = _pick(self.verify_inputs, "current_length", "current_input")
+        self.mtp_valid = _scalar(self.mtp_inputs, b, self.mtp_prefill_model, "past_seq", "valid_length")
+        self.mtp_current = _scalar(self.mtp_inputs, b, self.mtp_prefill_model, "current_")
+        self.draft_valid = _scalar(self.draft_inputs, b, self.draft_model, "past_seq", "valid_length")
+        self.draft_current = _scalar(self.draft_inputs, b, self.draft_model, "current_")
+        self.prefill_positions = tuple(name for name in self.prefill_inputs if "position" in name)
+        self.mtp_positions = tuple(name for name in self.mtp_inputs if "position" in name)
+        self.verify_positions = tuple(name for name in self.verify_inputs if "position" in name)
+        self.draft_positions = tuple(name for name in self.draft_inputs if "position" in name)
+        kv = tuple(name for name in self.prefill_inputs if "model_layers" in name)
+        self.context_max_length = int(b.input_info(self.prefill_model, kv[0]).shape[2])
+        self.prefill_logits = _pick_output(self.prefill_outputs, "logits")
+        self.prefill_hidden_out = _pick_output(
+            self.prefill_outputs,
+            "post_norm_hidden",
+            "pre_norm_hidden",
+            "hidden_states",
+            "post_norm_out",
+            "mtp_hidden_states",
+        )
+        self.verify_logits = _pick_output(self.verify_outputs, "logits")
+        self.verify_hidden_out = _pick_output(
+            self.verify_outputs,
+            "post_norm_hidden",
+            "pre_norm_hidden",
+            "hidden_states",
+            "post_norm_out",
+            "mtp_hidden_states",
+        )
+        self.draft_logits = _pick_output(self.draft_outputs, "logits")
+        self.draft_hidden_out = _pick_output(
+            self.draft_outputs,
+            "mtp_hidden_states",
+            "post_norm_out",
+            "hidden_states",
+            "post_norm_hidden",
+            "pre_norm_hidden",
+        )
+        self.mtp_key = _pick(self.mtp_inputs, "past_key_cache")
+        self.mtp_value = _pick(self.mtp_inputs, "past_value_cache")
+        self.draft_key = _pick(self.draft_inputs, "past_key_cache")
+        self.draft_value = _pick(self.draft_inputs, "past_value_cache")
+
+    def _bind_caches(self) -> None:
+        for name in tuple(name for name in self.prefill_inputs if "model_layers" in name):
+            verify_name = name if name in self.verify_inputs else _pick(self.verify_inputs, name)
+            self.backend.bind_device_input(self.verify_model, verify_name, self.backend.get_device_input(self.prefill_model, name))
+        self.backend.bind_device_input(self.draft_model, self.draft_key, self.backend.get_device_input(self.mtp_prefill_model, self.mtp_key))
+        self.backend.bind_device_input(self.draft_model, self.draft_value, self.backend.get_device_input(self.mtp_prefill_model, self.mtp_value))
+        prefill_outputs = set(self.prefill_outputs)
+        verify_inputs = set(self.verify_inputs)
+        for name in self.prefill_inputs:
+            if "conv_cache" not in name and "recurrent_state" not in name:
+                continue
+            output = name.replace("past_conv_cache_", "conv_cache_out_").replace(
+                "past_recurrent_state_", "recurrent_state_out_"
+            )
+            tensor = self.backend.get_device_input(self.prefill_model, name)
+            if output in prefill_outputs:
+                self.backend.bind_device_output(self.prefill_model, output, tensor)
+            if name in verify_inputs:
+                self.backend.bind_device_input(self.verify_model, name, tensor)
+
+    def _restore_verify_cache_bindings(self) -> None:
+        """Point verify local-state inputs back to the current Prefill caches."""
+        verify_inputs = set(self.verify_inputs)
+        for name in self.prefill_inputs:
+            if (
+                ("conv_cache" not in name and "recurrent_state" not in name)
+                or name not in verify_inputs
+            ):
+                continue
+            self.backend.bind_device_input(
+                self.verify_model,
+                name,
+                self.backend.get_device_input(self.prefill_model, name),
+            )
+
+    @staticmethod
+    def _positions(names, start: int, length: int) -> dict[str, np.ndarray]:
+        values = np.arange(start, start + length, dtype=np.int32)
+        return {name: values.copy() for name in names}
+
+    def clear_session(self) -> None:
+        for model, names in (
+            (self.prefill_model, self.prefill_inputs),
+            (self.mtp_prefill_model, self.mtp_inputs),
+        ):
+            for name in names:
+                if "cache" in name or "model_layers" in name or "recurrent_state" in name:
+                    self.backend.zero_tensor(self.backend.get_device_input(model, name))
+        self._restore_verify_cache_bindings()
+        self.context_length = 0
+        self.mtp_context_length = 0
+        self._draft_context_length = 0
+
+    def _run(self, model, values: dict[str, Any], path: str, outputs: tuple[str, ...]):
+        del path
+        if values:
+            self.backend.set_host_inputs(model, values)
+        self.backend.run(model)
+        return tuple(self.backend.get_output(model, name) for name in outputs)
+
+    def prefill(self, inputs: QwenMtpPrefillInputs) -> MtpPrefillResult:
+        ids = np.asarray(inputs.token_ids, dtype=np.int64).reshape(-1)
+        embeddings = np.asarray(inputs.embeddings)
+        if self.context_length + ids.size > self.context_max_length:
+            raise ValueError("input exceeds model context length")
+        last_logits = last_hidden = None
+        pending_hidden = None
+        for start in range(0, ids.size, self.prefill_length):
+            current = min(self.prefill_length, ids.size - start)
+            chunk = np.zeros((1, self.prefill_length, self.embedding_size), dtype=embeddings.dtype)
+            chunk[:, :current] = embeddings[:, start : start + current]
+            values = {
+                self.prefill_embedding: chunk,
+                self.prefill_valid: np.array([self.context_length + start], dtype=np.int32),
+                self.prefill_current: np.array([current], dtype=np.int32),
+                **self._positions(self.prefill_positions, self.context_length + start, self.prefill_length),
+            }
+            mask = _pick(self.prefill_inputs, "linear_attn_mask", "attention_mask")
+            values[mask] = np.concatenate((np.ones((1, current), np.float16), np.zeros((1, self.prefill_length - current), np.float16)), axis=1)
+            outputs = self._run(self.prefill_model, values, "llm_mtp.prefill", (self.prefill_logits, self.prefill_hidden_out))
+            last_logits, hidden = outputs
+            last_hidden = np.asarray(hidden)[:, current - 1 : current, :].copy()
+            hidden_parts = [] if pending_hidden is None else [pending_hidden]
+            embedding_parts = [] if pending_hidden is None else [embeddings[:, start : start + 1]]
+            if current > 1:
+                hidden_parts.append(np.asarray(hidden)[:, : current - 1, :])
+                embedding_parts.append(embeddings[:, start + 1 : start + current, :])
+            if hidden_parts:
+                merged_hidden = np.concatenate(hidden_parts, axis=1)
+                merged_embeddings = np.concatenate(embedding_parts, axis=1)
+                merged_length = int(merged_embeddings.shape[1])
+                if merged_length > self.mtp_prefill_length:
+                    raise ValueError("MTP prefill input exceeds graph capacity")
+                mtp_values = {
+                    self.mtp_hidden: np.pad(
+                        merged_hidden,
+                        ((0, 0), (0, self.mtp_prefill_length - merged_length), (0, 0)),
+                    ),
+                    self.mtp_embedding: np.pad(
+                        merged_embeddings,
+                        ((0, 0), (0, self.mtp_prefill_length - merged_length), (0, 0)),
+                    ),
+                    self.mtp_valid: np.array([self.mtp_context_length], np.int32),
+                    self.mtp_current: np.array([merged_length], np.int32),
+                    **self._positions(self.mtp_positions, self.mtp_context_length, self.mtp_prefill_length),
+                }
+                with self.perf.scope(_MTP_PREFILL_SCOPE):
+                    self._run(
+                        self.mtp_prefill_model,
+                        mtp_values,
+                        _MTP_PREFILL_SCOPE,
+                        (),
+                    )
+                self.mtp_context_length += merged_length
+            pending_hidden = last_hidden
+        if last_logits is None or last_hidden is None:
+            raise ValueError("empty prompt is not supported")
+        self.context_length += int(ids.size)
+        self._draft_context_length = self.mtp_context_length
+        return MtpPrefillResult(np.asarray(last_logits), last_hidden)
+
+    def mtp_prefill(self, inputs: dict[str, Any]) -> None:
+        hidden = np.asarray(inputs["hidden_states"])
+        ids = np.asarray(inputs["token_ids"], dtype=np.int64).reshape(-1)
+        current = ids.size
+        padded_hidden = np.zeros((1, self.mtp_prefill_length, self.embedding_size), np.float16)
+        padded_hidden[:, :current] = hidden
+        token_embeddings = np.asarray(inputs["embeddings"])
+        padded_embedding = np.zeros((1, self.mtp_prefill_length, self.embedding_size), np.float16)
+        padded_embedding[:, :current] = token_embeddings
+        values = {
+            self.mtp_hidden: padded_hidden,
+            self.mtp_embedding: padded_embedding,
+            self.mtp_valid: np.array([self.mtp_context_length], np.int32),
+            self.mtp_current: np.array([current], np.int32),
+            **self._positions(self.mtp_positions, self.mtp_context_length, self.mtp_prefill_length),
+        }
+        with self.perf.scope(_MTP_PREFILL_SCOPE):
+            self._run(
+                self.mtp_prefill_model,
+                values,
+                _MTP_PREFILL_SCOPE,
+                (),
+            )
+        self.mtp_context_length += current
+        self._draft_context_length = self.mtp_context_length
+
+    def draft(self, inputs: dict[str, Any]) -> MtpStepResult:
+        hidden = np.asarray(inputs["hidden_state"])
+        token_embedding = np.asarray(inputs["token_embedding"])
+        position = self._draft_context_length
+        values = {
+            self.draft_hidden: hidden,
+            self.draft_embedding: token_embedding,
+            self.draft_valid: np.array([position], np.int32),
+            self.draft_current: np.array([1], np.int32),
+            **self._positions(self.draft_positions, position, 1),
+        }
+        logits, hidden_out = self._run(self.draft_model, values, "llm_mtp.draft", (self.draft_logits, self.draft_hidden_out))
+        self._draft_context_length += 1
+        return MtpStepResult(np.asarray(logits), np.asarray(hidden_out)[:, -1:, :].copy())
+
+    def verify(self, inputs: dict[str, Any]) -> MtpStepResult:
+        embeddings = np.asarray(inputs["embeddings"])
+        position = self.context_length
+        values = {
+            self.verify_embedding: embeddings,
+            self.verify_valid: np.array([position], np.int32),
+            self.verify_current: np.array([self.verify_length], np.int32),
+            **self._positions(self.verify_positions, position, self.verify_length),
+        }
+        mask = _pick(self.verify_inputs, "linear_attn_mask", "attention_mask")
+        values[mask] = np.ones((1, self.verify_length), np.float16)
+        logits, hidden = self._run(self.verify_model, values, "llm_mtp.verify", (self.verify_logits, self.verify_hidden_out))
+        return MtpStepResult(np.asarray(logits), np.asarray(hidden))
+
+    def commit_verify_cache(self, accepted_steps: int) -> None:
+        if accepted_steps <= 0 or accepted_steps > self.verify_length:
+            raise ValueError("accepted_steps is outside verify block")
+        accepted_position = accepted_steps - 1
+        outputs = self.verify_outputs
+        for input_name in self.verify_inputs:
+            if "conv_cache" not in input_name and "recurrent_state" not in input_name:
+                continue
+            prefix = input_name.replace("past_conv_cache_", "conv_cache_out_").replace(
+                "past_recurrent_state_", "recurrent_state_out_"
+            )
+            candidates = sorted(name for name in outputs if name == prefix or name.startswith(f"{prefix}_"))
+            if not candidates:
+                continue
+            selected = candidates[min(accepted_position, len(candidates) - 1)]
+            self.backend.bind_device_input(
+                self.verify_model,
+                input_name,
+                self.backend.get_device_output(self.verify_model, selected),
+            )
+        self.context_length += accepted_steps
+        self.mtp_context_length += accepted_steps
+        self._draft_context_length = self.mtp_context_length

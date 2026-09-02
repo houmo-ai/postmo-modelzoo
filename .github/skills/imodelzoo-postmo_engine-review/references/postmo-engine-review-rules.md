@@ -1,8 +1,8 @@
 # PostMo Engine Review Rules
 
 本文件是 `imodelzoo-postmo_engine-review` 的核对表。它固化 PostMo Engine 的稳定
-分层职责和 Perf contract。Qwen3.5 Text-only 仅作为当前参考实现；新增模型或模态时，
-应沿对应 `examples/**` 入口识别具体类和阶段，不得机械要求使用 Qwen3.5 类名或拓扑。
+分层职责和 Perf contract。Qwen3.5 仅作为当前参考实现；新增模型或模态时，应沿对应
+模型目录的生产入口识别具体类和阶段，不得机械要求使用 Qwen3.5 类名或拓扑。
 
 ## 当前 Text-only LLM 参考锚点
 
@@ -15,17 +15,18 @@
 
 ## 必查源码证据
 
-先枚举 `utils/python/postmo_engine/examples/**` 中本次变更直接影响的生产入口，按每个
-入口的 import、构造和调用关系确定具体 Engine、Process、Module 与 Backend。下面的
-Qwen3.5 路径只用于当前 Text-only LLM 的参考，不是未来入口白名单：
+先枚举 `models/**` 中本次变更直接影响的生产入口，并检查直接耦合的
+`tools/postmo_perf/**`。按每个入口的 import、构造和调用关系确定具体 Engine、Process、
+Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的参考，不是未来入口
+白名单：
 
-- Engine 的一次逻辑 Prefill：`engine/qwen35_engine.py` 中 `module.prefill(...)` 的调用点。
-- Engine 的 Decode 外循环：`engine/qwen35_engine.py` 中围绕 `module.decode(...)` 的 `while` 或等价控制流。
-- Module 的 Prefill Chunk Loop：`module/qwen35_module.py` 中根据 `prefill_length` 计算和遍历 Chunk 的代码。
+- Engine 的一次逻辑 Prefill：`models/llm/qwen3.5/qwen_engine.py` 中 `module.prefill(...)` 的调用点。
+- Engine 的 Decode 外循环：`models/llm/qwen3.5/qwen_engine.py` 中围绕 `module.decode(...)` 的 `while` 或等价控制流。
+- Module 的 Prefill Chunk Loop：`models/llm/qwen3.5/qwen_module.py` 中根据 `prefill_length` 计算和遍历 Chunk 的代码。
 - Module 的状态提交：Prefill 成功后和 Decode 成功后的 `context_length` 写入。
-- Processor 的完整逻辑输入：`process/qwen35_process.py` 中不包含 Chunk/runtime context 的 Prefill 构造。
+- Processor 的完整逻辑输入：`models/llm/qwen3.5/qwen_process.py` 中不包含 Chunk/runtime context 的 Prefill 构造。
 - Backend 的 Runtime boundary：`backend/base.py` 和 `backend/tcim_backend.py` 中 load/set/run+sync/get 的计时与调用顺序。
-- 当前 Text-only LLM 参考入口：`examples/qwen35_text_generate.py`。
+- 当前 Text-only LLM 参考入口：`models/llm/qwen3.5/python/demo.py`。
 
 ## P0 触发矩阵
 
@@ -50,7 +51,8 @@ Qwen3.5 路径只用于当前 Text-only LLM 的参考，不是未来入口白名
 - Process 可以生成 request-relative positions；Module 负责叠加当前真实 `context_length` 并生成 Runtime-specific position/length。
 - Engine 可以使用 `PerfTracker` 记录请求级 E2E/TTFT；Backend public API 负责 Runtime operation timing。
 - `tests/unit/` 可以使用 Fake Process/Module/Backend 验证调用次数和 contract；这不改变生产链路的职责归属。
-- 新模型可以增加新的 `examples/**` 入口、具体 Engine/Process/Module 类和模型阶段；只要遵守稳定分层职责和对应模型已声明的阶段 contract，就不因名称或拓扑不同形成 finding。
+- 新模型可以在模型目录中增加新的 Demo/Example、具体 Engine/Process/Module 类和模型阶段；只要遵守稳定分层职责和对应模型已声明的阶段 contract，就不因名称或拓扑不同形成 finding。
+- 公共 `utils/python/postmo_engine` 保留跨模型复用的 core、Backend、Perf、Sampling 和 Tensor 原语；具体模型实现默认放在对应模型目录，不要求恢复公共具体 Engine/Process/Module。
 
 ## 误报排除
 

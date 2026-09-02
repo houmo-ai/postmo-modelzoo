@@ -113,7 +113,7 @@ HMATC 是公共工具。评审其 CLI、配置或执行行为变化时，必须�
 以下变更同时使用 `imodelzoo-postmo_engine-review`：
 
 - `utils/python/postmo_engine/**`
-- 直接修改 `postmo_engine` 的 `examples/**` 生产入口、Engine/Process/Module/Backend/Perf 集成或其直接耦合文档的变更。
+- 直接修改 `models/**` 中使用 PostMo 的模型本地 Engine/Process/Module/Demo、`tools/postmo_perf/**` 的 PostMo 集成，或 `utils/python/postmo_engine/**` 的公共 contract、Backend、Perf、Sampling 的变更。
 
 该专项 skill 继承 `imodelzoo-code-review` 的通用规则，并对 PostMo Engine 的职责边界、Prefill/Decode 循环归属、`context_length` 所有权和 Perf 打点 contract 执行 P0 规则。
 

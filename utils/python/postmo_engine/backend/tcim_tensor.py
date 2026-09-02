@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 from typing import Any
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -68,6 +69,22 @@ def copy_tensor(source: Any, destination: Any, *, name: str = "tensor") -> None:
         source.copy_to(destination)
         return
     np.copyto(np.asarray(destination), to_host(source, copy=False), casting="no")
+
+
+def copy_tensor_roi(
+    source: Any,
+    destination: Any,
+    *,
+    source_start: Sequence[int],
+    destination_start: Sequence[int],
+    shape: Sequence[int],
+) -> None:
+    """Copy an N-dimensional ROI through the Runtime tensor copy primitive."""
+    source_roi = source.select_roi(list(source_start), list(shape))
+    destination_roi = destination.select_roi(list(destination_start), list(shape))
+    if source is destination:
+        source_roi = source_roi.clone(True)
+    source_roi.copy_to(destination_roi)
 
 
 def clone_tensor(value: Any) -> Any:

@@ -1,6 +1,6 @@
 # Copyright (c) 2025 HOUMO AI
 #
-# File: image_processing_qwen3.5.py
+# File: image_processing_qwen3_5.py
 # Description:
 #   Processing Qwen3.5 image data.
 #

@@ -58,7 +58,7 @@ def main() -> None:
     engine = Qwen35Engine.from_model_dir(
         model_dir,
         perf=args.perf or args.dump is not None,
-        aggregate_parents=True,
+        aggregate_parents=False,
     )
     request = EngineRequest(request_id="example-1", prompt=args.prompt, max_new_tokens=args.max_new_tokens)
     for chunk in engine.generate(request):

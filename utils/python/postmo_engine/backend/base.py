@@ -22,12 +22,15 @@
 
 from abc import ABC, abstractmethod
 from pathlib import Path
+from collections.abc import Sequence
+from numbers import Integral
 from typing import Any
 
 from postmo_engine.perf import PerfTracker
 from .tensor import TensorHandle, TensorInfo
 
 _INPUT_NAME = "input name"
+_OUTPUT_NAME = "output name"
 
 
 class ModelHandle:
@@ -152,7 +155,7 @@ class PostMoBackend(ABC):
     def get_output(self, model: ModelHandle, name: str) -> Any:
         """Measure only runtime D2H, then normalize the host result."""
         raw_model = self._unwrap_model(model)
-        normalized_name = self._normalize_name(name, name="output name")
+        normalized_name = self._normalize_name(name, name=_OUTPUT_NAME)
         with self._perf.scope(self._scope_path(model, "get_output")):
             host_output = self._copy_output_to_host(raw_model, normalized_name)
         return self._normalize_host_output(host_output)
@@ -175,6 +178,14 @@ class PostMoBackend(ABC):
             name=normalized_name,
         )
 
+    def get_device_output(self, model: ModelHandle, name: str) -> Any:
+        raw_model = self._unwrap_model(model)
+        normalized_name = self._normalize_name(name, name=_OUTPUT_NAME)
+        return self._wrap_tensor(
+            self._get_device_output(raw_model, normalized_name),
+            name=normalized_name,
+        )
+
     def bind_device_input(self, model: ModelHandle, name: str, tensor: Any) -> None:
         raw_model = self._unwrap_model(model)
         normalized_name = self._normalize_name(name, name=_INPUT_NAME)
@@ -188,7 +199,7 @@ class PostMoBackend(ABC):
 
     def bind_device_output(self, model: ModelHandle, name: str, tensor: Any) -> None:
         raw_model = self._unwrap_model(model)
-        normalized_name = self._normalize_name(name, name="output name")
+        normalized_name = self._normalize_name(name, name=_OUTPUT_NAME)
         raw_tensor = self._unwrap_tensor(tensor)
         destination = self._output_info(raw_model, normalized_name)
         self._require_compatible_tensor(raw_tensor, destination, name=normalized_name)
@@ -206,10 +217,103 @@ class PostMoBackend(ABC):
         self._require_compatible_tensor(raw_source, raw_destination, name="copied tensor")
         self._copy_tensor(raw_source, raw_destination)
 
+    def copy_tensor_roi(
+        self,
+        source: Any,
+        destination: Any,
+        *,
+        source_start: Sequence[int] | None = None,
+        destination_start: Sequence[int] | None = None,
+        shape: Sequence[int],
+        src_start: Sequence[int] | None = None,
+        dst_start: Sequence[int] | None = None,
+    ) -> None:
+        """Copy one rectangular tensor region without exposing Runtime tensors.
+
+        ``src_start``/``dst_start`` are accepted as aliases for the legacy
+        ``tcim_tensor_utils.copy_tensor_roi`` parameter names.
+        """
+        if source_start is None:
+            source_start = src_start
+        elif src_start is not None:
+            raise TypeError("pass only one of source_start and src_start")
+        if destination_start is None:
+            destination_start = dst_start
+        elif dst_start is not None:
+            raise TypeError("pass only one of destination_start and dst_start")
+        if source_start is None or destination_start is None:
+            raise TypeError("source_start and destination_start are required")
+        raw_source = self._unwrap_tensor(source)
+        raw_destination = self._unwrap_tensor(destination)
+        source_info = self._tensor_info(raw_source, name="source")
+        destination_info = self._tensor_info(raw_destination, name="destination")
+        source_start = self._validate_roi(
+            source_info.shape,
+            source_start,
+            shape,
+            name="source ROI",
+        )
+        destination_start = self._validate_roi(
+            destination_info.shape,
+            destination_start,
+            shape,
+            name="destination ROI",
+        )
+        normalized_shape = self._normalize_integer_sequence(shape, name="ROI shape")
+        if source_info.dtype != destination_info.dtype:
+            raise TypeError(
+                "tensor ROI dtype mismatch: "
+                f"source={source_info.dtype}, destination={destination_info.dtype}"
+            )
+        self._copy_tensor_roi(
+            raw_source,
+            raw_destination,
+            source_start=source_start,
+            destination_start=destination_start,
+            shape=normalized_shape,
+        )
+
     def clone_tensor(self, tensor: Any) -> TensorHandle:
         raw_tensor = self._unwrap_tensor(tensor)
         cloned = self._clone_tensor(raw_tensor)
         return self._wrap_tensor(cloned, name=self.tensor_info(tensor).name)
+
+    @staticmethod
+    def _normalize_integer_sequence(values: Sequence[int], *, name: str) -> tuple[int, ...]:
+        try:
+            normalized = tuple(values)
+        except TypeError as error:
+            raise TypeError(f"{name} must be a sequence of integers") from error
+        if any(
+            isinstance(value, bool) or not isinstance(value, Integral)
+            for value in normalized
+        ):
+            raise TypeError(f"{name} must contain only integers")
+        return tuple(int(value) for value in normalized)
+
+    @classmethod
+    def _validate_roi(
+        cls,
+        tensor_shape: tuple[int, ...],
+        start: Sequence[int],
+        shape: Sequence[int],
+        *,
+        name: str,
+    ) -> tuple[int, ...]:
+        normalized_start = cls._normalize_integer_sequence(start, name=f"{name} start")
+        normalized_shape = cls._normalize_integer_sequence(shape, name=f"{name} shape")
+        if len(normalized_start) != len(tensor_shape) or len(normalized_shape) != len(tensor_shape):
+            raise ValueError(f"{name} rank must match tensor rank {len(tensor_shape)}")
+        for axis, (offset, extent, limit) in enumerate(
+            zip(normalized_start, normalized_shape, tensor_shape)
+        ):
+            if offset < 0 or offset >= limit:
+                raise ValueError(f"{name} start[{axis}] is outside tensor dimension {limit}")
+            if extent <= 0:
+                raise ValueError(f"{name} shape[{axis}] must be positive")
+            if offset + extent > limit:
+                raise ValueError(f"{name} exceeds tensor dimension {axis}")
+        return normalized_start
 
     def _unwrap_model(self, model: ModelHandle) -> Any:
         if not isinstance(model, ModelHandle):
@@ -270,7 +374,12 @@ class PostMoBackend(ABC):
         return normalized
 
     @abstractmethod
-    def create_weight_manager(self, device_id: int = 0) -> Any:
+    def create_weight_manager(
+        self,
+        device_id: int = 0,
+        *,
+        device_ids: tuple[int, ...] | None = None,
+    ) -> Any:
         """Create the Runtime weight manager used by related models."""
 
     @abstractmethod
@@ -297,6 +406,10 @@ class PostMoBackend(ABC):
     def _get_device_input(self, model: Any, name: str) -> Any:
         """Return a borrowed Runtime input tensor handle."""
 
+    def _get_device_output(self, model: Any, name: str) -> Any:
+        """Return a borrowed Runtime output tensor handle when supported."""
+        raise NotImplementedError("device output handles are not supported by this backend")
+
     @abstractmethod
     def _bind_device_input(self, model: Any, name: str, tensor: Any) -> None:
         """Bind an existing device tensor as model input without copying."""
@@ -320,6 +433,18 @@ class PostMoBackend(ABC):
     @abstractmethod
     def _clone_tensor(self, tensor: Any) -> Any:
         """Allocate an independent Runtime tensor with copied data."""
+
+    def _copy_tensor_roi(
+        self,
+        source: Any,
+        destination: Any,
+        *,
+        source_start: tuple[int, ...],
+        destination_start: tuple[int, ...],
+        shape: tuple[int, ...],
+    ) -> None:
+        """Copy an ROI using Runtime tensor views and copy primitives."""
+        raise NotImplementedError("tensor ROI copy is not supported by this backend")
 
     @abstractmethod
     def _prepare_model_load(

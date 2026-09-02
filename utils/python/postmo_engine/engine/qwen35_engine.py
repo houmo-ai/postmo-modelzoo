@@ -195,7 +195,10 @@ class Qwen35Engine(PostMoEngine):
                         decode_outputs = self.module.decode(decode_inputs)
                         submitted_decode_tokens += 1
                         logits = self.process.process_decode_outputs(decode_outputs)
-                        token = self.sampler.sample(logits).token_id
+                        token = self.sampler.sample(
+                            logits,
+                            previous_tokens=sampled_tokens,
+                        ).token_id
                     sampled_tokens.append(token)
                     if token in self.process.eos_token_ids:
                         stop_reason = StopReason.EOS

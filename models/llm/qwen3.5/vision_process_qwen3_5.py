@@ -1,8 +1,8 @@
 # Copyright (c) 2025 HOUMO AI
 #
-# File: vision_process_qwen3.5.py
+# File: vision_process_qwen3_5.py
 # Description:
-#   Functions for processing Qwen3.5 vision input.py
+#   Functions for processing Qwen3.5 vision inputs.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.

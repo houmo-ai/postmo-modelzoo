@@ -20,6 +20,6 @@
 
 """Token sampling implementations."""
 
-from .greedy import GreedySampler
+from .greedy import GreedySampler, GreedySamplingParams
 
-__all__ = ["GreedySampler"]
+__all__ = ["GreedySampler", "GreedySamplingParams"]

@@ -1,6 +1,6 @@
 ---
 name: imodelzoo-postmo_engine-review
-description: "Perform static semantic review of PostMo Engine changes, with mandatory checks for Engine, Process, Module, Backend responsibility boundaries, Prefill/Decode loop ownership, context_length state ownership, and PostMo Perf scope and timing contracts. Any confirmed violation of these hard contracts is P0. Use for changes under utils/python/postmo_engine/** and directly coupled PostMo Engine examples, performance integrations, or documentation."
+description: "Perform static semantic review of PostMo Engine changes, with mandatory checks for model-local Engine, Process, Module, shared Backend responsibility boundaries, Prefill/Decode loop ownership, context_length state ownership, and PostMo Perf scope and timing contracts. Any confirmed violation of these hard contracts is P0. Use for changes under utils/python/postmo_engine/**, model-local PostMo implementations under models/**, tools/postmo_perf/**, and directly coupled examples or documentation."
 ---
 
 # iModelzoo PostMo Engine Review
@@ -11,17 +11,20 @@ description: "Perform static semantic review of PostMo Engine changes, with mand
 
 本 skill 适用于：
 
-- `utils/python/postmo_engine/**` 的源码、示例、性能集成和直接耦合文档。
+- `utils/python/postmo_engine/**` 中的公共 core、Backend、Perf、Sampling 和基础 contract。
+- `models/**` 中直接使用 PostMo contract 的模型本地 Engine、Process、Module、Types 和 Demo。
+- `tools/postmo_perf/**` 中直接调用 PostMo Engine/Module/Process/Backend/Perf 的集成。
 - 直接调用 `postmo_engine` 的模型示例、性能工具或部署入口。
 - 影响 PostMo Engine 公共协议、Engine/Process/Module/Backend 数据流的跨目录变更。
 
-PostMo Engine 的生产调用入口位于 `utils/python/postmo_engine/examples/**`。
-评审时必须根据 changed paths、import、工厂方法和直接调用关系发现本次受影响的
-全部示例，不能把某一个模型示例永久视为唯一入口。当前已有的
-`examples/qwen35_text_generate.py` 可作为 Text-only LLM 的参考实现，但不限制后续
-新增其他模型或模态入口。`tests/unit/` 只作为简单离线单元测试和回归上下文，不是
-生产调用入口，也不要求把测试目录当作真实实现路径。测试仍可用于确认 contract、
-调用次数、错误语义和 Perf scope，但不能替代对受影响生产示例的静态审查。
+PostMo Engine 的生产调用入口由各模型目录的实际 Demo/Example 定义，通常位于
+`models/<task>/<model>/**`；公共 `utils/python/postmo_engine/examples/**` 不是固定的
+生产入口约定。评审时必须根据 changed paths、import、工厂方法和直接调用关系发现本次
+受影响的全部模型入口，不能把某一个模型示例永久视为唯一入口。当前 Qwen3.5 本地
+`models/llm/qwen3.5/python/demo.py`、`demo_mtp.py` 和 `demo_prefix_caching.py` 可作为
+参考实现，但不限制后续新增其他模型或模态入口。`tests/unit/` 只作为简单离线单元测试
+和回归上下文，不是生产调用入口；测试可用于确认 contract、调用次数、错误语义和 Perf
+scope，但不能替代对受影响生产示例的静态审查。
 
 **本专项的 P0 规则：**
 
@@ -41,9 +44,10 @@ PostMo Engine 的生产调用入口位于 `utils/python/postmo_engine/examples/*
 2. `.github/guidance/review-guidelines.md`，应用全局 Review Exclusions。
 3. `utils/python/postmo_engine/CLAUDE.md`。
 4. 本 skill 的 [`references/postmo-engine-review-rules.md`](references/postmo-engine-review-rules.md)。
-5. 枚举 `utils/python/postmo_engine/examples/**` 中与本次变更直接耦合的生产入口，
+5. 根据 changed paths 和 import 关系枚举模型目录中与本次变更直接耦合的生产入口，
    并读取这些入口实际调用的 Engine、Process、Module、Backend 和模型适配代码。
    如果变更新增入口，将新入口纳入评审；如果公共 contract 变化，搜索并检查所有受影响入口。
+   `tools/postmo_perf/**` 若直接消费公共或模型本地实现，也纳入同一 review unit。
 
 如果当前变更还涉及模型目录、模型 README、测试生成配置、HMATC 公共行为或根 README，叠加 `imodelzoo-model-review` 或 `imodelzoo-hmatc-review`，不以本 skill 替代所属专项 review。
 
@@ -51,13 +55,13 @@ PostMo Engine 的生产调用入口位于 `utils/python/postmo_engine/examples/*
 
 不要孤立评审单个类或单个方法。将以下内容作为一个 PostMo Engine review unit：
 
-- `examples/**` 中本次新增、修改或受公共 contract 影响的生产入口。
+- `models/**` 中本次新增、修改或受公共 contract 影响的模型生产入口，以及直接耦合的 `tools/postmo_perf/**` 入口。
 - `engine/**`、`process/**`、`module/**`、`core/**`、`backend/**` 和 `sampling/**` 的 changed files。
 - 直接耦合的模型目录、Runtime adapter、Perf 集成、配置、README 和测试定义。
-- 每个受影响示例都应还原实际调用链。Text-only LLM 的当前参考链路为：
+- 每个受影响示例都应还原实际调用链。当前 Qwen3.5 Text-only 的参考链路为：
 
 ```text
-examples/qwen35_text_generate.py
+models/llm/qwen3.5/python/demo.py
     -> Qwen35Engine
     -> Qwen35Process
     -> Qwen35Module
@@ -237,11 +241,11 @@ llm.decode.get_output
 ## 静态审查方法
 
 1. 先应用全局 exclusions；排除路径只作为只读上下文，不定位 finding。
-2. 动态枚举受影响的 `examples/**` 生产入口并还原各自直接调用链，确认本次 changed path 属于哪一层；不要默认所有模型都经过 Qwen3.5 类。
+2. 动态枚举受影响模型目录中的生产入口并还原各自直接调用链，确认本次 changed path 属于哪一层；不要默认所有模型都经过 Qwen3.5 类，也不要默认具体实现位于公共 `postmo_engine/engine|module|process` 目录。
 3. 对每个 changed method 追踪调用者、被调用者、输入输出对象和状态写入点。
 4. 搜索所有 `context_length` 赋值、`prefill`/`decode` 循环、Backend 调用和 Perf scope，确认只有规定层承担对应职责。
 5. 对每个 Perf path 核对名称、scope 嵌套、start/end 配对、异常路径、count 语义和报告消费者。
-6. 检查文档、所有受影响 examples、tests/unit 和实现是否把同一职责描述成不同层；若本次变更造成任一生产入口与 contract 不一致，报告 P0。
+6. 检查文档、所有受影响模型入口、`tools/postmo_perf`、tests/unit 和实现是否把同一职责描述成不同层；若本次变更造成任一生产入口与 contract 不一致，报告 P0。
 7. 测试只用于验证 contract 和覆盖定义；不把 `tests/unit/` 当作生产入口，也不声称执行测试、设备推理或 Perf。
 8. 对外部 TCIM/HMM contract 不足的行为不做经验猜测；只有代码已违反本仓库明确 contract 时报告 P0。
 
