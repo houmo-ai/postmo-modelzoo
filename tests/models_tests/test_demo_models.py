@@ -503,6 +503,15 @@ def test_backbone_vit_demo(setup_logging) -> None:
     _demo_func("vit", setup_logging)
 
 
+@pytest.mark.wan2dot2
+@pytest.mark.ndevice_2
+@pytest.mark.dev_mem_96g
+@pytest.mark.demo
+def test_media_gen_wan2dot2_demo(setup_logging) -> None:
+    """test_media_gen_wan2dot2_demo"""
+    _demo_func("wan2.2", setup_logging)
+
+
 @pytest.mark.wenet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

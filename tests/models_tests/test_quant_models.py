@@ -659,6 +659,19 @@ def test_backbone_vit_quant(setup_logging) -> None:
     _quant_func("vit", setup_logging)
 
 
+@pytest.mark.wan2dot2
+@pytest.mark.ndevice_2
+@pytest.mark.dev_mem_96g
+@pytest.mark.quant
+@pytest.mark.dependency(
+    name="test_quant_models.py::test_media_gen_wan2dot2_quant",
+    depends_on=["test_get_models.py::test_media_gen_wan2dot2_get_model"],
+)
+def test_media_gen_wan2dot2_quant(setup_logging) -> None:
+    """test_media_gen_wan2dot2_quant"""
+    _quant_func("wan2.2", setup_logging)
+
+
 @pytest.mark.whisper
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

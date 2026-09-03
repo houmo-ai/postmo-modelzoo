@@ -711,6 +711,22 @@ diffusion_z_image_turbo:
     - diffusion_z_image_turbo_test
 
 #####################################################
+# =================== media_gen =================== #
+#####################################################
+media_gen_wan2.2:
+  include:
+    - models/media_gen/wan2.2
+  exclude:
+    - models/media_gen/wan2.2/README.MD
+  example_case:
+    - media_gen_wan2.2_test:
+        test_type: models_tests
+        script: wan2dot2
+        args: all
+  test:
+    - media_gen_wan2.2_test
+
+#####################################################
 # utils
 #####################################################
 

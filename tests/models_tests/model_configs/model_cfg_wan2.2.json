@@ -1,0 +1,113 @@
+{
+    "obsolete": false,
+    "model_dir": "models/media_gen/wan2.2",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [2],
+        "dev_mem": ["96g"]
+    },
+    "support_platform": ["x86_64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "quant", "compile", "demo"]
+    },
+    "support_hmatc": null,
+    "get_model_params": {
+        "xh2": {
+            "type": ["raw", "raw", "hmm", "hmm"],
+            "download_dir": [
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models"
+            ],
+            "extract_dir": [
+                null,
+                null,
+                "cached_models/hmm_i2v-a14b",
+                "cached_models/hmm_t2v-a14b"
+            ],
+            "model_name": ["wan2.2", "wan2.2", "wan2.2", "wan2.2"],
+            "model_size": ["i2v-a14b", "t2v-a14b", "i2v-a14b", "t2v-a14b"]
+        }
+    },
+    "quant_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_models/Wan_2.2_ComfyUI_Repackaged",
+                "cached_models/Wan_2.2_ComfyUI_Repackaged"
+            ],
+            "output_dir": [
+                "cached_results/hmquant_i2v-a14b",
+                "cached_results/hmquant_t2v-a14b"
+            ],
+            "model_name": ["wan2.2", "wan2.2"],
+            "model_size": ["i2v-a14b", "t2v-a14b"]
+        }
+    },
+    "compile_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_results/hmquant_i2v-a14b",
+                "cached_results/hmquant_t2v-a14b"
+            ],
+            "output_dir": [
+                "cached_results/hmm_i2v-a14b",
+                "cached_results/hmm_t2v-a14b"
+            ],
+            "model_name": ["wan2.2", "wan2.2"],
+            "model_size": ["i2v-a14b", "t2v-a14b"]
+        }
+    },
+    "test_sh_params": [
+        ["--model_size", "i2v-a14b"],
+        ["--model_size", "t2v-a14b"]
+    ],
+    "enable_demo_test": true,
+    "demo_params": {
+        "xh2": {
+            "script": ["demo.py", "demo.py"],
+            "model_name": ["wan2.2", "wan2.2"],
+            "model_size": ["i2v-a14b", "t2v-a14b"],
+            "t5-hmm": [
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_t5.hmm",
+                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_t5.hmm"
+            ],
+            "vae-encode-hmm": [
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_vae_encode.hmm",
+                null
+            ],
+            "vae-decode-hmm": [
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_vae_decode.hmm",
+                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_vae_decode.hmm"
+            ],
+            "low-noise-hmm": [
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_low_noise_model.hmm",
+                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_low_noise_model.hmm"
+            ],
+            "high-noise-hmm": [
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_high_noise_model.hmm",
+                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_high_noise_model.hmm"
+            ],
+            "t5-frontend": [
+                "cached_results/hmm_i2v-a14b/hmquant/quant_embedding.pt",
+                "cached_results/hmm_t2v-a14b/hmquant/quant_embedding.pt"
+            ],
+            "low-noise-frontend": [
+                "cached_results/hmm_i2v-a14b/hmquant/low_noise_timestep_embedding.pt",
+                "cached_results/hmm_t2v-a14b/hmquant/low_noise_timestep_embedding.pt"
+            ],
+            "high-noise-frontend": [
+                "cached_results/hmm_i2v-a14b/hmquant/high_noise_timestep_embedding.pt",
+                "cached_results/hmm_t2v-a14b/hmquant/high_noise_timestep_embedding.pt"
+            ],
+            "tokenizer-path": [
+                "cached_results/hmm_i2v-a14b/hmquant/hf_config",
+                "cached_results/hmm_t2v-a14b/hmquant/hf_config"
+            ]
+        }
+    }
+}

@@ -50,6 +50,7 @@ sdxl
 sensevoice
 siglip2
 vit
+wan2dot2
 wenet
 whisper
 yolo11m

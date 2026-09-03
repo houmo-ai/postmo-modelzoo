@@ -1888,3 +1888,61 @@ The authors and contributors of this project make no representation
 or warranty regarding third-party software, models, or datasets.
 
 Use of such components is at the user's own risk.
+
+----------------------------------------------------------------------
+
+Wan2.2 (Video Generation Model and Source Package)
+----------------------------------------------------------------------
+
+Component Name: Wan2.2
+Provider: Alibaba Wan Team
+----------------------------------------------------------------------
+
+Source:
+https://github.com/Wan-Video/Wan2.2
+
+License:
+Apache License, Version 2.0
+
+License Text:
+https://github.com/Wan-Video/Wan2.2/blob/main/LICENSE.txt
+
+Usage in this project:
+The Wan2.2 source package is used by the Wan2.2 model quantization,
+export, build, merge, and inference workflows, including:
+    models/media_gen/wan2.2/Wan2.2-main/
+    models/media_gen/wan2.2/wan2_2_merge_lora.py
+    models/media_gen/wan2.2/ptq.py
+    models/media_gen/wan2.2/demo.py
+    models/media_gen/wan2.2/build.py
+
+The Wan2.2 source package is distributed under the Apache License,
+Version 2.0. Its original copyright, source, and attribution notices are
+retained. Any local modifications are identified in the modified files
+where applicable.
+
+Hugging Face diffusers (Scheduler Source)
+----------------------------------------------------------------------
+
+Component Name: diffusers scheduler implementation
+Provider: Hugging Face
+----------------------------------------------------------------------
+
+Source:
+https://github.com/huggingface/diffusers
+
+License:
+Apache License, Version 2.0
+
+License Text:
+https://github.com/huggingface/diffusers/blob/main/LICENSE
+
+Usage in this project:
+Wan2.2's flow-matching DPM and UniPC scheduler implementations are based
+on the corresponding diffusers scheduler implementations in the Wan2.2
+source package.
+
+The Wan2.2 and diffusers scheduler code is distributed under Apache 2.0.
+Redistributions must retain the applicable license, copyright, and
+attribution notices and must identify modified files as required by the
+license.

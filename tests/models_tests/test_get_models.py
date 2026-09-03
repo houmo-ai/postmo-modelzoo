@@ -555,6 +555,16 @@ def test_backbone_vit_get_model(setup_logging) -> None:
     _get_model_func("vit", setup_logging)
 
 
+@pytest.mark.wan2dot2
+@pytest.mark.ndevice_2
+@pytest.mark.dev_mem_96g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_media_gen_wan2dot2_get_model")
+def test_media_gen_wan2dot2_get_model(setup_logging) -> None:
+    """test_media_gen_wan2dot2_get_model"""
+    _get_model_func("wan2.2", setup_logging)
+
+
 @pytest.mark.wenet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
