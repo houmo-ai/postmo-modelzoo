@@ -239,6 +239,14 @@ output/${HOUMO_TARGET}/hmquant_<model_size>/high_noise_timestep_embedding.pt
 output/${HOUMO_TARGET}/hmquant_<model_size>/hf_config/
 ```
 
+I2V 默认输入图片为：
+
+```text
+${HOUMO_EXAMPLES_PATH}/data/pic/wan2.2_i2v_input_harvest.jpg
+```
+
+未设置 `HOUMO_EXAMPLES_PATH` 时，demo 会按当前仓库目录结构回退推导示例仓库根目录；也可以通过 `--image` 显式指定图片。
+
 T2V 不会加载或执行 `vae_encode`；I2V 会额外加载 `vae_encode` 并将输入图像编码为扩散条件。
 
 `demo.py` 执行结束后始终打印 `PerfTracker` 性能摘要，包括模型加载、T5、VAE、DiT、采样 step、视频保存等 scope。
@@ -314,7 +322,7 @@ Sampling solver=euler, timesteps=[1000, 937, 833, 625], expert_boundary=885.000
 [DiT] Step 3/4: timestep=833.000, expert=low_noise_model, guide_scale=1.000000
 [DiT] Step 4/4: timestep=625.000, expert=low_noise_model, guide_scale=1.000000
 Wan2.2 HMM sampling: 100%|█████████████████████████████████████████████████████████| 4/4 [30:05<00:00, 451.41s/it]
-Saved video: ./wan2.2_hmm_demo_harvest.mp4 shape=(3, 81, 832, 480)
+Saved video: ./wan2.2-i2v-a14b_demo.mp4 shape=(3, 81, 832, 480)
 ```
 
 ### 4.2 i2v 性能结果
@@ -383,8 +391,8 @@ Sampling solver=euler, timesteps=[1000, 937, 833, 625], expert_boundary=885.000
 [DiT] Switching expert: high_noise_model -> low_noise_model; both HMMs remain resident
 [DiT] Step 3/4: timestep=833.000, expert=low_noise_model, guide_scale=1.000000
 [DiT] Step 4/4: timestep=625.000, expert=low_noise_model, guide_scale=1.000000
-Wan2.2 HMM sampling: 100%|█████████████████████████████████████████████████████████| 4/4 [30:13<00:00, 453.30s/it]
-Saved video: ./wan2.2_hmm_demo_t2v_jellyfish.mp4 shape=(3, 81, 832, 480)
+Wan2.2 HMM sampling: 100%|████████████████████████████████████████| 4/4 [30:04<00:00, 451.18s/it]
+Saved video: ./wan2.2-t2v-a14b_demo.mp4 shape=(3, 81, 832, 480)
 ```
 
 ### 4.4 t2v 性能结果
@@ -392,7 +400,38 @@ Saved video: ./wan2.2_hmm_demo_t2v_jellyfish.mp4 shape=(3, 81, 832, 480)
 t2v demo 使用 4 个采样 steps。
 
 ```bash
-# 待补充
+Timing
+Scope             Count    Total(ms)      Avg(ms)      Min(ms)      Max(ms)  Speed
+----------------  -----  -----------  -----------  -----------  -----------  -----
+wan2_2                1  1840507.613  1840507.613  1840507.613  1840507.613      -
+high_noise_model      3   905897.822   301965.941     6379.768   451739.480      -
+  set_input           4     9409.721     2352.430     2331.076     2371.557      -
+  infer               4   823702.496   205925.624   205241.982   206481.213      -
+  get_output          4     2910.148      727.537      726.225      729.694      -
+  load                1     6379.755     6379.755     6379.755     6379.755      -
+  postprocess         2       16.000        8.000        2.835       13.165      -
+  preprocess          4    63336.437    15834.109    14643.793    17654.248      -
+low_noise_model       3   911472.432   303824.144     6289.314   453309.004      -
+  set_input           4     9537.383     2384.346     2378.793     2391.687      -
+  infer               4   822182.620   205545.655   205287.477   205908.675      -
+  get_output          4     2904.357      726.089      724.110      729.050      -
+  load                1     6289.301     6289.301     6289.301     6289.301      -
+  postprocess         2        5.354        2.677        2.665        2.689      -
+  preprocess          4    70408.082    17602.020    16706.676    19110.811      -
+t5                    3     2108.949      702.983      188.608     1729.821      -
+  set_input           2        5.642        2.821        1.771        3.871      -
+  infer               2      356.256      178.128      178.088      178.169      -
+  get_output          2        8.214        4.107        3.270        4.944      -
+  load                1     1729.795     1729.795     1729.795     1729.795      -
+  preprocess          2        7.856        3.928        2.975        4.881      -
+vae_decode            2    36929.111    18464.555     2323.030    34606.080      -
+  set_input           1      746.635      746.635      746.635      746.635      -
+  infer               1    33730.187    33730.187    33730.187    33730.187      -
+  get_output          1       89.527       89.527       89.527       89.527      -
+  load                1     2323.019     2323.019     2323.019     2323.019      -
+  postprocess         1       39.342       39.342       39.342       39.342      -
+  preprocess          1        0.223        0.223        0.223        0.223      -
+video_save            1      807.319      807.319      807.319      807.319      -
 ```
 
 ### 4.5 性能指标说明
@@ -414,15 +453,26 @@ High/low Noise DiT 每个采样 step 会执行 conditional 和 unconditional 两
 
 当前未单独展示的内容包括 scheduler 初始化、expert 路由判断、timestep reshape、进度条输出以及少量 Python 控制逻辑；这些操作耗时很小，会直接包含在根节点 `wan2_2` 中。
 
-当前已有实测结果（480×832、81 帧、4 steps）中的核心指标为：
+当前已有实测结果（480×832、81 帧、4 steps）中的核心指标如下。
 
-- I2V 端到端 `wan2_2`: 约 `1863.980 s`；
-- I2V high-noise Expert infer: 约 `822.082 s`；
-- I2V low-noise Expert infer: 约 `819.390 s`；
-- I2V VAE Encode infer: 约 `22.037 s`；
-- I2V VAE Decode infer: 约 `33.252 s`；
+I2V：
 
-以上数据来自当前目录中的历史实测日志，具体耗时会受 HMM 版本、设备分配、Tensor 统计/保存开关和系统负载影响，不应作为所有环境的固定基线。
+- 端到端 `wan2_2`(含模型加载时间): 约 `1863.980 s`；
+- high-noise Expert infer: 约 `822.082 s`；
+- low-noise Expert infer: 约 `819.390 s`；
+- VAE Encode infer: 约 `22.037 s`；
+- VAE Decode infer: 约 `33.252 s`；
+- 视频保存: 约 `0.689 s`。
+
+T2V：
+
+- 端到端 `wan2_2`(含模型加载时间): 约 `1840.508 s`；
+- high-noise Expert infer: 约 `823.702 s`；
+- low-noise Expert infer: 约 `822.183 s`；
+- VAE Decode infer: 约 `33.730 s`；
+- 视频保存: 约 `0.807 s`。
+
+性能统计中每个阶段的具体耗时会受 HMM 版本、设备分配、Tensor 统计/保存开关和系统负载影响，不应作为所有环境的固定基线。
 
 ## 5 免责声明
 

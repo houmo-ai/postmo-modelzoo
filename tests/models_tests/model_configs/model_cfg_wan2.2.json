@@ -85,12 +85,12 @@
                 "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_vae_decode.hmm"
             ],
             "low-noise-hmm": [
-                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_low_noise_model.hmm",
-                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_low_noise_model.hmm"
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_low_noise.hmm",
+                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_low_noise.hmm"
             ],
             "high-noise-hmm": [
-                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_high_noise_model.hmm",
-                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_high_noise_model.hmm"
+                "cached_results/hmm_i2v-a14b/wan2.2-i2v-a14b_high_noise.hmm",
+                "cached_results/hmm_t2v-a14b/wan2.2-t2v-a14b_high_noise.hmm"
             ],
             "t5-frontend": [
                 "cached_results/hmm_i2v-a14b/hmquant/quant_embedding.pt",
