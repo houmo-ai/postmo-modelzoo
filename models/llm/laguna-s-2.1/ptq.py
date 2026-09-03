@@ -28,6 +28,7 @@ import argparse
 import importlib.util
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from hmatc.utils.utils import first_not_none, get_model_configs
@@ -36,6 +37,92 @@ HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
+
+
+def _ensure_vendored_autoround_source() -> Path:
+    """Prefer the AutoRound source shipped beside the vendored GPTQModel.
+
+    The repository ``env.sh`` adds both ``hmodel/gptqmodel`` and its
+    ``third_party/auto-round`` directory to ``PYTHONPATH``.  This helper keeps
+    the script usable when that shell setup was not sourced, without relying
+    on a separately installed AutoRound version.
+
+    This only resolves the Python source package.  The ARK backend still needs
+    its matching compiled ``auto_round_kernel`` extension when that backend is
+    actually selected.
+    """
+    repo_root = Path(__file__).resolve().parents[3]
+    gptqmodel_roots: list[Path] = []
+
+    examples_root = os.environ.get("HOUMO_EXAMPLES_PATH")
+    if examples_root:
+        gptqmodel_roots.append(Path(examples_root) / "hmodel" / "gptqmodel")
+
+    for path_entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if not path_entry:
+            continue
+        path = Path(path_entry).resolve()
+        if path.name == "gptqmodel":
+            gptqmodel_roots.append(path)
+        elif path.name == "auto-round" and path.parent.name == "gptqmodel":
+            gptqmodel_roots.append(path.parent)
+
+    gptqmodel_roots.append(repo_root / "hmodel" / "gptqmodel")
+
+    autoround_root = next(
+        (
+            root / "third_party" / "auto-round"
+            for root in gptqmodel_roots
+            if (root / "third_party" / "auto-round" / "auto_round" / "__init__.py").is_file()
+        ),
+        None,
+    )
+    if autoround_root is None:
+        raise ImportError(
+            "Vendored AutoRound source was not found. Expected "
+            "<gptqmodel>/third_party/auto-round, where <gptqmodel> is derived "
+            "from HOUMO_EXAMPLES_PATH or PYTHONPATH."
+        )
+
+    autoround_root = autoround_root.resolve()
+    loaded_autoround = sys.modules.get("auto_round")
+    if loaded_autoround is not None:
+        loaded_file = getattr(loaded_autoround, "__file__", None)
+        if loaded_file is None or autoround_root not in Path(loaded_file).resolve().parents:
+            raise ImportError(
+                "An external auto_round package was imported before the vendored "
+                f"source could be selected: {loaded_file!r}. Start ptq.py with "
+                "the repository env.sh or remove that package from the process."
+            )
+    elif str(autoround_root) not in sys.path:
+        sys.path.insert(0, str(autoround_root))
+
+    importlib.invalidate_caches()
+    import auto_round
+    from auto_round.inference import backend as autoround_backend
+    from transformers.utils.versions import require_version as transformers_require_version
+
+    # The source checkout is intentionally not installed as a distribution,
+    # so importlib.metadata cannot satisfy AutoRound's self-requirement such as
+    # ``auto-round>=0.5.1``. Treat only that self-requirement as satisfied when
+    # the imported package is the verified vendored source. Do not mask
+    # ``auto-round-lib``: it is a separate compiled ARK dependency.
+    package_file = Path(auto_round.__file__).resolve()
+    if autoround_root not in package_file.parents:
+        raise ImportError(
+            f"AutoRound was not loaded from the vendored source: {package_file}; "
+            f"expected it below {autoround_root}."
+        )
+    if not getattr(autoround_backend, "_xh_vendored_requirement_patch", False):
+        def require_version(requirement):
+            normalized = str(requirement).lower().replace("_", "-")
+            if normalized.startswith("auto-round") and not normalized.startswith("auto-round-lib"):
+                return None
+            return transformers_require_version(requirement)
+
+        autoround_backend.require_version = require_version
+        autoround_backend._xh_vendored_requirement_patch = True
+    return autoround_root
 
 
 def get_default_model_dir(model_config: dict) -> str:
@@ -199,6 +286,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    autoround_root = _ensure_vendored_autoround_source()
+    print(f"using vendored AutoRound source: {autoround_root}")
     _configure_cuda_device(args.device)
     _configure_low_memory_export(not args.disable_low_memory)
 
