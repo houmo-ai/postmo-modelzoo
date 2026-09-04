@@ -474,6 +474,7 @@ llm_qwen3.5:
     - models/llm/qwen3.5
   exclude:
     - models/llm/qwen3.5/README.MD
+    - models/llm/qwen3.5/qwen_pipeline
   example_case:
     - llm_qwen3.5_test:
         test_type: models_tests
@@ -486,6 +487,7 @@ llm_qwen3.5_tool_test:
     - models/llm/qwen3.5
   exclude:
     - models/llm/qwen3.5/README.MD
+    - models/llm/qwen3.5/qwen_pipeline
   example_case:
     - llm_qwen3.5_tool_test:
         test_type: models_tests
@@ -493,6 +495,18 @@ llm_qwen3.5_tool_test:
         args: all
   test:
     - llm_qwen3.5_tool_test
+llm_qwen_pipeline:
+  include:
+    - models/llm/qwen3.5/qwen_pipeline
+  exclude:
+    - models/llm/qwen3.5/qwen_pipeline/Qwen3.8-27B/README.md
+  example_case:
+    - llm_qwen_pipeline_test:
+        test_type: models_tests
+        script: qwen_pipeline
+        args: all
+  test:
+    - llm_qwen_pipeline_test
 llm_laguna-s-2.1:
   include:
     - models/llm/laguna-s-2.1

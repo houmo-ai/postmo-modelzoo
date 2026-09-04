@@ -1,0 +1,53 @@
+{
+    "obsolete": false,
+    "model_dir": "models/llm/qwen3.5/qwen_pipeline",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [2],
+        "dev_mem": ["24g"]
+    },
+    "support_platform": ["x86_64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "demo", "perf"]
+    },
+    "get_model_params": {
+        "xh2": {
+            "type": ["hmm"],
+            "download_dir": ["cached_models"],
+            "extract_dir": ["cached_models/hmm_xh2_qwen_pipeline_27b_128k"],
+            "source_type": [null],
+            "context_length": ["128k"],
+            "ndevice": [1],
+            "batch": [1],
+            "quant_type": ["w4a8"]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model_name": ["qwen3.8-pipeline"],
+            "model_size": ["27b"],
+            "model_path": ["cached_models/hmm_xh2_qwen_pipeline_27b_128k"],
+            "tokenizer_dir": ["cached_models/Qwen3.8-27B"],
+            "embedding_path": ["cached_models/hmm_xh2_qwen_pipeline_27b_128k/hmquant/quant_embedding.pt"],
+            "ndevice": ["2"],
+            "batch": ["1"]
+        }
+    },
+    "test_sh_params": [
+        []
+    ],
+    "perf_metrics": {
+        "xh2": {
+            "x86_64": {
+                "prefill": 914.81,
+                "decode": 5.90,
+                "end2end": 4.22
+            }
+        }
+    },
+    "perf_params": "demo"
+}
