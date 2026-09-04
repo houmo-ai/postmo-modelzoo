@@ -699,8 +699,8 @@ def test_backbone_vit_compile(setup_logging) -> None:
 
 
 @pytest.mark.wan2dot2
-@pytest.mark.ndevice_2
-@pytest.mark.dev_mem_96g
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_48g
 @pytest.mark.compile
 @pytest.mark.dependency(
     name="test_compile_models.py::test_media_gen_wan2dot2_compile",

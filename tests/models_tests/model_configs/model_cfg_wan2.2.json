@@ -3,8 +3,8 @@
     "model_dir": "models/media_gen/wan2.2",
     "model_type": "llm",
     "dependencies": {
-        "ndevice": [2],
-        "dev_mem": ["96g"]
+        "ndevice": [1],
+        "dev_mem": ["48g"]
     },
     "support_platform": ["x86_64"],
     "support_backend": ["xh2"],

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import gc
 import importlib.machinery
 import math
@@ -74,8 +75,15 @@ from hmatc.utils.utils import first_not_none, get_model_configs
 
 from loguru import logger
 
+
+def _tqdm_log_sink(message):
+    """Write Loguru messages without corrupting an active tqdm progress bar."""
+
+    tqdm.write(str(message), file=sys.stderr, end="")
+
+
 logger.remove()
-logger.add(sys.stderr, level="INFO")
+logger.add(_tqdm_log_sink, level="INFO")
 
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
@@ -94,40 +102,39 @@ DEFAULT_PROMPT_T2V = "水下超现实场景，一只巨大的半透明水母在�
 
 def parse_args() -> argparse.Namespace:
     # fmt: off
-    parser = argparse.ArgumentParser(
-        description="Run Wan2.2 HMM components.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter
-    )
-    parser.add_argument("--config", dest="config_path", default=str(DEFAULT_CONFIG_PATH), help="path to config.yaml")
-    parser.add_argument("--model_name", default=None, help="model name in config.yaml")
-    parser.add_argument("--model_size", default=None, help="model size in config.yaml")
-    parser.add_argument("--t5-hmm", default=None, help="compiled T5 HMM path; derived from model_name/model_size when omitted")
-    parser.add_argument("--vae-decode-hmm", default=None, help="compiled VAE decoder HMM path; derived when omitted")
-    parser.add_argument("--low-noise-hmm", default=None, help="compiled low-noise DiT HMM path; derived when omitted")
-    parser.add_argument("--high-noise-hmm", default=None, help="compiled high-noise DiT HMM path; derived when omitted")
-    parser.add_argument("--vae-encode-hmm", default=None, help="VAE encoder HMM; required only for i2v")
-    parser.add_argument("--t5-frontend", default=None, help="exported T5 token embedding PT")
-    parser.add_argument("--low-noise-frontend", default=None, help="exported low-noise timestep frontend PT")
-    parser.add_argument("--high-noise-frontend", default=None, help="exported high-noise timestep frontend PT")
-    parser.add_argument("--tokenizer-path", default=None, help="T5 tokenizer directory; derived from the first modelscope_repo when omitted")
-    parser.add_argument("--prompt", default=None, help="positive text prompt; uses the task default when omitted")
-    parser.add_argument("--negative-prompt", default="", help="negative text prompt; uses the model default when empty")
-    parser.add_argument("--image", default=str(DEFAULT_I2V_IMAGE), help="I2V input image path; ignored for T2V")
-    parser.add_argument("--output", default=None, help="output video path; defaults to wan2.2-<model_size>_demo.mp4")
-    parser.add_argument("--size", nargs=2, type=int, default=None, metavar=("WIDTH", "HEIGHT"), help="optional static output size consistency check")
-    parser.add_argument("--frame-num", type=int, default=None, help="optional static frame-count consistency check")
-    parser.add_argument("--sample-steps", type=int, default=4, help="number of diffusion sampling steps")
-    parser.add_argument("--sample-shift", type=float, default=5.0, help="flow-matching noise schedule shift")
-    parser.add_argument("--guide-scale", nargs="+", type=float, default=(1.0, 1.0), metavar=("LOW_NOISE", "HIGH_NOISE"), help="CFG scale for low/high-noise experts; one value applies to both")
-    parser.add_argument("--boundary", type=float, default=None, help="normalized high/low expert boundary in [0, 1]")
-    parser.add_argument("--sample-solver", choices=("euler","unipc", "dpm++"), default="euler", help="diffusion scheduler solver")
-    parser.add_argument("--seed", type=int, default=0, help="random seed for latent initialization")
-    parser.add_argument("--fps", type=int, default=16, help="output video frame rate")
-    parser.add_argument("--t5-device", type=int, default=0, help="HOUMO device ID for the T5 HMM")
-    parser.add_argument("--vae-encode-device", type=int, default=1, help="HOUMO device ID for the VAE encoder HMM")
-    parser.add_argument("--vae-decode-device", type=int, default=1, help="HOUMO device ID for the VAE decoder HMM")
-    parser.add_argument("--high-noise-device", type=int, default=0, help="HOUMO device ID for the high-noise DiT HMM")
-    parser.add_argument("--low-noise-device", type=int, default=1, help="HOUMO device ID for the low-noise DiT HMM")
+    parser = argparse.ArgumentParser(description="Run Wan2.2 HMM inference.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser.add_argument("--config", dest="config_path", default=str(DEFAULT_CONFIG_PATH), help="config file")
+    parser.add_argument("--model_name", default=None, help="model name")
+    parser.add_argument("--model_size", default=None, help="model size")
+    parser.add_argument("--t5-hmm", default=None, help="T5 HMM path")
+    parser.add_argument("--vae-decode-hmm", default=None, help="VAE decoder HMM path")
+    parser.add_argument("--low-noise-hmm", default=None, help="low-noise DiT HMM path")
+    parser.add_argument("--high-noise-hmm", default=None, help="high-noise DiT HMM path")
+    parser.add_argument("--vae-encode-hmm", default=None, help="VAE encoder HMM path")
+    parser.add_argument("--t5-frontend", default=None, help="T5 frontend PT path")
+    parser.add_argument("--low-noise-frontend", default=None, help="low-noise frontend PT path")
+    parser.add_argument("--high-noise-frontend", default=None, help="high-noise frontend PT path")
+    parser.add_argument("--tokenizer-path", default=None, help="T5 tokenizer path")
+    parser.add_argument("--prompt", default=None, help="positive prompt")
+    parser.add_argument("--negative-prompt", default="", help="negative prompt")
+    parser.add_argument("--image", default=str(DEFAULT_I2V_IMAGE), help="I2V input image")
+    parser.add_argument("--output", default=None, help="output video path")
+    parser.add_argument("--size", nargs=2, type=int, default=None, metavar=("WIDTH", "HEIGHT"), help="validate output size")
+    parser.add_argument("--frame-num", type=int, default=None, help="validate frame count")
+    parser.add_argument("--sample-steps", type=int, default=4, help="sampling steps")
+    parser.add_argument("--sample-shift", type=float, default=5.0, help="noise schedule shift")
+    parser.add_argument("--guide-scale", nargs="+", type=float, default=(1.0, 1.0), metavar=("LOW_NOISE", "HIGH_NOISE"), help="low/high CFG scales")
+    parser.add_argument("--boundary", type=float, default=None, help="expert boundary in [0, 1]")
+    parser.add_argument("--sample-solver", choices=("euler", "unipc", "dpm++"), default="euler", help="sampling solver")
+    parser.add_argument("--seed", type=int, default=0, help="random seed")
+    parser.add_argument("--fps", type=int, default=16, help="output FPS")
+    parser.add_argument("--single-device", type=int, nargs="?", const=0, default=0, metavar="DEVICE_ID", help="use staged loading on one device")
+    parser.add_argument("--no-single-device", dest="single_device", action="store_const", const=None, help="disable staged loading")
+    parser.add_argument("--t5-device", type=int, default=0, help="T5 device ID")
+    parser.add_argument("--vae-encode-device", type=int, default=1, help="VAE encoder device ID")
+    parser.add_argument("--vae-decode-device", type=int, default=1, help="VAE decoder device ID")
+    parser.add_argument("--high-noise-device", type=int, default=0, help="high-noise device ID")
+    parser.add_argument("--low-noise-device", type=int, default=1, help="low-noise device ID")
     # fmt: on
 
     args = parser.parse_args()
@@ -165,6 +172,18 @@ def parse_args() -> argparse.Namespace:
         args.high_noise_frontend, hmquant_dir / "high_noise_timestep_embedding.pt"
     )
     args.tokenizer_path = first_not_none(args.tokenizer_path, hmquant_dir / "hf_config")
+
+    if args.single_device is not None:
+        if args.single_device < 0:
+            raise ValueError(f"--single-device must be non-negative, got {args.single_device}")
+        for device_arg in (
+            "t5_device",
+            "vae_encode_device",
+            "vae_decode_device",
+            "high_noise_device",
+            "low_noise_device",
+        ):
+            setattr(args, device_arg, args.single_device)
 
     return args
 
@@ -238,22 +257,35 @@ class TcimRuntimeModel:
         self.name = name
         self.device_id = device_id
         self.perf = perf
+        self.weight_manager = None
+        self.option = None
+        self.model = None
 
-        with self.perf.scope(f"{PERF_ROOT}.{name}"):
-            with self.perf.scope(f"{PERF_ROOT}.{name}.load"):
-                self.weight_manager = tcim.runtime.WeightManager(dev_manager)
-                self.option = tcim.runtime.Option(self.weight_manager)
-                self.model = tcim.runtime.load(str(model_path), option=self.option)
-                self.input_specs = tuple(self._read_input_spec(index) for index in range(self.model.get_num_inputs()))
-                self.output_specs = tuple(
-                    self._read_output_spec(index) for index in range(self.model.get_num_outputs())
+        try:
+            with self.perf.scope(f"{PERF_ROOT}.{name}"):
+                with self.perf.scope(f"{PERF_ROOT}.{name}.load"):
+                    self.weight_manager = tcim.runtime.WeightManager(dev_manager)
+                    self.option = tcim.runtime.Option(self.weight_manager)
+                    self.model = tcim.runtime.load(str(model_path), option=self.option)
+                    self.input_specs = tuple(
+                        self._read_input_spec(index) for index in range(self.model.get_num_inputs())
+                    )
+                    self.output_specs = tuple(
+                        self._read_output_spec(index) for index in range(self.model.get_num_outputs())
+                    )
+        except BaseException:
+            self.release()
+            raise
+        try:
+            normalized_names = [_normalize_tensor_name(spec.name) for spec in self.input_specs]
+            if len(normalized_names) != len(set(normalized_names)):
+                raise ValueError(
+                    f"{name} inputs are ambiguous after suffix normalization: "
+                    f"{[spec.name for spec in self.input_specs]}"
                 )
-        normalized_names = [_normalize_tensor_name(spec.name) for spec in self.input_specs]
-        if len(normalized_names) != len(set(normalized_names)):
-            raise ValueError(
-                f"{name} inputs are ambiguous after suffix normalization: "
-                f"{[spec.name for spec in self.input_specs]}"
-            )
+        except BaseException:
+            self.release()
+            raise
         logger.info(f"[HMM] Loaded component={name} device={device_id} model={model_path}", flush=True)
         self.print_protocol()
 
@@ -313,17 +345,18 @@ class TcimRuntimeModel:
         return outputs[0] if len(outputs) == 1 else tuple(outputs)
 
     def release(self):
-        if self.model is None:
+        if self.model is None and self.option is None and self.weight_manager is None:
             return
-        model = self.model
-        option = self.option
-        weight_manager = self.weight_manager
-        self.model = None
-        self.option = None
-        self.weight_manager = None
-        del model, option, weight_manager
-        gc.collect()
-        logger.debug(
+        with self.perf.scope(f"{PERF_ROOT}.{self.name}.release"):
+            model = self.model
+            option = self.option
+            weight_manager = self.weight_manager
+            self.model = None
+            self.option = None
+            self.weight_manager = None
+            del model, option, weight_manager
+            gc.collect()
+        logger.info(
             f"[HMM] Released component={self.name} device={self.device_id}",
             flush=True,
         )
@@ -622,8 +655,9 @@ class HmmVAE:
 class Wan22HmmPipeline:
     """Wan2.2 preprocessing, dual-DiT sampling and VAE postprocessing.
 
-    All Python-side work uses CPU tensors. Each HMM component is loaded once
-    and remains resident on its assigned HOUMO device until ``release()``.
+    All Python-side work uses CPU tensors. By default HMM components are staged
+    on device 0 so the demo fits on one 48 GB device. ``--no-single-device``
+    restores the original all-resident, per-component device mapping.
     """
 
     def __init__(
@@ -638,78 +672,192 @@ class Wan22HmmPipeline:
         self.args = args
         self.cfg = cfg
         self.perf = PerfTracker.create(True)
+        self.single_device = getattr(args, "single_device", None) is not None
+        self.model_paths = model_paths
+        self.device_managers = device_managers
+        self.frontend_files = frontend_files
+        self.tokenizer_path = tokenizer_path
+        self.runtimes: dict[str, TcimRuntimeModel] = {}
+        self._input_shapes: dict[str, dict[str, tuple[int, ...]]] = {}
+        self._output_shapes: dict[str, tuple[tuple[int, ...], ...]] = {}
+        self._loader = (
+            concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="wan22-hmm-loader")
+            if self.single_device
+            else None
+        )
+        self._decoder_future: concurrent.futures.Future | None = None
+        self.t5: HmmT5 | None = None
+        self.vae_encoder: HmmVAE | None = None
+        self.vae_decoder: HmmVAE | None = None
+        self.low_noise: HmmDiT | None = None
+        self.high_noise: HmmDiT | None = None
         # All graph-external work is intentionally CPU-only.  HMM execution is
         # handled independently by tcim_lite on the configured HOUMO devices.
         self.device = torch.device("cpu")
-        component_devices = {
+        self.component_devices = {
             "t5": args.t5_device,
             "vae_decode": args.vae_decode_device,
             "low_noise_model": args.low_noise_device,
             "high_noise_model": args.high_noise_device,
         }
         if args.task.startswith("i2v"):
-            component_devices["vae_encode"] = args.vae_encode_device
+            self.component_devices["vae_encode"] = args.vae_encode_device
         logger.info("[HMM] Component device mapping:", flush=True)
-        for name, device_id in component_devices.items():
+        for name, device_id in self.component_devices.items():
             logger.info(f"  {name}: device {device_id}", flush=True)
-        self.runtimes = {
-            name: TcimRuntimeModel(
-                name,
-                model_path,
-                component_devices[name],
-                device_managers[component_devices[name]],
-                self.perf,
+        initial_components = ["t5"]
+        if args.task.startswith("i2v"):
+            initial_components.append("vae_encode")
+        if self.single_device:
+            initial_components.append("high_noise_model")
+            logger.info(
+                f"[HMM] Single-device staged loading enabled on device {getattr(args, 'single_device', None)}",
+                flush=True,
             )
-            for name, model_path in model_paths.items()
-        }
+        else:
+            initial_components.extend(("vae_decode", "low_noise_model", "high_noise_model"))
 
-        self.t5 = HmmT5(
-            self.runtimes["t5"],
-            frontend_files["t5"],
-            tokenizer_path,
-            self.device,
-        )
-        self.vae_encoder = (
-            HmmVAE(self.runtimes["vae_encode"], "video", self.device) if args.task.startswith("i2v") else None
-        )
-        self.vae_decoder = HmmVAE(self.runtimes["vae_decode"], "latent", self.device, clamp=True)
-        self.low_noise = HmmDiT(
-            self.runtimes["low_noise_model"],
-            frontend_files["low_noise_model"],
-            self.device,
-        )
-        self.high_noise = HmmDiT(
-            self.runtimes["high_noise_model"],
-            frontend_files["high_noise_model"],
-            self.device,
-        )
-        self._validate_model_set()
-        if args.boundary is not None and not 0.0 <= args.boundary <= 1.0:
-            raise ValueError(f"--boundary must be in [0, 1], got {args.boundary}")
-        train_steps = int(cfg.num_train_timesteps)
-        self.boundary_override = None if args.boundary is None else float(args.boundary) * train_steps
-        self.config_boundary = float(cfg.boundary) * train_steps
+        try:
+            for name in initial_components:
+                self._load_component(name)
+            self._validate_model_set(require_complete=not self.single_device)
+            if args.boundary is not None and not 0.0 <= args.boundary <= 1.0:
+                raise ValueError(f"--boundary must be in [0, 1], got {args.boundary}")
+            train_steps = int(cfg.num_train_timesteps)
+            self.boundary_override = None if args.boundary is None else float(args.boundary) * train_steps
+            self.config_boundary = float(cfg.boundary) * train_steps
+        except BaseException:
+            self.release()
+            raise
 
-    def _validate_model_set(self):
-        low_shapes = self.low_noise.runtime.input_shapes
-        high_shapes = self.high_noise.runtime.input_shapes
-        if low_shapes != high_shapes:
+    def _load_component(self, name: str) -> None:
+        if name in self.runtimes:
+            return
+        runtime = TcimRuntimeModel(
+            name,
+            self.model_paths[name],
+            self.component_devices[name],
+            self.device_managers[self.component_devices[name]],
+            self.perf,
+        )
+        self.runtimes[name] = runtime
+        self._input_shapes[name] = runtime.input_shapes
+        self._output_shapes[name] = tuple(spec.shape for spec in runtime.output_specs)
+        try:
+            if name == "t5":
+                self.t5 = HmmT5(
+                    runtime,
+                    self.frontend_files["t5"],
+                    self.tokenizer_path,
+                    self.device,
+                )
+            elif name == "vae_encode":
+                self.vae_encoder = HmmVAE(runtime, "video", self.device)
+            elif name == "vae_decode":
+                self.vae_decoder = HmmVAE(runtime, "latent", self.device, clamp=True)
+            elif name == "low_noise_model":
+                self.low_noise = HmmDiT(runtime, self.frontend_files[name], self.device)
+            elif name == "high_noise_model":
+                self.high_noise = HmmDiT(runtime, self.frontend_files[name], self.device)
+            else:
+                raise KeyError(f"unsupported HMM component: {name}")
+            self._validate_model_set()
+        except BaseException:
+            self._release_component(name)
+            self._input_shapes.pop(name, None)
+            self._output_shapes.pop(name, None)
+            raise
+
+    def _release_component(self, name: str) -> None:
+        attribute = {
+            "t5": "t5",
+            "vae_encode": "vae_encoder",
+            "vae_decode": "vae_decoder",
+            "low_noise_model": "low_noise",
+            "high_noise_model": "high_noise",
+        }[name]
+        setattr(self, attribute, None)
+        runtime = self.runtimes.pop(name, None)
+        if runtime is not None:
+            runtime.release()
+
+    def _validate_model_set(self, *, require_complete=False):
+        if require_complete:
+            missing = set(self.model_paths) - set(self._input_shapes)
+            if missing:
+                raise RuntimeError(f"HMM components were not loaded: {sorted(missing)}")
+        low_shapes = self._input_shapes.get("low_noise_model")
+        high_shapes = self._input_shapes.get("high_noise_model")
+        if low_shapes is not None and high_shapes is not None and low_shapes != high_shapes:
             raise ValueError(f"high/low DiT HMM signatures differ: low={low_shapes}, high={high_shapes}")
-        dit_latent = low_shapes["latent"]
-        vae_latent = self.vae_decoder.runtime.input_shapes["latent"]
+        noise_shapes = high_shapes or low_shapes
+        decode_shapes = self._input_shapes.get("vae_decode")
+        if noise_shapes is None or decode_shapes is None:
+            return
+        dit_latent = noise_shapes["latent"]
+        vae_latent = decode_shapes["latent"]
         if tuple(dit_latent[1:]) != tuple(vae_latent[1:]):
             raise ValueError(f"DiT/VAE latent dimensions differ: DiT={dit_latent}, VAE={vae_latent}")
         if self.args.task.startswith("i2v"):
             if dit_latent[0] <= vae_latent[0]:
                 raise ValueError(f"i2v DiT must contain condition channels: {dit_latent} vs {vae_latent}")
+            encode_outputs = self._output_shapes.get("vae_encode")
+            if encode_outputs is not None and encode_outputs != (vae_latent,):
+                raise ValueError(f"VAE encode/decode latent dimensions differ: {encode_outputs} vs {vae_latent}")
         elif dit_latent != vae_latent:
             raise ValueError(f"t2v DiT latent must match VAE latent: {dit_latent} vs {vae_latent}")
 
+    def _noise_input_shapes(self) -> dict[str, tuple[int, ...]]:
+        return self._input_shapes.get("high_noise_model") or self._input_shapes["low_noise_model"]
+
+    def _latent_shape(self) -> tuple[int, ...]:
+        decode_shapes = self._input_shapes.get("vae_decode")
+        if decode_shapes is not None:
+            return decode_shapes["latent"]
+        if not self.args.task.startswith("i2v"):
+            return self._noise_input_shapes()["latent"]
+        encode_outputs = self._output_shapes["vae_encode"]
+        if len(encode_outputs) != 1:
+            raise ValueError(f"vae_encode must expose one output, got {encode_outputs}")
+        return encode_outputs[0]
+
+    def _prepare_decoder(self) -> None:
+        logger.info("[HMM] Releasing conditioning models before loading vae_decode", flush=True)
+        self._release_component("t5")
+        if self.args.task.startswith("i2v"):
+            self._release_component("vae_encode")
+        self._load_component("vae_decode")
+
+    def _start_decoder_prefetch(self) -> None:
+        if not self.single_device or self._decoder_future is not None:
+            return
+        if self._loader is None:
+            raise RuntimeError("single-device HMM loader is not available")
+        logger.info("[HMM] Prefetching vae_decode while high-noise inference runs", flush=True)
+        self._decoder_future = self._loader.submit(self._prepare_decoder)
+
+    def _wait_for_decoder(self) -> None:
+        if self._decoder_future is not None:
+            self._decoder_future.result()
+        elif self.vae_decoder is None:
+            if self.single_device:
+                self._prepare_decoder()
+            else:
+                self._load_component("vae_decode")
+
+    def _activate_low_noise(self) -> None:
+        if self.low_noise is not None:
+            return
+        self._wait_for_decoder()
+        logger.info("[HMM] Releasing high_noise_model before loading low_noise_model", flush=True)
+        self._release_component("high_noise_model")
+        self._load_component("low_noise_model")
+
     def resolve_video_shape(self) -> tuple[tuple[int, int], int]:
         if self.args.task.startswith("i2v"):
-            _, frame_num, height, width = self.vae_encoder.runtime.input_shapes["video"]
+            _, frame_num, height, width = self._input_shapes["vae_encode"]["video"]
         else:
-            _, latent_frames, latent_height, latent_width = self.vae_decoder.runtime.input_shapes["latent"]
+            _, latent_frames, latent_height, latent_width = self._noise_input_shapes()["latent"]
             stride = tuple(int(value) for value in self.cfg.vae_stride)
             frame_num = (latent_frames - 1) * stride[0] + 1
             height = latent_height * stride[1]
@@ -786,18 +934,33 @@ class Wan22HmmPipeline:
         )
         active_expert = None
         for step_index, timestep in enumerate(tqdm(timesteps, desc="Wan2.2 HMM sampling")):
-            # Noise experts are selected by the timestep boundary. They are
-            # loaded on separate devices, so switching does not reload either.
-            expert = self.high_noise if timestep.item() >= boundary else self.low_noise
+            high_noise_step = timestep.item() >= boundary
+            if high_noise_step:
+                if self.high_noise is None:
+                    raise RuntimeError("high_noise_model is no longer resident")
+                expert = self.high_noise
+                # Conditioning outputs have already been copied to host memory.
+                # A background worker can now release their HMMs and load the
+                # decoder while the long-running high-noise forward overlaps it.
+                self._start_decoder_prefetch()
+            else:
+                if self.single_device:
+                    self._activate_low_noise()
+                if self.low_noise is None:
+                    raise RuntimeError("low_noise_model is not resident")
+                expert = self.low_noise
             if active_expert is not None and expert is not active_expert:
-                tqdm.write(
-                    f"[DiT] Switching expert: {active_expert.runtime.name} -> "
-                    f"{expert.runtime.name}; both HMMs remain resident"
-                )
+                if self.single_device:
+                    tqdm.write(f"[DiT] Switched expert: high_noise_model -> {expert.runtime.name}")
+                else:
+                    tqdm.write(
+                        f"[DiT] Switching expert: {active_expert.runtime.name} -> "
+                        f"{expert.runtime.name}; both HMMs remain resident"
+                    )
             elif active_expert is None:
                 tqdm.write(f"[DiT] Activating expert: {expert.runtime.name}")
             active_expert = expert
-            scale = guide_scale[1] if timestep.item() >= boundary else guide_scale[0]
+            scale = guide_scale[1] if high_noise_step else guide_scale[0]
             tqdm.write(
                 f"[DiT] Step {step_index + 1}/{len(timesteps)}: "
                 f"timestep={timestep.item():.3f}, "
@@ -844,12 +1007,13 @@ class Wan22HmmPipeline:
         width, height = size
         image = _resize_with_letterbox(image, width, height)
         image = torch.from_numpy(np.asarray(image, dtype=np.float32).copy()).permute(2, 0, 1) / 127.5 - 1
-        expected_latent = self.vae_decoder.runtime.input_shapes["latent"]
+        expected_latent = self._latent_shape()
         latent_channels, latent_frames, lat_h, lat_w = expected_latent
         patch = self.cfg.patch_size
         seq_len = latent_frames * lat_h * lat_w // (patch[1] * patch[2])
-        if seq_len != self.low_noise.seq_len:
-            raise ValueError(f"DiT sequence mismatch: HMM={self.low_noise.seq_len}, " f"derived={seq_len}")
+        noise_seq_len = int(self._noise_input_shapes()["e"][1])
+        if seq_len != noise_seq_len:
+            raise ValueError(f"DiT sequence mismatch: HMM={noise_seq_len}, " f"derived={seq_len}")
         generator = torch.Generator(device=self.device).manual_seed(seed)
         latent = torch.randn(
             expected_latent,
@@ -873,12 +1037,17 @@ class Wan22HmmPipeline:
             ],
             dim=1,
         ).to(self.device)
+        if self.vae_encoder is None or self.t5 is None:
+            raise RuntimeError("I2V conditioning models are not resident")
         encoded = self.vae_encoder(video)
         y = torch.cat([mask, encoded.to(self.device)], dim=0)
         context = [item.to(self.device) for item in self.t5([prompt], "positive prompt")]
         context_null = [item.to(self.device) for item in self.t5([negative_prompt], "negative prompt")]
 
         latent = self._sample(latent, y, context, context_null, steps, shift, solver, guide_scale, generator)
+        self._wait_for_decoder()
+        if self.vae_decoder is None:
+            raise RuntimeError("vae_decode failed to load")
         video = self.vae_decoder(latent)
         return video
 
@@ -898,7 +1067,7 @@ class Wan22HmmPipeline:
         # T2V starts from CPU-generated Gaussian noise and has no VAE condition.
         width, height = size
         stride, patch = self.cfg.vae_stride, self.cfg.patch_size
-        expected_latent = self.vae_decoder.runtime.input_shapes["latent"]
+        expected_latent = self._latent_shape()
         latent_shape = (
             expected_latent[0],
             (frame_num - 1) // stride[0] + 1,
@@ -908,8 +1077,9 @@ class Wan22HmmPipeline:
         if latent_shape != expected_latent:
             raise ValueError(f"VAE latent mismatch: HMM={expected_latent}, derived={latent_shape}")
         seq_len = math.ceil(latent_shape[2] * latent_shape[3] / (patch[1] * patch[2]) * latent_shape[1])
-        if seq_len != self.low_noise.seq_len:
-            raise ValueError(f"DiT sequence mismatch: HMM={self.low_noise.seq_len}, " f"derived={seq_len}")
+        noise_seq_len = int(self._noise_input_shapes()["e"][1])
+        if seq_len != noise_seq_len:
+            raise ValueError(f"DiT sequence mismatch: HMM={noise_seq_len}, " f"derived={seq_len}")
         generator = torch.Generator(device=self.device).manual_seed(seed)
         latent = torch.randn(
             latent_shape,
@@ -917,16 +1087,29 @@ class Wan22HmmPipeline:
             device=self.device,
             dtype=torch.float32,
         )
+        if self.t5 is None:
+            raise RuntimeError("T5 conditioning model is not resident")
         context = [item.to(self.device) for item in self.t5([prompt], "positive prompt")]
         context_null = [item.to(self.device) for item in self.t5([negative_prompt], "negative prompt")]
 
         latent = self._sample(latent, None, context, context_null, steps, shift, solver, guide_scale, generator)
+        self._wait_for_decoder()
+        if self.vae_decoder is None:
+            raise RuntimeError("vae_decode failed to load")
         video = self.vae_decoder(latent)
         return video
 
     def release(self):
-        for runtime in self.runtimes.values():
-            runtime.release()
+        if self._decoder_future is not None:
+            try:
+                self._decoder_future.result()
+            except BaseException as error:
+                logger.warning(f"Background HMM preparation failed during cleanup: {error}")
+        if self._loader is not None:
+            self._loader.shutdown(wait=True)
+            self._loader = None
+        for name in list(self.runtimes):
+            self._release_component(name)
 
 
 def _sampling_args(args, cfg):
@@ -971,8 +1154,8 @@ def _build_model_paths(args) -> dict[str, Path]:
 
 
 def main(args):
-    # Resolve model/frontend paths and read static HMM signatures before
-    # allocating runtime state, so shape errors fail early.
+    # Resolve all model/frontend paths before allocating runtime state so
+    # missing artifacts fail before any HMM is loaded.
     model_paths = _build_model_paths(args)
     frontend_files = {
         "t5": _required_path(args.t5_frontend, "T5 frontend weights"),
@@ -996,20 +1179,21 @@ def main(args):
         if device_id < 0:
             raise ValueError(f"HOUMO device id must be non-negative, got {device_id}")
         device_managers[device_id] = tcim.runtime.DevManager([device_id], "Xh2HalBackend")
-    pipeline = Wan22HmmPipeline(
-        args,
-        model_paths,
-        device_managers,
-        frontend_files,
-        tokenizer_path,
-        cfg,
-    )
-    size, frame_num = pipeline.resolve_video_shape()
-    logger.info(
-        f"[HMM] task={args.task} size={size} frame_num={frame_num} " "preprocess_device=cpu",
-        flush=True,
-    )
+    pipeline = None
     try:
+        pipeline = Wan22HmmPipeline(
+            args,
+            model_paths,
+            device_managers,
+            frontend_files,
+            tokenizer_path,
+            cfg,
+        )
+        size, frame_num = pipeline.resolve_video_shape()
+        logger.info(
+            f"[HMM] task={args.task} size={size} frame_num={frame_num} " "preprocess_device=cpu",
+            flush=True,
+        )
         with pipeline.perf.scope(PERF_ROOT):
             negative_prompt = args.negative_prompt or cfg.sample_neg_prompt
             prompt = args.prompt or (DEFAULT_PROMPT_I2V if args.task.startswith("i2v") else DEFAULT_PROMPT_T2V)
@@ -1043,8 +1227,9 @@ def main(args):
             with pipeline.perf.scope(f"{PERF_ROOT}.video_save"):
                 _save(video, Path(args.output), args.fps)
     finally:
-        pipeline.release()
-        pipeline.perf.print_summary()
+        if pipeline is not None:
+            pipeline.release()
+            pipeline.perf.print_summary()
         gc.collect()
 
 

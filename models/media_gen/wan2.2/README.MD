@@ -56,8 +56,9 @@
 
 **后摩设备运行要求：**
 
-- `wan2.2-i2v-a14b`: 双卡 2*48GB 可运行；
-- `wan2.2-t2v-a14b`: 双卡 2*48GB 可运行。
+- `wan2.2-i2v-a14b`: 默认使用单张 48GB 设备分段驻留运行；
+- `wan2.2-t2v-a14b`: 默认使用单张 48GB 设备分段驻留运行；
+- 仍可通过 `--no-single-device` 使用原来的多设备、全部 HMM 常驻模式。
 
 **量化硬件要求：**
 
@@ -194,7 +195,7 @@ T2V 不需要 `vae_encode`，因此正常 T2V 流程只会使用：
 
 ### 2.5 演示
 
-`demo.py` 通过 `config.yaml`、`model_name` 和 `model_size` 推导默认路径，不再需要用户传入 `--task`。例如：
+`demo.py` 通过 `config.yaml`、`model_name` 和 `model_size` 推导默认路径，不再需要用户传入 `--task`。默认启用单设备分段驻留并使用 0 号设备。例如：
 
 执行 demo 前需要配置环境变量设置 HMM 推理时间：
 
@@ -211,6 +212,28 @@ T2V 演示：
 ```bash
 python3 demo.py --model_name wan2.2 --model_size t2v-a14b
 ```
+
+如需在其他设备上运行，可以显式传入设备 ID：
+
+```bash
+python3 demo.py \
+  --model_name wan2.2 \
+  --model_size i2v-a14b \
+  --single-device 1
+```
+
+`--single-device` 不带值时使用 0 号设备；不传该参数时同样默认使用 0 号设备。该参数会覆盖 `--t5-device`、`--vae-encode-device`、`--vae-decode-device`、`--high-noise-device` 和 `--low-noise-device`，使全部 HMM 使用同一个 `DevManager`。
+
+如果设备资源允许，希望恢复原来的多设备、全部模型常驻方式，可以使用：
+
+```bash
+python3 demo.py \
+  --model_name wan2.2 \
+  --model_size i2v-a14b \
+  --no-single-device
+```
+
+此时各组件分别使用对应的 `--*-device` 参数，默认映射为 T5/High Noise 使用设备 0，VAE Encoder/VAE Decoder/Low Noise 使用设备 1。
 
 I2V 可显式指定输入图片和 prompt：
 
@@ -247,9 +270,17 @@ ${HOUMO_EXAMPLES_PATH}/data/pic/wan2.2_i2v_input_harvest.jpg
 
 未设置 `HOUMO_EXAMPLES_PATH` 时，demo 会按当前仓库目录结构回退推导示例仓库根目录；也可以通过 `--image` 显式指定图片。
 
-T2V 不会加载或执行 `vae_encode`；I2V 会额外加载 `vae_encode` 并将输入图像编码为扩散条件。
+默认单设备模式采用以下分段驻留流程：
 
-`demo.py` 执行结束后始终打印 `PerfTracker` 性能摘要，包括模型加载、T5、VAE、DiT、采样 step、视频保存等 scope。
+1. 启动时加载 `t5`、`high_noise_model`，I2V 还会加载 `vae_encode`；此时不会加载 `vae_decode` 和 `low_noise_model`。
+2. T5 生成正向和负向文本条件；I2V 同时使用 VAE Encoder 生成图像条件。这些 HMM 输出均已传回 host 侧供后续采样使用。
+3. 第一个 High Noise step 开始时，通过后台线程依次释放 `t5` 和 `vae_encode`（仅 I2V），然后加载 `vae_decode`。主线程不会等待该任务，而是继续执行 High Noise 的 conditional/unconditional forward，因此条件模型释放和 Decoder 加载会与 High Noise 推理重叠。
+4. 首次切换到 Low Noise 时，主线程等待 Decoder 后台加载完成，释放 `high_noise_model`，再加载 `low_noise_model`。
+5. Low Noise 采样完成后运行 `vae_decode`，保存视频；最后释放仍驻留的 HMM。
+
+T2V 不会加载或执行 `vae_encode`。后台线程内部的 T5 释放、VAE Encoder 释放和 VAE Decoder 加载彼此串行，但这整个后台任务与主线程的 High Noise 推理并发执行；实际重叠程度还取决于 `tcim_lite` 和底层 runtime 的并发能力。
+
+模型加载和释放均会打印组件名及设备 ID。Loguru 日志统一通过 `tqdm.write()` 输出，避免后台加载/释放日志破坏采样进度条。`demo.py` 执行结束后始终打印 `PerfTracker` 性能摘要，包括模型加载、释放、T5、VAE、DiT、采样 step 和视频保存等 scope。
 
 ## 3 一键评估
 
@@ -299,7 +330,172 @@ bash test.sh -s all -name wan2.2 -size t2v-a14b
 
 ## 4 参考结果
 
-### 4.1 i2v 演示结果
+本章分别记录默认单设备分段驻留模式和多设备全部 HMM 常驻模式的结果。
+
+### 4.1 单设备分段驻留模式
+
+以下内容为单设备、HMM 分段驻留模式（`--single-device`）的原始日志和实测数据。
+
+#### 4.1.1 i2v 演示结果
+
+I2V demo 使用 4 个采样 steps。
+
+```bash
+[HMM] Component device mapping:
+  t5: device 0
+  vae_decode: device 0
+  low_noise_model: device 0
+  high_noise_model: device 0
+  vae_encode: device 0
+[HMM] Single-device staged loading enabled on device 0
+[HMM] Loaded component=t5 device=0 model=./output/xh2/wan2.2-i2v-a14b_t5.hmm
+[HMM] Loaded component=vae_encode device=0 model=./output/xh2/wan2.2-i2v-a14b_vae_encode.hmm
+[HMM] Loaded component=high_noise_model device=0 model=./output/xh2/wan2.2-i2v-a14b_high_noise.hmm
+[HMM] task=i2v-A14B size=(480, 832) frame_num=81 preprocess_device=cpu
+Sampling solver=euler, timesteps=[1000, 937, 833, 625], expert_boundary=885.000
+[HMM] Prefetching vae_decode while high-noise inference runs
+[HMM] Releasing conditioning models before loading vae_decode
+[HMM] Released component=t5 device=0
+[HMM] Released component=vae_encode device=0
+[HMM] Loaded component=vae_decode device=0 model=./output/xh2/wan2.2-i2v-a14b_vae_decode.hmm
+[DiT] Step 2/4: timestep=937.000, expert=high_noise_model, guide_scale=1.000000
+[HMM] Releasing high_noise_model before loading low_noise_model
+[HMM] Released component=high_noise_model device=0
+[HMM] Loaded component=low_noise_model device=0 model=./output/xh2/wan2.2-i2v-a14b_low_noise.hmm
+[DiT] Switched expert: high_noise_model -> low_noise_model
+[DiT] Step 3/4: timestep=833.000, expert=low_noise_model, guide_scale=1.000000
+[DiT] Step 4/4: timestep=625.000, expert=low_noise_model, guide_scale=1.000000
+Wan2.2 HMM sampling: 100%|███████████████████████████████████████████████████████| 4/4 [30:07<00:00, 451.88s/it]
+Saved video: ./wan2.2-i2v-a14b_demo.mp4 shape=(3, 81, 832, 480)
+[HMM] Released component=vae_decode device=0
+[HMM] Released component=low_noise_model device=0
+Performance Summary: wan2_2
+
+Timing
+Scope             Count    Total(ms)      Avg(ms)      Min(ms)      Max(ms)  Speed
+----------------  -----  -----------  -----------  -----------  -----------  -----
+wan2_2                1  1872203.040  1872203.040  1872203.040  1872203.040      -
+high_noise_model      3   906882.862   302294.287     6312.874   451204.593      -
+  set_input           4    13147.416     3286.854     3274.819     3309.689      -
+  infer               4   816047.831   204011.958   203528.448   204324.197      -
+  get_output          4     2907.670      726.917      724.863      730.477      -
+  load                1     6312.861     6312.861     6312.861     6312.861      -
+  postprocess         2        5.284        2.642        2.582        2.702      -
+  preprocess          4    68316.496    17079.124    15586.560    18293.135      -
+  release             1       77.869       77.869       77.869       77.869      -
+low_noise_model       3   912175.642   304058.547     5632.338   455197.072      -
+  set_input           4    12817.320     3204.330     2958.598     3293.140      -
+  infer               4   822777.526   205694.382   205319.760   206186.044      -
+  get_output          4     2908.033      727.008      725.284      729.778      -
+  load                1     5632.326     5632.326     5632.326     5632.326      -
+  postprocess         2        5.456        2.728        2.681        2.775      -
+  preprocess          4    67889.860    16972.465    15370.853    18216.397      -
+  release             1       77.570       77.570       77.570       77.570      -
+t5                    3     2171.612      723.871      185.847     1793.445      -
+  set_input           2       10.992        5.496        1.710        9.283      -
+  infer               2      356.527      178.263      178.140      178.387      -
+  get_output          2        5.689        2.845        2.816        2.874      -
+  load                1     1793.420     1793.420     1793.420     1793.420      -
+  preprocess          2        4.280        2.140        1.683        2.597      -
+  release             1       78.118       78.118       78.118       78.118      -
+vae_decode            2    35983.884    17991.942     2039.425    33944.460      -
+  set_input           1      748.467      748.467      748.467      748.467      -
+  infer               1    33068.303    33068.303    33068.303    33068.303      -
+  get_output          1       89.255       89.255       89.255       89.255      -
+  load                1     2039.409     2039.409     2039.409     2039.409      -
+  postprocess         1       38.076       38.076       38.076       38.076      -
+  preprocess          1        0.200        0.200        0.200        0.200      -
+  release             1       98.447       98.447       98.447       98.447      -
+vae_encode            2    25739.492    12869.746     2513.353    23226.139      -
+  set_input           1       99.534       99.534       99.534       99.534      -
+  infer               1    22380.357    22380.357    22380.357    22380.357      -
+  get_output          1      734.459      734.459      734.459      734.459      -
+  load                1     2513.340     2513.340     2513.340     2513.340      -
+  postprocess         1        0.018        0.018        0.018        0.018      -
+  preprocess          1       11.601       11.601       11.601       11.601      -
+  release             1       75.332       75.332       75.332       75.332      -
+video_save            1      995.062      995.062      995.062      995.062      -
+```
+
+#### 4.1.2 t2v 演示结果
+
+T2V demo 使用 4 个采样 steps。
+
+```bash
+[HMM] Component device mapping:
+  t5: device 0
+  vae_decode: device 0
+  low_noise_model: device 0
+  high_noise_model: device 0
+[HMM] Single-device staged loading enabled on device 0
+[HMM] Loaded component=t5 device=0 model=./output/xh2/wan2.2-t2v-a14b_t5.hmm
+[HMM] Loaded component=high_noise_model device=0 model=./output/xh2/wan2.2-t2v-a14b_high_noise.hmm
+[HMM] task=t2v-A14B size=(480, 832) frame_num=81 preprocess_device=cpu
+Sampling solver=euler, timesteps=[1000, 937, 833, 625], expert_boundary=885.000
+[HMM] Prefetching vae_decode while high-noise inference runs
+[HMM] Releasing conditioning models before loading vae_decode
+[DiT] Activating expert: high_noise_model
+[DiT] Step 1/4: timestep=1000.000, expert=high_noise_model, guide_scale=1.000000
+[HMM] Released component=t5 device=0
+[HMM] Loaded component=vae_decode device=0 model=./output/xh2/wan2.2-t2v-a14b_vae_decode.hmm
+[DiT] Step 2/4: timestep=937.000, expert=high_noise_model, guide_scale=1.000000
+[HMM] Releasing high_noise_model before loading low_noise_model
+[HMM] Released component=high_noise_model device=0
+[HMM] Loaded component=low_noise_model device=0 model=./output/xh2/wan2.2-t2v-a14b_low_noise.hmm
+[DiT] Switched expert: high_noise_model -> low_noise_model
+[DiT] Step 3/4: timestep=833.000, expert=low_noise_model, guide_scale=1.000000
+[DiT] Step 4/4: timestep=625.000, expert=low_noise_model, guide_scale=1.000000
+Wan2.2 HMM sampling: 100%|███████████████████████████████████████████████████████| 4/4 [30:07<00:00, 451.88s/it]
+Saved video: ./wan2.2-t2v-a14b_demo.mp4 shape=(3, 81, 832, 480)
+[HMM] Released component=vae_decode device=0
+[HMM] Released component=low_noise_model device=0
+Performance Summary: wan2_2
+
+Timing
+Scope             Count    Total(ms)      Avg(ms)      Min(ms)      Max(ms)  Speed
+----------------  -----  -----------  -----------  -----------  -----------  -----
+wan2_2                1  1842673.798  1842673.798  1842673.798  1842673.798      -
+high_noise_model      3   911471.351   303823.784     6186.452   453390.548      -
+  set_input           4     9435.050     2358.763     2357.093     2361.572      -
+  infer               4   823865.936   205966.484   205366.900   206470.211      -
+  get_output          4     2906.918      726.729      726.043      727.887      -
+  load                1     6186.440     6186.440     6186.440     6186.440      -
+  postprocess         2        5.528        2.764        2.752        2.776      -
+  preprocess          4    68926.484    17231.621    15277.283    19470.444      -
+  release             1       77.048       77.048       77.048       77.048      -
+low_noise_model       3   901390.379   300463.460     5599.185   449115.003      -
+  set_input           4     9379.279     2344.820     2330.167     2363.781      -
+  infer               4   814770.627   203692.657   203458.010   203856.108      -
+  get_output          4     2927.659      731.915      727.057      740.117      -
+  load                1     5599.174     5599.174     5599.174     5599.174      -
+  postprocess         2        5.311        2.655        2.654        2.657      -
+  preprocess          4    68563.045    17140.761    16199.301    17872.920      -
+  release             1       78.418       78.418       78.418       78.418      -
+t5                    3     2126.835      708.945      184.975     1755.768      -
+  set_input           2        3.468        1.734        1.531        1.937      -
+  infer               2      356.749      178.374      178.185      178.563      -
+  get_output          2        6.109        3.055        2.703        3.407      -
+  load                1     1755.743     1755.743     1755.743     1755.743      -
+  preprocess          2        4.023        2.011        1.412        2.611      -
+  release             1       78.703       78.703       78.703       78.703      -
+vae_decode            2    36089.784    18044.892     2360.423    33729.361      -
+  set_input           1      747.497      747.497      747.497      747.497      -
+  infer               1    32855.895    32855.895    32855.895    32855.895      -
+  get_output          1       89.124       89.124       89.124       89.124      -
+  load                1     2360.410     2360.410     2360.410     2360.410      -
+  postprocess         1       36.462       36.462       36.462       36.462      -
+  preprocess          1        0.227        0.227        0.227        0.227      -
+  release             1       96.002       96.002       96.002       96.002      -
+video_save            1     1033.793     1033.793     1033.793     1033.793      -
+```
+
+### 4.2 全部 HMM 常驻模式
+
+以下内容为多设备、全部 HMM 持续驻留模式（`--no-single-device`）的原始日志和实测数据。
+
+#### 4.2.1 i2v 演示结果
+
+i2v demo 使用 4 个采样 steps。
 
 ```bash
 [HMM] Component device mapping:
@@ -323,13 +519,8 @@ Sampling solver=euler, timesteps=[1000, 937, 833, 625], expert_boundary=885.000
 [DiT] Step 4/4: timestep=625.000, expert=low_noise_model, guide_scale=1.000000
 Wan2.2 HMM sampling: 100%|█████████████████████████████████████████████████████████| 4/4 [30:05<00:00, 451.41s/it]
 Saved video: ./wan2.2-i2v-a14b_demo.mp4 shape=(3, 81, 832, 480)
-```
+Performance Summary: wan2_2
 
-### 4.2 i2v 性能结果
-
-i2v demo 使用 4 个采样 steps。
-
-```bash
 Timing
 Scope             Count    Total(ms)      Avg(ms)      Min(ms)      Max(ms)  Speed
 ----------------  -----  -----------  -----------  -----------  -----------  -----
@@ -371,7 +562,9 @@ vae_encode            2    25643.400    12821.700     2768.195    22875.205     
 video_save            1      689.138      689.138      689.138      689.138      -
 ```
 
-### 4.3 t2v 演示结果
+#### 4.2.2 t2v 演示结果
+
+t2v demo 使用 4 个采样 steps。
 
 ```bash
 [HMM] Component device mapping:
@@ -393,13 +586,8 @@ Sampling solver=euler, timesteps=[1000, 937, 833, 625], expert_boundary=885.000
 [DiT] Step 4/4: timestep=625.000, expert=low_noise_model, guide_scale=1.000000
 Wan2.2 HMM sampling: 100%|████████████████████████████████████████| 4/4 [30:04<00:00, 451.18s/it]
 Saved video: ./wan2.2-t2v-a14b_demo.mp4 shape=(3, 81, 832, 480)
-```
+Performance Summary: wan2_2
 
-### 4.4 t2v 性能结果
-
-t2v demo 使用 4 个采样 steps。
-
-```bash
 Timing
 Scope             Count    Total(ms)      Avg(ms)      Min(ms)      Max(ms)  Speed
 ----------------  -----  -----------  -----------  -----------  -----------  -----
@@ -434,13 +622,14 @@ vae_decode            2    36929.111    18464.555     2323.030    34606.080     
 video_save            1      807.319      807.319      807.319      807.319      -
 ```
 
-### 4.5 性能指标说明
+### 4.3 性能指标说明
 
-当前 `demo.py` 使用 `PerfTracker` 记录性能，统计树的根节点为 `wan2_2`。根节点覆盖实际推理和视频保存过程，不包含参数解析、HMM 初始化前的路径处理、`release()` 和进程退出清理。
+当前 `demo.py` 使用 `PerfTracker` 记录性能，统计树的根节点为 `wan2_2`。根 scope 在 Pipeline 初始化完成后进入、视频保存完成后退出，因此不包含参数解析、启动阶段首批 HMM 的加载和根 scope 退出后的最终释放；单设备模式在采样期间发生的后台换入换出包含在根 scope 的 wall time 内。各组件的 `load` 和 `release` scope 会独立记录并显示在最终报告中。
 
 当前 scope 口径如下：
 
 - `wan2_2.<component>.load`: 对应 HMM 加载时间；
+- `wan2_2.<component>.release`: 对应 HMM、Option、WeightManager 的引用清理和 `gc.collect()` 时间；
 - `wan2_2.<component>.preprocess`: 对应组件输入的 shape、dtype、device、contiguous 和 host-side frontend 处理；
 - `wan2_2.<component>.set_input`: 将输入绑定到 HMM 的时间；
 - `wan2_2.<component>.infer`: HMM `run()` 和 `sync()` 时间；
@@ -451,9 +640,11 @@ video_save            1      807.319      807.319      807.319      807.319     
 
 High/low Noise DiT 每个采样 step 会执行 conditional 和 unconditional 两次 forward，因此其 `preprocess`、`set_input`、`infer`、`get_output` 的 `Count` 是采样步数的两倍；CFG 和 scheduler 每个 step 只执行一次，计入当前 expert 的 `postprocess`。这样可以分别观察 high-noise 和 low-noise Expert 的真实计算开销。
 
+在单设备分段驻留模式中，T5/VAE Encoder 的 `release` 和 VAE Decoder 的 `load` 由后台线程执行，并与 High Noise 推理重叠；切换到 Low Noise 前才等待后台任务完成。由于并发 scope 的时间区间会重叠，不能通过累加全部子项计算端到端耗时，应以根 scope `wan2_2` 的 wall time 为准。
+
 当前未单独展示的内容包括 scheduler 初始化、expert 路由判断、timestep reshape、进度条输出以及少量 Python 控制逻辑；这些操作耗时很小，会直接包含在根节点 `wan2_2` 中。
 
-当前已有实测结果（480×832、81 帧、4 steps）中的核心指标如下。
+当前已有 `全部HMM常驻模式` 实测结果（480×832、81 帧、4 steps）中的核心指标如下:
 
 I2V：
 
