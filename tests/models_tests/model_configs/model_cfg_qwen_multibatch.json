@@ -1,0 +1,50 @@
+{
+    "obsolete": false,
+    "model_dir": "models/llm/qwen3.5/qwen_multibatch",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [1],
+        "dev_mem": ["24g"]
+    },
+    "support_platform": ["x86_64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "demo", "perf"]
+    },
+    "get_model_params": {
+        "xh2": {
+            "type": ["hmm"],
+            "download_dir": ["cached_models"],
+            "extract_dir": ["cached_models/hmm_xh2_qwen_multibatch_9b_256k_b4"],
+            "model_name": ["qwen3.5"],
+            "model_size": ["9b"],
+            "context_length": ["256k"],
+            "ndevice": [1],
+            "batch": [4],
+            "quant_type": ["w4a8"]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model-dir": ["cached_models/hmm_xh2_qwen_multibatch_9b_256k_b4"],
+            "ndevice": [1],
+            "request": [8]
+        }
+    },
+    "test_sh_params": [
+        ["--step", "demo", "--batch", "4", "--request", "8"]
+    ],
+    "perf_metrics": {
+        "xh2": {
+            "x86_64": {
+                "prefill": 1165.65,
+                "decode": 53.33,
+                "end2end": 40.40
+            }
+        }
+    },
+    "perf_params": "demo"
+}

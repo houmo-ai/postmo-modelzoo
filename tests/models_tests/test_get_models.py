@@ -485,6 +485,16 @@ def test_llm_qwen3_get_model(setup_logging) -> None:
     _get_model_func("qwen3", setup_logging)
 
 
+@pytest.mark.qwen_multibatch
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_llm_qwen_multibatch_get_model")
+def test_llm_qwen_multibatch_get_model(setup_logging) -> None:
+    """test_llm_qwen_multibatch_get_model"""
+    _get_model_func("qwen_multibatch", setup_logging)
+
+
 @pytest.mark.qwen_pipeline
 @pytest.mark.ndevice_2
 @pytest.mark.dev_mem_24g

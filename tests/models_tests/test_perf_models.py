@@ -242,6 +242,15 @@ def test_llm_qwen3_perf(setup_logging) -> None:
     _perf_func("qwen3", setup_logging)
 
 
+@pytest.mark.qwen_multibatch
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.perf
+def test_llm_qwen_multibatch_perf(setup_logging) -> None:
+    """test_llm_qwen_multibatch_perf"""
+    _perf_func("qwen_multibatch", setup_logging)
+
+
 @pytest.mark.qwen_pipeline
 @pytest.mark.ndevice_2
 @pytest.mark.dev_mem_24g

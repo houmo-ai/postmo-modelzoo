@@ -440,6 +440,15 @@ def test_llm_qwen3_demo(setup_logging) -> None:
     _demo_func("qwen3", setup_logging)
 
 
+@pytest.mark.qwen_multibatch
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.demo
+def test_llm_qwen_multibatch_demo(setup_logging) -> None:
+    """test_llm_qwen_multibatch_demo"""
+    _demo_func("qwen_multibatch", setup_logging)
+
+
 @pytest.mark.qwen_pipeline
 @pytest.mark.ndevice_2
 @pytest.mark.dev_mem_24g
