@@ -21,9 +21,20 @@
 """TCIM-Lite-compatible runtime adapter for HMONNX inference."""
 
 import math
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
+
+
+_TORCH_BFLOAT16_NAME = "torch.bfloat16"
+
+
+class Device(Enum):
+    """Host/device marker compatible with the tcim-lite tensor API."""
+
+    CPU = "cpu"
+    CUDA = "cuda"
 
 
 def _is_torch_tensor(value):
@@ -104,6 +115,10 @@ def _copy_tensor_value(target, source, name):
 
 
 def _to_numpy_dtype(dtype):
+    if str(dtype) == _TORCH_BFLOAT16_NAME:
+        # NumPy has no portable bfloat16 dtype. tcim-lite exposes its host
+        # representation as the underlying uint16 words.
+        return np.dtype(np.uint16)
     try:
         return np.dtype(dtype)
     except TypeError:
@@ -194,12 +209,15 @@ class Tensor:
 
     @property
     def device(self):
-        return self._info.device
+        if self._info.device is None:
+            return Device.CPU
+        device_type = getattr(self._info.device, "type", str(self._info.device))
+        return Device.CUDA if str(device_type).startswith("cuda") else Device.CPU
 
     @property
     def device_id(self):
-        device = self.device
-        return getattr(device, "idx", None) if device is not None else None
+        device = self._info.device
+        return getattr(device, "index", getattr(device, "idx", None))
 
     @property
     def mem_size(self):
@@ -209,30 +227,39 @@ class Tensor:
         if isinstance(self._value, np.ndarray):
             return self._value
         if _is_torch_tensor(self._value):
-            return self._value.detach().cpu().numpy()
+            value = self._value.detach().cpu()
+            if str(value.dtype) == _TORCH_BFLOAT16_NAME:
+                import torch
+
+                return value.view(torch.uint16).numpy()
+            return value.numpy()
         if hasattr(self._value, "numpy"):
             return self._value.numpy()
         raise TypeError("tensor value does not support host conversion")
 
     def astype(self, dtype):
+        if (
+            _is_torch_tensor(self._value)
+            and str(self._value.dtype) == _TORCH_BFLOAT16_NAME
+        ):
+            return Tensor(self._value.float().cpu().numpy().astype(dtype))
         return Tensor(self.numpy().astype(dtype), self._info.astype(dtype))
 
-    def clone(self):
+    def clone(self, copy=True):
+        if not copy:
+            return Tensor(self._value, self._info.clone())
         if isinstance(self._value, np.ndarray):
             return Tensor(self._value.copy(), self._info.clone())
         if hasattr(self._value, "clone"):
             return Tensor(self._value.clone(), self._info.clone())
         raise TypeError("tensor value does not support cloning")
 
-    def copy_to(self, source):
-        source_value = source.value if isinstance(source, Tensor) else source
-        if isinstance(self._value, np.ndarray):
-            np.copyto(self._value, Tensor(source_value).numpy())
-        elif hasattr(self._value, "copy_"):
-            self._value.copy_(source_value)
-        else:
-            raise TypeError("tensor value does not support copying")
-        return self
+    def copy_to(self, destination):
+        destination = (
+            destination if isinstance(destination, Tensor) else Tensor(destination)
+        )
+        _copy_tensor_value(destination.value, self._value, self._info.name)
+        return destination
 
     def set_zero(self):
         value = _tensor_data(self._value)
@@ -244,8 +271,29 @@ class Tensor:
             raise TypeError("tensor value does not support zeroing")
         return self
 
-    def to_host(self):
-        return self
+    def to_host(self, copy=False):
+        array = self.numpy()
+        if copy or not array.flags.c_contiguous:
+            array = (
+                np.ascontiguousarray(array).copy()
+                if copy
+                else np.ascontiguousarray(array)
+            )
+        return Tensor(array)
+
+    def select_batch(self, indices):
+        value = _tensor_data(self._value)
+        if isinstance(indices, int):
+            return Tensor(value[indices : indices + 1])
+        indices = tuple(indices)
+        if indices and indices == tuple(range(indices[0], indices[0] + len(indices))):
+            return Tensor(value[indices[0] : indices[-1] + 1])
+        return Tensor(value[list(indices)])
+
+    def select_roi(self, starts, sizes):
+        value = _tensor_data(self._value)
+        slices = tuple(slice(start, start + size) for start, size in zip(starts, sizes))
+        return Tensor(value[slices])
 
     def __array__(self, dtype=None):
         array = self.numpy()
@@ -291,6 +339,8 @@ class _SharedModelGroup:
         self.graphs = graphs
         self.auto_offload = config["auto_offload"]
         self.cuda_graph = config["cuda_graph"]
+        self.fast = config["fast"]
+        self.golden = config["golden"]
         self.layer_infos = None
 
 
@@ -331,6 +381,8 @@ class WeightManager:
         decode,
         auto_offload=False,
         cuda_graph=False,
+        fast=False,
+        golden=False,
     ):
         paths = {
             "prefill": self._model_key(prefill),
@@ -353,6 +405,8 @@ class WeightManager:
             {
                 "auto_offload": bool(auto_offload),
                 "cuda_graph": bool(cuda_graph),
+                "fast": bool(fast),
+                "golden": bool(golden),
             },
         )
         self._resources.append(loader)
@@ -361,8 +415,29 @@ class WeightManager:
         self.shared = True
         return self
 
+    def unregister_model_group(self, prefill, decode):
+        keys = (self._model_key(prefill), self._model_key(decode))
+        group = self._groups.get(keys[0])
+        for key in keys:
+            if self._groups.get(key) is group:
+                self._groups.pop(key, None)
+        if group is not None and group.loader in self._resources:
+            self._resources.remove(group.loader)
+        self._session_groups = {
+            session_id: session_group
+            for session_id, session_group in self._session_groups.items()
+            if session_group is not group
+        }
+        self.shared = bool(self._groups)
+
     def is_registered(self, model_path):
         return self._model_key(model_path) in self._groups
+
+    def enable_golden(self, model_path):
+        group = self._groups.get(self._model_key(model_path))
+        if group is not None:
+            group.golden = True
+        return self
 
     def get_input_names(self, model_path):
         key = self._model_key(model_path)
@@ -384,6 +459,8 @@ class WeightManager:
         config = config_type()
         config.enable_auto_offload = group.auto_offload
         config.enable_cuda_graph = group.cuda_graph
+        config.enable_fast = group.fast
+        config.enable_golden = group.golden
         config.exec_devices = list(self.device_manager.device_ids)
         if key == group.paths["decode"]:
             config.layers = group.layer_infos
@@ -414,6 +491,7 @@ class Option:
             self.weight_manager = None
             self.device_manager = DevManager(device_or_manager)
         self.dummy_tensor_names = ()
+        self.golden_dir = None
 
     def set_dummy_tensors(self, names):
         if isinstance(names, str):
@@ -427,6 +505,47 @@ class Option:
             raise ValueError("dummy tensor names must be non-empty strings")
         self.dummy_tensor_names = tuple(dict.fromkeys(names))
         return self
+
+    def set_golden(self, golden_dir):
+        if golden_dir in (None, False, ""):
+            self.golden_dir = None
+            return self
+        if golden_dir is True:
+            raise ValueError("golden_dir must be a filesystem path")
+        path = Path(golden_dir)
+        if not str(path):
+            raise ValueError("golden_dir must be a filesystem path")
+        self.golden_dir = str(path)
+        return self
+
+
+def _enable_registered_golden(manager, model_path):
+    if manager is None:
+        return
+    manager.enable_golden(model_path)
+
+
+def _configure_session_golden(session, golden_dir):
+    if session is None or not golden_dir:
+        return
+    dump_dir = str(Path(golden_dir))
+    Path(dump_dir).mkdir(parents=True, exist_ok=True)
+    session.save_golden = True
+    session.golden_dir = dump_dir
+    session.save_golden_dir = dump_dir
+    session._save_golden_dir = dump_dir
+    session._golden_dir = dump_dir
+    reset_step = getattr(session, "reset_step", None)
+    if callable(reset_step):
+        reset_step()
+
+
+def _advance_session_golden_step(session):
+    if session is None or not getattr(session, "save_golden", False):
+        return
+    update_step = getattr(session, "update_step", None)
+    if callable(update_step):
+        update_step()
 
 
 def _get_hmonnx_inference():
@@ -511,7 +630,10 @@ class Module:
             raise ValueError(
                 "registered model uses the WeightManager device configuration"
             )
+        if self.option.golden_dir:
+            _enable_registered_golden(manager, self.model_path)
         self._session = self._create_session(manager)
+        _configure_session_golden(self._session, self.option.golden_dir)
         target_device = _normalize_device(device, self.option)
         if not registered and hasattr(self._session, "to"):
             self._session.to(target_device)
@@ -637,7 +759,12 @@ class Module:
     def set_input(self, name, value):
         self._check_input_name(name)
         unwrapped = self._unwrap_input(value)
-        self.inputs[name] = unwrapped
+        if isinstance(value, Tensor) or _is_backend_cache_tensor(unwrapped):
+            self.inputs[name] = unwrapped
+        elif name in self.inputs:
+            _copy_tensor_value(self.inputs[name], unwrapped, name)
+        else:
+            self.inputs[name] = unwrapped
         return self
 
     def set_dev_input(self, name, value):
@@ -654,6 +781,9 @@ class Module:
         if name not in self.inputs:
             raise RuntimeError(f"input has not been bound: {name}")
         return Tensor(self.inputs[name], self.inputs_info[name])
+
+    def get_input(self, name):
+        return self.get_dev_input(name)
 
     def _normalize_outputs(self, result):
         if isinstance(result, dict):
@@ -684,6 +814,7 @@ class Module:
                 _copy_tensor_value(target.value, normalized[name], name)
                 normalized[name] = target.value
         self.outputs = normalized
+        _advance_session_golden_step(self._session)
         if sync:
             self.sync()
         return self
@@ -692,10 +823,13 @@ class Module:
         self._check_output_name(name)
         if name not in self.outputs:
             raise RuntimeError("module has not run successfully")
-        return Tensor(self.outputs[name], self.outputs_info[name])
+        return Tensor(self.outputs[name], self.outputs_info[name]).to_host(copy=True)
 
     def get_dev_output(self, name):
-        return self.get_output(name)
+        self._check_output_name(name)
+        if name not in self.outputs:
+            raise RuntimeError("module has not run successfully")
+        return Tensor(self.outputs[name], self.outputs_info[name])
 
     def set_dev_output(self, name, value):
         self._check_output_name(name)
@@ -704,6 +838,9 @@ class Module:
         self._bound_outputs[name] = value
         return self
 
+    def set_output(self, name, value):
+        return self.set_dev_output(name, value)
+
     def sync(self):
         # HMONNXInference.run() is synchronous, so no backend wait is needed.
         return None
@@ -711,3 +848,59 @@ class Module:
 
 def load(model_path, option=None, device=None):
     return Module.load(model_path, option=option, device=device)
+
+
+def load_model_group(
+    prefill,
+    decode,
+    option=None,
+    *,
+    auto_offload=None,
+    cuda_graph=False,
+    fast=False,
+    golden=False,
+    golden_dir=None,
+    decode_dummy_tensors=(),
+):
+    """Load a prefill/decode pair with one shared HMONNX weight pool."""
+
+    option = option if isinstance(option, Option) else Option(option or 0)
+    manager = option.weight_manager
+    if manager is None:
+        manager = WeightManager(option.device_manager)
+    if auto_offload is None:
+        auto_offload = manager.device_manager.dev_count > 1
+    if golden_dir is None:
+        golden_dir = option.golden_dir
+    if golden_dir:
+        golden = True
+
+    manager.register_model_group(
+        prefill=prefill,
+        decode=decode,
+        auto_offload=auto_offload,
+        cuda_graph=cuda_graph,
+        fast=fast,
+        golden=golden,
+    )
+    if decode_dummy_tensors is None:
+        prefill_names = manager.get_input_names(prefill)
+        decode_names = set(manager.get_input_names(decode))
+        decode_dummy_tensors = tuple(
+            name
+            for name in prefill_names[1:]
+            if name not in {"valid_length", "current_length"} and name in decode_names
+        )
+    prefill_option = Option(manager)
+    decode_option = Option(manager).set_dummy_tensors(decode_dummy_tensors)
+    if golden_dir:
+        golden_root = Path(golden_dir)
+        prefill_option.set_golden(golden_root / "prefill")
+        decode_option.set_golden(golden_root / "decode")
+    try:
+        prefill_module = Module.load(prefill, option=prefill_option)
+        decode_module = Module.load(decode, option=decode_option)
+    except Exception:
+        manager.unregister_model_group(prefill, decode)
+        raise
+    return prefill_module, decode_module
