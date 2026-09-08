@@ -769,7 +769,7 @@ def test_detection_yolox_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_diffusion_z_image_turbo_get_model")
-def test_diffusion_z_image_turbo_get_model(setup_logging) -> None:
-    """test_diffusion_z_image_turbo_get_model"""
+@pytest.mark.dependency(name="test_get_models.py::test_media_gen_z_image_turbo_get_model")
+def test_media_gen_z_image_turbo_get_model(setup_logging) -> None:
+    """test_media_gen_z_image_turbo_get_model"""
     _get_model_func("z-image-turbo", setup_logging)

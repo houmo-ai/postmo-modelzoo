@@ -103,11 +103,11 @@ python3 get_model.py --type hmm --model_name z-image-turbo --model_size 6b
 docker run -it --gpus all --pid=host -w /hmdd -v $PWD:/hmdd --shm-size 64g harbor.houmo.ai/toolchain/release:Dadao-xh2-x.y.z-ubuntu2404-x86.64 /bin/bash
 ```
 
-进入 docker 后 source 环境变量，并进入 `models/diffusion/z-image` 目录，执行 `ptq.py` 脚本：
+进入 docker 后 source 环境变量，并进入 `models/media_gen/z-image` 目录，执行 `ptq.py` 脚本：
 
 ```bash
 source env.sh
-cd models/diffusion/z-image
+cd models/media_gen/z-image
 python3 ptq.py
 ```
 
@@ -354,6 +354,37 @@ Performance summary:
 Generation config: resolution=1024x1024, prompts=1, images=1, steps=8
 Generation average: denoise_per_step=3.622 s, dit_per_step=3.621 s
 Generation throughput: latency_per_image=31.152 s, throughput=0.032 images/s
+```
+
+如果替换 Dit 模型为双芯，参考性能日志如下：
+
+```bash
+================================================================================
+Performance summary:
++--------------------------+-------+---------+---------+---------+----------------------------+
+| Stage                    | Count | Time(s) |  Avg(s) | Percent | Notes                      |
++--------------------------+-------+---------+---------+---------+----------------------------+
+| init_total               |     1 | 101.122 | 101.122 |  100.0% | model setup end-to-end     |
+|   load_demo_dependencies |     1 |   0.430 |   0.430 |    0.4% | tokenizer/scheduler/config |
+|   load_runtime_models    |     1 |  97.476 |  97.476 |   96.4% | all HMM runtimes           |
+|     load_encoder_runtime |     1 |  32.889 |  32.889 |   33.7% | share of runtime loading   |
+|     load_dit_runtime     |     1 |  60.508 |  60.508 |   62.1% | share of runtime loading   |
+|     load_vae_runtime     |     1 |   3.504 |   3.504 |    3.6% | share of runtime loading   |
+| generation_end_to_end    |     1 |  21.946 |  21.946 |  100.0% | generate_image total       |
+|   text_encode            |     1 |   0.844 |   0.844 |    3.8% | prompt encoder             |
+|   prepare_latents        |     1 |   0.001 |   0.001 |    0.0% | latent init                |
+|   denoise_total          |     8 |  20.034 |   2.504 |   91.3% | all denoising steps        |
+|     dit_total            |     8 |  20.026 |   2.503 |  100.0% | share of denoising         |
+|       dit_preprocess     |     8 |   0.016 |   0.002 |    0.1% | t_embedder/patchify/masks  |
+|       dit_runtime        |     8 |  20.003 |   2.500 |   99.9% | HMM runtime                |
+|       dit_postprocess    |     8 |   0.006 |   0.001 |    0.0% | crop/unpatchify            |
+|     scheduler_total      |     8 |   0.001 |   0.000 |    0.0% | share of denoising         |
+|   vae_decode             |     1 |   1.030 |   1.030 |    4.7% | latent to image tensor     |
+|   postprocess            |     1 |   0.037 |   0.037 |    0.2% | image processor            |
++--------------------------+-------+---------+---------+---------+----------------------------+
+Generation config: resolution=1024x1024, prompts=1, images=1, steps=8
+Generation average: denoise_per_step=2.504 s, dit_per_step=2.503 s
+Generation throughput: latency_per_image=21.946 s, throughput=0.046 images/s
 ```
 
 ## 5 免责声明

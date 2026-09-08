@@ -950,9 +950,9 @@ def test_detection_yolox_compile(setup_logging) -> None:
 @pytest.mark.dev_mem_24g
 @pytest.mark.compile
 @pytest.mark.dependency(
-    name="test_compile_models.py::test_diffusion_z_image_turbo_compile",
-    depends_on=["test_quant_models.py::test_diffusion_z_image_turbo_quant"],
+    name="test_compile_models.py::test_media_gen_z_image_turbo_compile",
+    depends_on=["test_quant_models.py::test_media_gen_z_image_turbo_quant"],
 )
-def test_diffusion_z_image_turbo_compile(setup_logging) -> None:
-    """test_diffusion_z_image_turbo_compile"""
+def test_media_gen_z_image_turbo_compile(setup_logging) -> None:
+    """test_media_gen_z_image_turbo_compile"""
     _compile_func("z-image-turbo", setup_logging)

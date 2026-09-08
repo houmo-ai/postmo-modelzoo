@@ -898,9 +898,9 @@ def test_detection_yolox_quant(setup_logging) -> None:
 @pytest.mark.dev_mem_24g
 @pytest.mark.quant
 @pytest.mark.dependency(
-    name="test_quant_models.py::test_diffusion_z_image_turbo_quant",
-    depends_on=["test_get_models.py::test_diffusion_z_image_turbo_get_model"],
+    name="test_quant_models.py::test_media_gen_z_image_turbo_quant",
+    depends_on=["test_get_models.py::test_media_gen_z_image_turbo_get_model"],
 )
-def test_diffusion_z_image_turbo_quant(setup_logging) -> None:
-    """test_diffusion_z_image_turbo_quant"""
+def test_media_gen_z_image_turbo_quant(setup_logging) -> None:
+    """test_media_gen_z_image_turbo_quant"""
     _quant_func("z-image-turbo", setup_logging)

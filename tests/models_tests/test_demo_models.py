@@ -696,6 +696,6 @@ def test_detection_yolox_demo(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.demo
-def test_diffusion_z_image_turbo_demo(setup_logging) -> None:
-    """test_diffusion_z_image_turbo_demo"""
+def test_media_gen_z_image_turbo_demo(setup_logging) -> None:
+    """test_media_gen_z_image_turbo_demo"""
     _demo_func("z-image-turbo", setup_logging)

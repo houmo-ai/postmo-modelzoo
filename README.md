@@ -159,7 +159,6 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | yolov9m                 | detection    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | yolov10m                | detection    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | yolox                   | detection    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
-| z-image                 | diffusion    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | bge                     | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | gte                     | embedding    | xh2    | ❌️   | ❌️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-embedding         | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
@@ -180,6 +179,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | qwen_pipeline           | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | CoPaw-Flash-9B          | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
 | wan2.2                  | media_gen    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| z-image                 | media_gen    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | glm-ocr                 | ocr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | lprnet                  | ocr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | mineru2.5               | ocr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |

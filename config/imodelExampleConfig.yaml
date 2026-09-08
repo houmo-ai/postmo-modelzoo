@@ -725,9 +725,9 @@ tts_qwen3_tts:
 #####################################################
 diffusion_z_image_turbo:
   include:
-    - models/diffusion/z-image
+    - models/media_gen/z-image
   exclude:
-    - models/diffusion/z-image/README.MD
+    - models/media_gen/z-image/README.MD
   example_case:
     - diffusion_z_image_turbo_test:
         test_type: models_tests

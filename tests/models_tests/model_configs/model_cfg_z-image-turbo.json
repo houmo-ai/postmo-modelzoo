@@ -1,6 +1,6 @@
 {
     "obsolete": false,
-    "model_dir": "models/diffusion/z-image",
+    "model_dir": "models/media_gen/z-image",
     "model_type": "llm",
     "dependencies": {
         "ndevice": [1],
