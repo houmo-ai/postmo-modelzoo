@@ -21,6 +21,7 @@
 import sys
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -29,6 +30,16 @@ from loguru import logger
 from .formatter import format_report
 from .metrics import derive_metrics, derive_speeds
 from .stats import PerfReport, ScopeStats
+
+
+@dataclass(eq=False)
+class PerfSpan:
+    """Opaque handle for one lifecycle timing sample."""
+
+    path: str
+    started_ns: int
+    elapsed_ns: int = 0
+    paused: bool = False
 
 
 class PerfTracker:
@@ -48,7 +59,7 @@ class PerfTracker:
         self.time_unit = time_unit
         self._scopes: dict[str, ScopeStats] = {}
         self._metrics: dict[str, dict[str, Any]] = {}
-        self._active: dict[str, int] = {}
+        self._spans: set[PerfSpan] = set()
 
     @classmethod
     def create(
@@ -78,10 +89,23 @@ class PerfTracker:
         stats.add(elapsed_ms)
 
     def _check_unfinished(self) -> None:
-        if not self._active:
+        if not self._spans:
             return
-        paths = ", ".join(sorted(repr(path) for path in self._active))
+        paths = ", ".join(sorted(repr(span.path) for span in self._spans))
         raise RuntimeError(f"perf paths were started but not ended: {paths}")
+
+    def _resolve_span(self, target: str | PerfSpan) -> PerfSpan:
+        if isinstance(target, PerfSpan):
+            if target not in self._spans:
+                raise RuntimeError("perf span is not active")
+            return target
+        self._validate_path(target)
+        matches = [span for span in self._spans if span.path == target]
+        if not matches:
+            raise RuntimeError(f"perf path was not started: {target!r}")
+        if len(matches) > 1:
+            raise RuntimeError(f"perf path has multiple active spans: {target!r}")
+        return matches[0]
 
     @contextmanager
     def scope(self, path: str):
@@ -96,23 +120,57 @@ class PerfTracker:
             elapsed_ms = (time.perf_counter_ns() - started_ns) / 1_000_000
             self._record(path, elapsed_ms)
 
-    def start(self, path: str) -> None:
+    def start(self, path: str) -> PerfSpan | None:
         if not self.enabled:
-            return
+            return None
         self._validate_path(path)
-        if path in self._active:
+        if any(span.path == path for span in self._spans):
             raise RuntimeError(f"perf path is already started: {path!r}")
-        self._active[path] = time.perf_counter_ns()
+        return self.start_span(path)
 
-    def end(self, path: str) -> None:
+    def start_span(self, path: str) -> PerfSpan | None:
+        """Start a handle-based lifecycle span that may share a scope path."""
+        if not self.enabled:
+            return None
+        self._validate_path(path)
+        span = PerfSpan(path=path, started_ns=time.perf_counter_ns())
+        self._spans.add(span)
+        return span
+
+    def pause(self, target: str | PerfSpan | None) -> None:
+        """Pause one active lifecycle timing without committing a sample."""
         if not self.enabled:
             return
-        self._validate_path(path)
-        started_ns = self._active.pop(path, None)
-        if started_ns is None:
-            raise RuntimeError(f"perf path was not started: {path!r}")
-        elapsed_ms = (time.perf_counter_ns() - started_ns) / 1_000_000
-        self._record(path, elapsed_ms)
+        span = self._resolve_span(target)
+        if span.paused:
+            raise RuntimeError(f"perf span is already paused: {span.path!r}")
+        span.elapsed_ns += time.perf_counter_ns() - span.started_ns
+        span.paused = True
+
+    def resume(self, target: str | PerfSpan | None) -> None:
+        """Resume one paused lifecycle timing."""
+        if not self.enabled:
+            return
+        span = self._resolve_span(target)
+        if not span.paused:
+            raise RuntimeError(f"perf span is not paused: {span.path!r}")
+        span.started_ns = time.perf_counter_ns()
+        span.paused = False
+
+    def cancel(self, target: str | PerfSpan | None) -> None:
+        """Discard an unfinished lifecycle timing without recording a sample."""
+        if not self.enabled:
+            return
+        self._spans.remove(self._resolve_span(target))
+
+    def end(self, target: str | PerfSpan | None) -> None:
+        if not self.enabled:
+            return
+        span = self._resolve_span(target)
+        if not span.paused:
+            span.elapsed_ns += time.perf_counter_ns() - span.started_ns
+        self._spans.remove(span)
+        self._record(span.path, span.elapsed_ns / 1_000_000)
 
     def set_audio_length(self, seconds: float) -> None:
         if not self.enabled:

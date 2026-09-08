@@ -158,12 +158,28 @@ def _derive_asr_metrics(
     e2e_ms = values.get("e2e_ms")
     if e2e_ms is not None:
         values["overall_rtf"] = e2e_ms / audio_length_ms
+        decode_tokens = _positive_number(metrics.get("decode_tokens"))
+        if decode_tokens is not None:
+            # Keep parity with the legacy ASR metric, which counts tokens
+            # produced by Decode and excludes the Prefill sample.
+            values["e2e_tps"] = decode_tokens * 1000 / e2e_ms
 
-    infer_ms = sum(
+    infer_times = [
         stats.total_ms
         for path, stats in report.scopes.items()
         if path.startswith(f"{root}.")
         and path.endswith(".infer")
+        and stats.count is not None
+        and stats.count > 0
+    ]
+    # Keep the shipped infer numerator authoritative, even in mixed reports.
+    infer_ms = sum(infer_times) if infer_times else sum(
+        stats.total_ms
+        for path, stats in report.scopes.items()
+        if path in {
+            f"{root}.{stage}.run"
+            for stage in ("encode", "prefill", "decode", "forced_aligner_prefill")
+        }
         and stats.count is not None
         and stats.count > 0
     )

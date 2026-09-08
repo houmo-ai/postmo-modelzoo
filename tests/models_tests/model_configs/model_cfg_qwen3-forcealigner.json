@@ -51,7 +51,8 @@
     },
     "demo_params": {
         "xh2": {
-            "script": ["demo_forcealigner.py"],
+            "script": ["./demo.py"],
+            "model_name": ["qwen3-forcealigner"],
             "processor_dir": ["cached_models/Qwen3-ForcedAligner-0.6B"],
             "audio": [null],
             "encode_path": [

@@ -26,7 +26,7 @@ fi
 
 check_step_python_packages || exit 1
 
-DEMO_SCRIPT="demo_asr.py"
+DEMO_SCRIPT="demo.py"
 case "$MODEL_NAME" in
     qwen3-asr)
         case "$MODEL_SIZE" in
@@ -44,7 +44,6 @@ case "$MODEL_NAME" in
     qwen3-forcealigner)
         case "$MODEL_SIZE" in
             0.6b)
-                DEMO_SCRIPT="demo_forcealigner.py"
                 ;;
             *)
                 echo "Error: Unsupported model_size '$MODEL_SIZE' for model '$MODEL_NAME'" >&2
@@ -89,14 +88,15 @@ if should_run_step "demo"; then
         python3 get_model.py --type hmm --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
     fi
     echo "Execute demo ${DEMO_SCRIPT}"
-    if [ "$DEMO_SCRIPT" = "demo_asr.py" ]; then
-        demo_args=(
-            --model_name "${MODEL_NAME}"
-            --model_size "${MODEL_SIZE}"
-        )
+    demo_args=(
+        --model_name "${MODEL_NAME}"
+        --model_size "${MODEL_SIZE}"
+    )
+    if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
-        python3 demo_asr.py "${demo_args[@]}"
-        python3 python/demo.py "${demo_args[@]}"
+    fi
+    python3 demo.py "${demo_args[@]}"
+    if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
         python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
         echo "Execute cpp demo."
         cd cpp && ./build_linux.sh && cd ..
@@ -121,8 +121,6 @@ if should_run_step "demo"; then
                 --decode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_decode.hmm" \
                 --no_warm_up
         fi
-    else
-        python3 demo_forcealigner.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
     fi
 fi
 

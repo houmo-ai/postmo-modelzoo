@@ -86,7 +86,8 @@
     ],
     "demo_params": {
         "xh2": {
-            "script": ["demo_asr.py", "demo_asr.py"],
+            "script": ["./demo.py", "./demo.py"],
+            "model_name": ["qwen3-asr", "qwen3-asr"],
             "processor_dir": [
                 "cached_models/Qwen3-ASR-0.6B",
                 "cached_models/Qwen3-ASR-1.7B"

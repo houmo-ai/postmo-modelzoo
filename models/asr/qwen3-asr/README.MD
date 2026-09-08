@@ -6,23 +6,25 @@
 
 ## 1 模型说明
 
-本例使用的模型实现来源于：
+本例使用的模型实现来源于 ModelScope 的预训练模型：
 
 - 模型名称: Qwen3-ASR-0.6B
-- 来源: https://www.modelscope.cn/models/Qwen/Qwen3-ASR-0.6B
-- 许可: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+- 来源: [Qwen/Qwen3-ASR-0.6B](https://www.modelscope.cn/models/Qwen/Qwen3-ASR-0.6B)
+- 许可: Apache License 2.0 ([LICENSE](https://github.com/QwenLM/Qwen3-ASR/blob/main/LICENSE))
 
 - 模型名称: Qwen3-ASR-1.7B
-- 来源: https://www.modelscope.cn/models/Qwen/Qwen3-ASR-1.7B
-- 许可: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+- 来源: [Qwen/Qwen3-ASR-1.7B](https://www.modelscope.cn/models/Qwen/Qwen3-ASR-1.7B)
+- 许可: Apache License 2.0 ([LICENSE](https://github.com/QwenLM/Qwen3-ASR/blob/main/LICENSE))
 
 - 模型名称: Qwen3-ForcedAligner-0.6B
-- 来源: https://www.modelscope.cn/models/Qwen/Qwen3-ForcedAligner-0.6B
-- 许可: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+- 来源: [Qwen/Qwen3-ForcedAligner-0.6B](https://www.modelscope.cn/models/Qwen/Qwen3-ForcedAligner-0.6B)
+- 许可: Apache License 2.0 ([LICENSE](https://github.com/QwenLM/Qwen3-ASR/blob/main/LICENSE))
 
 预训练模型在运行时下载，工程发布**不包含**该模型。
 
 本例只适用于xh2。
+
+### 默认配置
 
 当前目录使用 `config.yaml` 作为默认值单一真值来源。当前默认模型为：
 
@@ -30,6 +32,34 @@
 - `model_size=0.6b`
 - `context_length=2k`
 - `ndevice=1`
+- `quant_type=w8a8_sefp`
+- `max_audio_length=1500`
+- `workflow_config=workflows/xh2a/other_models/qwen3_asr/0_6b/qwen3_asr.yaml`
+
+子模型说明：
+
+- `qwen3-asr 0.6b / 1.7b`: 导出 `encode`、`prefill`、`decode` 三张图
+- `qwen3-forcealigner 0.6b`: 导出 `encode`、`prefill` 两张图，使用独立 workflow YAML
+
+### 资源要求
+
+**后摩设备运行要求：**
+
+- `qwen3-asr 0.6b`: 单卡12GB可运行
+- `qwen3-asr 1.7b`: 单卡12GB可运行
+- `qwen3-forcealigner 0.6b`: 单卡12GB可运行
+
+**量化硬件要求：**
+
+- `qwen3-asr 0.6b`: 需要 GPU，显存最小 40GB
+- `qwen3-asr 1.7b`: 需要 GPU，显存最小 40GB
+- `qwen3-forcealigner 0.6b`: 需要 GPU，显存最小 40GB
+
+**编译时 host 内存要求：**
+
+- `qwen3-asr 0.6b`: 暂无数据
+- `qwen3-asr 1.7b`: 暂无数据
+- `qwen3-forcealigner 0.6b`: 暂无数据
 
 ## 2 快速开始
 
@@ -94,11 +124,12 @@ python3 get_model.py --type raw --model_name qwen3-forcealigner
 docker run -it --gpus all --pid=host -w /hmdd -v $PWD:/hmdd --shm-size 64g harbor.houmo.ai/toolchain/release:Dadao-xh2-x.y.z-ubuntu24.04-x86.64 /bin/bash
 ```
 
-进入docker后source环境变量，并进入`models/asr/qwen3-asr`目录，执行ptq.py脚本。默认的量化方式为w8a8_sefp。
+进入docker后source环境变量，并进入`models/asr/qwen3-asr`目录，执行 `ptq.py`。该脚本通过 `xhmodel_merak.workflows.AutoWorkflow` 读取 `config.yaml` 中的 `workflow_config`。默认量化方式为 `w8a8_sefp`。量化过程还会使用 GPU，建议空闲 host 内存达到 100GB 以上。
 
 ```bash
 source env.sh
 cd models/asr/qwen3-asr
+export PYTHONPATH=/hmdd/3rdparty/xh2modelzoo:$PYTHONPATH
 
 # Qwen3-ASR-0.6B (默认)
 python3 ptq.py
@@ -110,7 +141,21 @@ python3 ptq.py --model_size 1.7b --model Qwen3-ASR-1.7B
 python3 ptq.py --model_name qwen3-forcealigner --model_size 0.6b --model Qwen3-ForcedAligner-0.6B
 ```
 
-`config.yaml` 中的 `context_length` 使用字符串形式维护，例如 `2k`、`1k`、`0.5k`。`build.py` 会统一通过公共解析函数把它转换为实际整数。
+量化完成的模型存放在 `output/$HOUMO_TARGET/hmquant` 目录。Qwen3-ASR 产物布局如下：
+
+```text
+output/xh2/hmquant/
+|-- encode/
+|-- prefill/
+|-- decode/
+|-- hf_config/
+|-- quant_embedding.pt
+`-- export_meta_info.json
+```
+
+Qwen3-ForcedAligner 没有 `decode/`。各子目录中的 HMONNX 文件使用发布前缀命名，例如 `hmquant_xh2_qwen3-asr_0.6b_w8a8_256_2k_<date>_encode_with_act.onnx`。
+
+`config.yaml` 中的 `context_length` 使用字符串形式维护，例如 `2k`、`1k`、`0.5k`。`build.py` 会统一通过公共解析函数把它转换为实际整数。`--max_audio_length` 可临时覆盖 YAML 中的音频长度。
 
 ### 2.4 编译
 
@@ -142,20 +187,24 @@ python3 build.py --model_name qwen3-forcealigner --model_size 0.6b --context_len
 
 Qwen3-ASR模型使用python API进行演示。
 
-1. `demo_asr.py` 和 `demo_forcealigner.py` 默认从 `config.yaml` 读取 `model_name`、`model_size`、`ndevice`，并自动推导 `processor_dir` 与 HMM 路径。
+Qwen3-ASR 和 Qwen3-ForcedAligner 统一使用根目录 `demo.py`。该入口根据 `--model_name` 选择模型本地 PostMo Engine；Engine 负责请求校验和阶段编排，Process 负责 CPU 前后处理，Module 负责图执行及设备状态，底层设备操作复用公共 PostMo Backend。
+
+1. `demo.py` 默认从 `config.yaml` 读取 `model_name`、`model_size`、`ndevice`，并自动推导 `processor_dir` 与 HMM 路径。
 
 2. 执行脚本，推理完成将输出性能结果。
 
 ```bash
 # Qwen3-ASR-0.6B (默认)
-python3 demo_asr.py
+python3 demo.py
 
 # Qwen3-ASR-1.7B
-python3 demo_asr.py --model_name qwen3-asr --model_size 1.7b
+python3 demo.py --model_name qwen3-asr --model_size 1.7b
 
 # Qwen3-ForcedAligner-0.6B
-python3 demo_forcealigner.py --model_name qwen3-forcealigner --model_size 0.6b
+python3 demo.py --model_name qwen3-forcealigner --model_size 0.6b
 ```
+
+ASR 分支接收离线音频并流式输出识别文本，不支持增量音频输入。可通过 `--max-new-tokens` 设置每个音频分块的最大生成 token 数，包含 Prefill 产生的首个 token；该上限不是整段音频共享的预算。ForcedAligner 分支通过 `--text` 和 `--language` 指定对齐文本及语言，并输出词级起止时间表。
 
 ## 3 一键评估
 
@@ -187,7 +236,7 @@ Usage: test.sh [options]
   -h, --help              Show this help message.
 ```
 
-当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py`、`demo_asr.py` / `demo_forcealigner.py`。默认值分别是 `qwen3-asr` 和 `0.6b`。
+当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py` 和根目录 `demo.py`。默认值分别是 `qwen3-asr` 和 `0.6b`。仅 ASR 分支继续执行 C++ 演示和可选 `llm_perf` 流程；ForcedAligner 分支只执行统一 Python 演示。
 
 支持的模型组合为：
 
@@ -217,6 +266,8 @@ bash test.sh -s demo --skip_download -name qwen3-asr -size 0.6b
 ## 4 参考结果
 
 ### 4.1 演示结果
+
+以下结果为历史参考输出。新 PostMo 入口 `demo.py` 的设备输出及性能一致性尚需实测验证。
 
 #### Qwen3-ASR-0.6B
 

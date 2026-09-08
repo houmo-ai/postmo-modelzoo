@@ -70,6 +70,8 @@ __all__ = [
 def resolve_python_script(workspace: Path, script, *, default: str) -> str:
     """Prefer a matching script below ``python/`` over the model-root script."""
     script_name = str(script) if script not in (None, "default") else default
+    if script_name.startswith("./"):
+        return script_name
     script_path = Path(script_name)
     if script_path.is_absolute() or ".." in script_path.parts:
         return script_name

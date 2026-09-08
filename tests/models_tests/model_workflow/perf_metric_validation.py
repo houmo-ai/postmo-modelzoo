@@ -329,15 +329,17 @@ def _extract_structured_values(text: str, metric_name: str) -> list[float]:
 
 
 def _extract_timing_speed(text: str, scope: str) -> list[float]:
-    """Read the ``infer`` speed from a Timing scope and its child rows.
+    """Read the runtime speed from a Timing scope and its child rows.
 
     The aggregate scope speed can vary substantially with machine setup.  When
     available, the parser therefore uses the indented ``infer`` row belonging
-    to the requested scope (for example ``prefill -> infer``).  The aggregate
-    row remains a compatibility fallback for logs that do not report children.
+    to the requested scope (for example ``prefill -> infer``), falling back to
+    ``run`` for PostMo logs.  Prefer legacy ``infer`` values when both exist;
+    the aggregate row remains a fallback for logs without runtime speeds.
     """
     aggregate: list[float] = []
     infer_values: list[float] = []
+    run_values: list[float] = []
     active_indent: int | None = None
     for indent, columns in _iter_timing_rows(text):
         if active_indent is not None and indent <= active_indent and columns[0] != scope:
@@ -351,7 +353,9 @@ def _extract_timing_speed(text: str, scope: str) -> list[float]:
             aggregate.append(speed)
         elif columns[0] == "infer" and active_indent is not None and indent > active_indent:
             infer_values.append(speed)
-    return infer_values or aggregate
+        elif columns[0] == "run" and active_indent is not None and indent > active_indent:
+            run_values.append(speed)
+    return infer_values or run_values or aggregate
 
 
 def _iter_timing_rows(text: str) -> Iterator[tuple[int, list[str]]]:
@@ -391,7 +395,10 @@ def _extract_overall_metric(text: str, metric_name: str) -> list[float]:
     label = labels.get(metric_name)
     if label is None:
         return []
-    pattern = re.compile(rf"^\s*{label}\s*:\s*(?P<value>{_NUMBER_RE})\b", re.IGNORECASE)
+    pattern = re.compile(
+        rf"^\s*{label}\s*:\s*(?P<value>{_NUMBER_RE})\b",
+        re.IGNORECASE | re.MULTILINE,
+    )
     return [float(match.group("value")) for match in pattern.finditer(text)]
 
 

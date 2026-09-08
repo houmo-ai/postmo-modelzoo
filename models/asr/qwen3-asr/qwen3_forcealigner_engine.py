@@ -1,0 +1,191 @@
+# Copyright (c) 2026 HOUMO AI
+#
+# File: qwen3_forcealigner_engine.py
+# Description:
+#   Model-local Qwen3 ForcedAligner request orchestration.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Model-local Qwen3 ForcedAligner request orchestration."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from postmo_engine.backend import TcimBackend
+from postmo_engine.core import (
+    CapabilityAccess,
+    EngineCapabilities,
+    OutputChunk,
+    PostMoEngine,
+    StopReason,
+)
+from postmo_engine.perf import PerfTracker
+from qwen3_forcealigner_module import Qwen3ForceAlignerModule
+from qwen3_forcealigner_process import Qwen3ForceAlignProcess
+from qwen3_forcealigner_types import Qwen3ForceAlignOutputChunk, Qwen3ForceAlignRequest
+
+
+class Qwen3ForceAlignerEngine(PostMoEngine):
+    """Run encode and prefill once per forced-alignment request."""
+
+    def __init__(
+        self,
+        process: Qwen3ForceAlignProcess,
+        module: Qwen3ForceAlignerModule,
+        *,
+        perf=None,
+    ):
+        self.process = process
+        self.module = module
+        self.perf = perf if perf is not None else getattr(module, "perf", None)
+        if self.perf is None:
+            self.perf = PerfTracker.create(enabled=False)
+        self._active = False
+
+    @classmethod
+    def from_paths(
+        cls,
+        encode_path,
+        prefill_path,
+        embedding_path,
+        processor_path,
+        *,
+        ndevice: int = 1,
+        batch: int = 1,
+        perf: bool | PerfTracker = False,
+    ) -> Qwen3ForceAlignerEngine:
+        if isinstance(batch, bool) or not isinstance(batch, int) or batch != 1:
+            raise ValueError("Qwen3ForceAlignerEngine only supports batch=1")
+        if isinstance(ndevice, bool) or not isinstance(ndevice, int) or ndevice not in (1, 2):
+            raise ValueError("Qwen3ForceAlignerEngine only supports ndevice=1 or 2")
+        tracker = perf if isinstance(perf, PerfTracker) else PerfTracker.create(enabled=perf)
+        with tracker.scope("asr.init"):
+            backend = TcimBackend(perf=tracker)
+            from hmatc.python.get_hm_devices import get_hm_devices
+
+            weight_manager = backend.create_weight_manager(
+                device_ids=tuple(get_hm_devices(ndevice))
+            )
+            module = Qwen3ForceAlignerModule(
+                backend,
+                encode_path,
+                prefill_path,
+                weight_manager=weight_manager,
+                perf=tracker,
+            )
+            process = Qwen3ForceAlignProcess(
+                processor_path,
+                embedding_path,
+                module.embedding_size,
+                module.encode_feature_length,
+                module.prefill_length,
+                perf=tracker,
+            )
+        return cls(process, module, perf=tracker)
+
+    @property
+    def capabilities(self) -> EngineCapabilities:
+        return EngineCapabilities(
+            features={
+                "forced_alignment": CapabilityAccess.AVAILABLE,
+                "continuous_batching": CapabilityAccess.BLOCKED,
+            },
+            reasons={
+                "continuous_batching": "only batch-1 sequential requests are supported",
+            },
+        )
+
+    def clear_session(self) -> None:
+        self.module.clear_session()
+
+    def generate(self, request: Qwen3ForceAlignRequest) -> Iterator[OutputChunk]:
+        if self._active:
+            raise RuntimeError("Qwen3ForceAlignerEngine already has an active request")
+        self.capabilities.require("forced_alignment")
+        self._active = True
+        e2e_open = False
+        completed = False
+        try:
+            self.clear_session()
+            self.perf.reset(preserve_prefixes=(
+                "asr.init",
+                "asr.load",
+            ))
+            e2e_span = self.perf.start_span("asr.e2e")
+            e2e_open = True
+            if not isinstance(request, Qwen3ForceAlignRequest):
+                raise TypeError("request must be a Qwen3ForceAlignRequest")
+            if not isinstance(request.request_id, str) or not request.request_id:
+                raise ValueError("request_id must be a non-empty string")
+            if request.audio is None:
+                raise ValueError("audio must not be empty")
+            if not isinstance(request.text, str) or not request.text.strip():
+                raise ValueError("text must be a non-empty string")
+            if not isinstance(request.language, str) or not request.language.strip():
+                raise ValueError("language must be a non-empty string")
+
+            prepared = self.process.preprocess(request)
+            audio_length = getattr(prepared, "audio_length_s", None)
+            if audio_length is not None:
+                self.perf.set_audio_length(audio_length)
+            with self.perf.scope("asr.encode"):
+                encode_inputs = self.process.build_encode_inputs(prepared)
+                encode_outputs = self.module.encode(encode_inputs)
+                merged = self.process.merge_encode(prepared, encode_outputs)
+            with self.perf.scope("asr.prefill"):
+                prefill_inputs = self.process.build_prefill_inputs(merged)
+                prefill_outputs = self.module.prefill(prefill_inputs)
+                words = self.process.postprocess(prepared, prefill_outputs)
+
+            self.perf.set_metrics("asr", aligned_words=len(words))
+            completed = True
+            for sequence_no, word in enumerate(words, start=1):
+                self.perf.pause(e2e_span)
+                e2e_open = False
+                yield Qwen3ForceAlignOutputChunk(
+                    request_id=request.request_id,
+                    sequence_no=sequence_no,
+                    text_delta=word.text,
+                    token_ids=(),
+                    is_final=False,
+                    word=word,
+                )
+                self.perf.resume(e2e_span)
+                e2e_open = True
+            self.perf.pause(e2e_span)
+            e2e_open = False
+            yield Qwen3ForceAlignOutputChunk(
+                request_id=request.request_id,
+                sequence_no=len(words) + 1,
+                text_delta="",
+                token_ids=(),
+                is_final=True,
+                stop_reason=StopReason.EOS,
+            )
+        finally:
+            try:
+                if e2e_open:
+                    self.perf.cancel(e2e_span)
+                elif completed:
+                    self.perf.end(e2e_span)
+                else:
+                    self.perf.cancel(e2e_span)
+                    self.clear_session()
+            finally:
+                self._active = False
+
+
+__all__ = ["Qwen3ForceAlignerEngine"]

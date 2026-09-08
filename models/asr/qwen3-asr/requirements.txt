@@ -1,3 +1,4 @@
 --extra-index-url https://mirrors.ustc.edu.cn/pypi/simple/
 qwen_asr
+torchcodec>=0.6,<0.8
 transformers==4.57.6
