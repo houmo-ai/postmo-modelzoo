@@ -143,7 +143,6 @@ if __name__ == "__main__":
             "batch": 1,
             "quant_type": quant_type,
         },
-        "default_files": ["models/raw/other/wan2.2_source_code_20260730.zip"],
         "modelscope_repo": {
             "repo_ids": model_config.get("modelscope_repo", []),
             "ignore_patterns": [

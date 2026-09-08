@@ -88,7 +88,7 @@ export HOUMO_TARGET=xh2
 pip3 install -r requirements.txt
 ```
 
-目录中包含 Wan2.2 原始源码目录 `Wan2.2-main/`。`demo.py` 会从该目录加载 Wan 配置、tokenizer 和 scheduler 模块。
+PTQ 和 `demo.py` 使用当前目录 `wan2_2_src/` 中内置的精简 Wan2.2 A14B T2V/I2V 实现，不依赖完整的 `Wan2.2-main/` 源码包。
 
 ### 2.2 获取模型和数据
 

@@ -1911,11 +1911,12 @@ Use of such components is at the user's own risk.
 
 ----------------------------------------------------------------------
 
-Wan2.2 (Video Generation Model and Source Package)
+Wan2.2 (A14B T2V/I2V Source Subset)
 ----------------------------------------------------------------------
 
 Component Name: Wan2.2
 Provider: Alibaba Wan Team
+Copyright: Copyright 2024-2025 The Alibaba Wan Team Authors.
 ----------------------------------------------------------------------
 
 Source:
@@ -1927,19 +1928,33 @@ Apache License, Version 2.0
 License Text:
 https://github.com/Wan-Video/Wan2.2/blob/main/LICENSE.txt
 
+Local License Copy:
+    models/media_gen/wan2.2/wan2_2_src/LICENSE
+
 Usage in this project:
-The Wan2.2 source package is used by the Wan2.2 model quantization,
-export, build, merge, and inference workflows, including:
-    models/media_gen/wan2.2/Wan2.2-main/
+This project includes a reduced and locally adapted Wan2.2 source subset at:
+    models/media_gen/wan2.2/wan2_2_src/
+
+The subset supports only the current A14B T2V/I2V post-training
+quantization and HMM inference paths used by:
     models/media_gen/wan2.2/wan2_2_merge_lora.py
     models/media_gen/wan2.2/ptq.py
     models/media_gen/wan2.2/demo.py
-    models/media_gen/wan2.2/build.py
 
-The Wan2.2 source package is distributed under the Apache License,
-Version 2.0. Its original copyright, source, and attribution notices are
-retained. Any local modifications are identified in the modified files
-where applicable.
+The retained upstream files cover the A14B T2V/I2V configuration, DiT, T5,
+Wan2.1 VAE, tokenization, flow-matching schedulers, and video output helpers.
+The complete upstream floating-point pipelines, FSDP, Ulysses attention,
+sequence parallelism, S2V, Animate, and TI2V implementations are not included.
+A minimal single-process `wan.distributed.util.get_world_size` compatibility
+shim and lightweight `WanI2V`/`WanT2V` markers are local HOUMO AI code used to
+satisfy imports in the existing quantization adapter; they do not restore the
+omitted upstream pipelines.
+
+The retained upstream Wan2.2 files remain licensed under the Apache License,
+Version 2.0. Original copyright notices are retained. Local package layout,
+configuration, import, and compatibility changes are identified in the subset
+README and modified files where applicable. No Wan2.2 model weights are
+included as part of this source subset.
 
 Hugging Face diffusers (Scheduler Source)
 ----------------------------------------------------------------------
@@ -1959,8 +1974,9 @@ https://github.com/huggingface/diffusers/blob/main/LICENSE
 
 Usage in this project:
 Wan2.2's flow-matching DPM and UniPC scheduler implementations are based
-on the corresponding diffusers scheduler implementations in the Wan2.2
-source package.
+on the corresponding diffusers scheduler implementations and are retained at:
+    models/media_gen/wan2.2/wan2_2_src/utils/fm_solvers.py
+    models/media_gen/wan2.2/wan2_2_src/utils/fm_solvers_unipc.py
 
 The Wan2.2 and diffusers scheduler code is distributed under Apache 2.0.
 Redistributions must retain the applicable license, copyright, and

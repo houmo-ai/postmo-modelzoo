@@ -19,6 +19,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import importlib
 import os
 import shutil
 import subprocess
@@ -27,11 +28,12 @@ from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 MERGE_LORA_SCRIPT = os.path.join(SCRIPT_DIR, "wan2_2_merge_lora.py")
-WAN_REPO_DIR = os.path.join(SCRIPT_DIR, "Wan2.2-main")
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
-if WAN_REPO_DIR not in sys.path:
-    sys.path.insert(0, WAN_REPO_DIR)
-
+# Merak's existing Wan2.2 adapter imports the upstream package as ``wan``.
+# Point that name at the bundled minimal source package before loading Merak.
+sys.modules["wan"] = importlib.import_module("wan2_2_src")
 import torch
 
 from xhmodel_merak.workflows import AutoWorkflow

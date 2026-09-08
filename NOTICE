@@ -78,7 +78,7 @@ RapidJSON (MIT) - https://github.com/Tencent/rapidjson
 Oniguruma (BSD-2-Clause) - https://github.com/kkos/oniguruma
 utf8proc (MIT) - https://github.com/JuliaStrings/utf8proc
 Tokenizer C++ (Apache-2.0) - C++ reimplementation of HuggingFace tokenizers (by Wang Zhaode) https://github.com/wangzhaode/tokenizer.cpp
-Wan2.2 source code and inference/quantization integration (Apache-2.0) - https://github.com/Wan-Video/Wan2.2
+Wan2.2 A14B T2V/I2V source subset, adapted for PTQ and HMM inference (Apache-2.0) - https://github.com/Wan-Video/Wan2.2
 Hugging Face diffusers scheduler code (Apache-2.0) - https://github.com/huggingface/diffusers
 # Datasets
 # Except for a small COCO 2017 sample (see below), the following datasets are

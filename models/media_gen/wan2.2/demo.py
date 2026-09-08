@@ -25,12 +25,10 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import gc
-import importlib.machinery
 import math
 import os
 import re
 import sys
-import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -46,31 +44,17 @@ from houmo_engine.perf import PerfTracker
 import tcim_lite as tcim
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-WAN_REPO_DIR = SCRIPT_DIR / "Wan2.2-main"
-if str(WAN_REPO_DIR) not in sys.path:
-    sys.path.insert(0, str(WAN_REPO_DIR))
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-# Import only the upstream modules required by the lightweight pipeline.
-for package_name, package_path in (
-    ("wan", WAN_REPO_DIR / "wan"),
-    ("wan.modules", WAN_REPO_DIR / "wan" / "modules"),
-    ("wan.utils", WAN_REPO_DIR / "wan" / "utils"),
-):
-    if package_name not in sys.modules:
-        package = types.ModuleType(package_name)
-        package.__path__ = [str(package_path)]
-        package.__package__ = package_name
-        package.__spec__ = importlib.machinery.ModuleSpec(package_name, loader=None, is_package=True)
-        sys.modules[package_name] = package
-
-from wan.configs import WAN_CONFIGS  # noqa: E402
-from wan.modules.tokenizers import HuggingfaceTokenizer  # noqa: E402
-from wan.utils.fm_solvers import (  # noqa: E402
+from wan2_2_src.configs import WAN_CONFIGS  # noqa: E402
+from wan2_2_src.modules.tokenizers import HuggingfaceTokenizer  # noqa: E402
+from wan2_2_src.utils.fm_solvers import (  # noqa: E402
     FlowDPMSolverMultistepScheduler,
     get_sampling_sigmas,
     retrieve_timesteps,
 )
-from wan.utils.fm_solvers_unipc import FlowUniPCMultistepScheduler  # noqa: E402
+from wan2_2_src.utils.fm_solvers_unipc import FlowUniPCMultistepScheduler  # noqa: E402
 from hmatc.utils.utils import first_not_none, get_model_configs
 
 from loguru import logger
@@ -1128,7 +1112,7 @@ def _sampling_args(args, cfg):
 
 def _save(video: torch.Tensor, path: Path, fps: int):
     # Convert the decoded [-1, 1] RGB tensor to an H.264 MP4 through imageio.
-    from wan.utils.utils import save_video as wan_save_video
+    from wan2_2_src.utils.utils import save_video as wan_save_video
 
     video = video.detach().cpu()
     if video.ndim == 5 and video.shape[0] == 1:

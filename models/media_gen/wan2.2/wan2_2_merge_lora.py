@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import re
 import sys
@@ -32,10 +33,12 @@ import os
 from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-WAN_REPO_DIR = os.path.join(SCRIPT_DIR, "Wan2.2-main")
-if WAN_REPO_DIR not in sys.path:
-    sys.path.insert(0, WAN_REPO_DIR)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
+# Keep the unchanged Merak adapter's historical ``wan`` imports working while
+# storing the extracted source under an explicit, versioned package name.
+sys.modules["wan"] = importlib.import_module("wan2_2_src")
 import torch
 from safetensors.torch import load_file, save_file
 
