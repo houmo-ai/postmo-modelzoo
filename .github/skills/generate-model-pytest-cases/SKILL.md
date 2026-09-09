@@ -178,8 +178,10 @@ section -> backend -> 列式参数对象
 - 所有列表列必须非空且等长；
 - `null` 和字符串 `"default"` 省略参数；
 - boolean `true` 生成 flag，`false` 省略；
+- 单元格是列表时展开为多值选项，例如 `"devices": [[0, 1]]` 生成 `--devices 0 1`；
 - key 原样渲染为 `--<key>`，不会自动转换 `_` 和 `-`；
 - 参数名必须与目标脚本真实 CLI 一致；
+- `ndevice` 是设备数量，`devices` 是具体设备 ID；目标脚本未声明 `--devices` 时不要只改 JSON；
 - `script` 选择 Python 入口但不渲染为 `--script`。相对脚本名先解析为 `python/<script>`，文件不存在时回退模型根目录；
 - 不要为了迎合历史 JSON 改坏模型脚本的公开参数。
 

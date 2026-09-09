@@ -98,11 +98,21 @@ def render_case_options(
                 value,
                 positional=key in positional,
                 skipped=key in skipped or value in OMITTED_VALUES,
-                skipped_value=value in skipped_values.get(key, set()),
+                skipped_value=_contains_skipped_value(value, skipped_values.get(key, set())),
                 option_prefix=option_prefix,
             )
         )
     return tuple(argv)
+
+
+def _contains_skipped_value(value: Any, skipped: set[Any]) -> bool:
+    """Return whether a possibly unhashable value is in the skipped set."""
+    if not skipped:
+        return False
+    try:
+        return value in skipped
+    except TypeError:
+        return False
 
 
 def _render_option(
@@ -121,6 +131,13 @@ def _render_option(
         if not value:
             return ()
         return (str(value) if positional else f"{option_prefix}{key}",)
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        tokens = tuple(str(item) for item in value)
+        if not tokens:
+            return ()
+        if positional:
+            return tokens
+        return (f"{option_prefix}{key}", *tokens)
     if positional:
         return (str(value),)
     return (f"{option_prefix}{key}", str(value))

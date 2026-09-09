@@ -283,7 +283,12 @@ def _render_test_sh_value(name, value) -> tuple[str, ...]:
     option = str(name) if str(name).startswith("-") else f"--{name}"
     if isinstance(value, bool):
         return (option,) if value else ()
-    return (option, str(value)) if value is not None else ()
+    if value is None:
+        return ()
+    if isinstance(value, (list, tuple)):
+        tokens = tuple(str(item) for item in value)
+        return (option, *tokens) if tokens else ()
+    return (option, str(value))
 
 
 def _render_test_sh_lists(params, diagnostic) -> list[tuple[str, ...]]:

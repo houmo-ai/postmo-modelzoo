@@ -375,9 +375,29 @@ case 1: --model_dir <q2真实路径> --ncore 2 --fast
 - 所有列表列必须等长且不能为空；
 - `null` 和字符串 `"default"` 省略该选项；
 - boolean `true` 生成无值 flag，`false` 省略；
-- 其他值生成 `--<JSON key> <value>`，key 不自动转换下划线或短横线；
+- 单元格本身是列表时展开为多值选项，例如 `"devices": [[0, 1]]` 生成 `--devices 0 1`；空列表省略该选项；
+- 其他标量值生成 `--<JSON key> <value>`，key 不自动转换下划线或短横线；
 - `cached_models`、`cached_results` 在渲染前替换为真实路径；
 - `prerequisites`、`script` 和部分 HMATC 内部字段由对应 handler 跳过。
+
+外层列表是 case 列，内层列表才是同一个选项的多个值：
+
+```json
+{
+  "ndevice": [1, 2, 3],
+  "devices": [2, [0, 1], [0, 1, 2]]
+}
+```
+
+生成：
+
+```text
+case 0: --ndevice 1 --devices 2
+case 1: --ndevice 2 --devices 0 1
+case 2: --ndevice 3 --devices 0 1 2
+```
+
+目标脚本必须真实接受该 CLI。`ndevice` 表示设备数量；`devices` 表示具体设备 ID。二者互不替代，不要把设备 ID 列表写进 `dependencies.ndevice`。
 
 ## 6. 高级流程
 
@@ -425,7 +445,7 @@ HMATC v2 不使用 v1 inference workspace bundle：
 ]
 ```
 
-也可以按 backend 包装或使用列式对象：
+也可以按 backend 包装或使用列式对象。列式对象同样支持单元格列表，例如 `"devices": [[0, 1]]` 生成 `--devices 0 1`：
 
 ```json
 "test_sh_params": {"xh2": [[]]}
@@ -435,6 +455,7 @@ HMATC v2 不使用 v1 inference workspace bundle：
 ```
 
 空值或未配置时等价于执行一次无额外参数的 `bash test.sh`。
+若目标是 `llm_perf` 的逗号分隔格式，应写标量 `"0,1"`，而不是空格分隔的多 token。
 
 ### 6.4 compare、eval 和 perf 校验
 

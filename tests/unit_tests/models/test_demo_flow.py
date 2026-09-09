@@ -237,6 +237,24 @@ def test_test_sh_params_keep_legacy_column_format() -> None:
     ]
 
 
+def test_test_sh_params_expand_list_valued_options() -> None:
+    diagnostic = DiagnosticContext(
+        "test-sh", "demo", ModelFamily.LLM, "xh2", ModelFlow.DEMO
+    )
+    assert _test_sh_cases(
+        {
+            "ndevice": [1, 2, 3],
+            "devices": [2, [0, 1], [0, 1, 2]],
+        },
+        "xh2",
+        diagnostic,
+    ) == [
+        ("--ndevice", "1", "--devices", "2"),
+        ("--ndevice", "2", "--devices", "0", "1"),
+        ("--ndevice", "3", "--devices", "0", "1", "2"),
+    ]
+
+
 def test_qwen25_vl_test_sh_ignores_legacy_failure_words(tmp_path: Path) -> None:
     config = SimpleNamespace(
         model_name="qwen2.5-vl",

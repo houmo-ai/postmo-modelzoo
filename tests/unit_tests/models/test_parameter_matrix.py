@@ -64,6 +64,28 @@ def test_parameter_renderer_normalizes_values() -> None:
     )
 
 
+def test_parameter_renderer_expands_list_valued_options() -> None:
+    matrix = ParameterMatrix.from_columns(
+        {
+            "devices": [2, [0, 1], [0, 1, 2], [], "0,1"],
+            "ndevice": [1, 2, 3, None, 2],
+        }
+    )
+    rendered = [render_case_options(case) for case in matrix.cases]
+    assert rendered == [
+        ("--devices", "2", "--ndevice", "1"),
+        ("--devices", "0", "1", "--ndevice", "2"),
+        ("--devices", "0", "1", "2", "--ndevice", "3"),
+        (),
+        ("--devices", "0,1", "--ndevice", "2"),
+    ]
+
+
+def test_parameter_renderer_expands_positional_list_values() -> None:
+    case = ParameterCase(0, {"ids": [0, 1, 2]})
+    assert render_case_options(case, positional_keys={"ids"}) == ("0", "1", "2")
+
+
 def test_shared_case_path_resolution_replaces_both_cache_roots(
     tmp_path: Path,
 ) -> None:

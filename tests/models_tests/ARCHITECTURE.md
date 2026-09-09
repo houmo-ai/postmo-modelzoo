@@ -62,7 +62,7 @@ inference flow 不创建静态 dependency，由 handler 声明和准备 artifact
 | `flow_contracts.py` | family、flow、disposition、请求、上下文、结果、命令、校验、诊断和结构化异常。 |
 | `backend_flow_policies.py` | flow 顺序/依赖、family/backend policy、阈值、release 下载规则、ncore 过滤和输出例外。 |
 | `model_config_repository.py` | 发现、读取和校验 JSON；根据 `hmatc_flow_version` 明确区分 HMATC v1/v2 schema。 |
-| `parameter_matrix.py` | 将列式配置转换为 `ParameterCase` 并渲染命令参数。 |
+| `parameter_matrix.py` | 将列式配置转换为 `ParameterCase` 并渲染命令参数；单元格列表展开为多值选项（如 `--devices 0 1`）。 |
 | `hmatc_v2_config.py` | 解析 v2 行式 case，物化 override YAML，处理 nested cache 路径、case id 和 fingerprint。 |
 | `cache_path_resolver.py` | 替换 `cached_models/cached_results` 逻辑路径并提取 case 引用。 |
 | `artifact_cache_store.py` | artifact 类型、manifest、fingerprint、状态检查和原子 writer。 |
