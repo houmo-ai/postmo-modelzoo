@@ -129,3 +129,4 @@ lib
 sea-raft
 !/3rdparty/
 android
+docs

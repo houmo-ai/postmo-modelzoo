@@ -226,6 +226,9 @@ class Qwen35Engine(PostMoEngine):
             images = request.images
             keep_history = request.keep_history
             system_prompt = request.system_prompt
+            user_content = request.user_content
+            enable_thinking = request.enable_thinking
+            image_after = request.image_after
         elif isinstance(request, EngineRequest):
             request_id = request.request_id
             prompt = request.prompt
@@ -233,6 +236,9 @@ class Qwen35Engine(PostMoEngine):
             images = ()
             keep_history = False
             system_prompt = None
+            user_content = None
+            enable_thinking = False
+            image_after = False
         else:
             raise TypeError("request must be an EngineRequest or Qwen35Request")
         self.capabilities.require("text")
@@ -263,6 +269,9 @@ class Qwen35Engine(PostMoEngine):
                 prompt,
                 images=images,
                 system_prompt=system_prompt,
+                user_content=user_content,
+                enable_thinking=enable_thinking,
+                image_after=image_after,
             )
             rope_delta = 0
             if prepared.uses_vision:

@@ -74,7 +74,7 @@ python3 demo_prefix_caching.py --help
 
 ## 3 标准生成示例
 
-`demo.py` 使用模型目录本地的 `qwen_engine.Qwen35Engine`，支持文本和图片生成。默认输入示例图片，并执行一次视觉问答。
+`demo.py` 使用模型目录本地的 `qwen_engine.Qwen35Engine`，支持文本和图片生成。默认输入示例图片，并执行一次视觉问答。图文输入默认按官方 ModelScope / Hugging Face 约定构造：**图片在前，文本在后**。官方 chat template 按 `content` 列表顺序展开，Qwen3.5 / Qwen3.6 / Qwen3.8 的 VL 示例均为图像或视频项在前、文本项在后。
 
 ### 3.1 基本运行
 

@@ -85,7 +85,9 @@ class HmQwenPipeline:
             perf=args.perf,
         )
 
-    def generate(self, prompt: str, *, images, max_new_tokens: int | None, system_prompt: str | None):
+    def generate(
+        self, prompt: str, *, images, max_new_tokens: int | None, system_prompt: str | None, image_after: bool = False
+    ):
         from qwen_pipeline_engine import QwenPipelineEngineRequest
 
         request = QwenPipelineEngineRequest(
@@ -98,6 +100,7 @@ class HmQwenPipeline:
             ),
             images=tuple(images or ()),
             system_prompt=system_prompt,
+            image_after=image_after,
         )
         yield from self.engine.generate(request)
 

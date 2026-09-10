@@ -42,6 +42,10 @@ Token Sampler::sample(const float16* logits, size_t size) {
 
 Token Sampler::sample(const float16* logits, size_t size,
                       const std::vector<Token>& previous_tokens) {
+  if (params_.greedy) {
+    return argmax(logits, size);
+  }
+
   // Greedy fast-path: top_k == 1, no softmax needed
   if (params_.top_k == 1) {
     std::vector<float16> processed(logits, logits + size);

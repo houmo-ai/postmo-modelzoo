@@ -32,6 +32,9 @@ class Qwen35Request:
     images: tuple[Any, ...] = ()
     keep_history: bool = False
     system_prompt: str | None = None
+    user_content: tuple[Any, ...] | None = None
+    enable_thinking: bool = False
+    image_after: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.request_id, str) or not self.request_id:
@@ -43,3 +46,9 @@ class Qwen35Request:
                 raise ValueError("max_new_tokens must be greater than zero")
         if isinstance(self.keep_history, bool) is False:
             raise TypeError("keep_history must be a boolean")
+        if self.user_content is not None and not isinstance(self.user_content, tuple):
+            raise TypeError("user_content must be a tuple or None")
+        if not isinstance(self.enable_thinking, bool):
+            raise TypeError("enable_thinking must be a boolean")
+        if not isinstance(self.image_after, bool):
+            raise TypeError("image_after must be a boolean")

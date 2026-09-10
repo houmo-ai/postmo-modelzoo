@@ -171,6 +171,7 @@ class HmQwen35PrefixCaching:
                 max_new_tokens=max_new_tokens,
                 images=tuple(images or ()),
                 system_prompt="" if images else "You are a helpful assistant.",
+                image_after=False,
             )
         )
 

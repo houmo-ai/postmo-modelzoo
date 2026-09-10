@@ -196,7 +196,7 @@ python3 demo.py \
 python3 demo.py --ndevice 2 --max-new-tokens 128
 ```
 
-当前 demo 支持默认图片输入和文本问题，会自动选择对应 image token gear 的 visual HMM，并将视觉特征融合到语言模型 prefill 流程中。
+当前 demo 支持默认图片输入和文本问题，会自动选择对应 image token gear 的 visual HMM，并将视觉特征融合到语言模型 prefill 流程中。图文输入默认按官方 ModelScope / Hugging Face 约定构造：**图片在前，文本在后**。官方 chat template 按 `content` 列表顺序展开，Qwen3.5 / Qwen3.6 / Qwen3.8 的 VL 示例均为图像或视频项在前、文本项在后。
 
 ## 3 一键评估
 

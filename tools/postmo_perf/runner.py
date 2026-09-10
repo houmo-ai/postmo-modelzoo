@@ -24,12 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from postmo_engine.backend import TcimBackend
-from postmo_engine.module import Qwen35Module
 from postmo_engine.perf import PerfTracker
-from postmo_engine.process import Qwen35Process
 
 from .config import PerfCase
 from .input import generate_token_ids
+from .model_loader import load_model_components
 from .progress import ProgressReporter
 from .result import CaseResult, LoopResult, add_initialization_scopes, average_reports
 
@@ -103,9 +102,12 @@ class PerfRunner:
             decode = decode_models[0]
         self.prefill_path = str(prefill)
         self.decode_path = str(decode)
+        process_class, module_class = load_model_components(self.case.model_name)
         manager = self.backend.create_weight_manager()
-        module = Qwen35Module(self.backend, prefill, decode, weight_manager=manager, perf=self.perf)
-        process = Qwen35Process(
+        module = module_class(
+            self.backend, prefill, decode, weight_manager=manager, perf=self.perf
+        )
+        process = process_class(
             root / "hmquant" / "hf_config",
             self.case.embedding or root / "hmquant" / "quant_embedding.pt",
             module.embedding_size,

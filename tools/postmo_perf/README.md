@@ -6,11 +6,16 @@ Qwen3.5 Text-only、Batch 1、单设备和固定 Decode 次数。
 调用关系：
 
 ```text
-postmo_perf -> Qwen35Process -> Qwen35Module -> TcimBackend -> TCIM Lite
+postmo_perf
+  -> models/llm/qwen3.5/qwen_process.py
+  -> models/llm/qwen3.5/qwen_module.py
+  -> TcimBackend
+  -> TCIM Lite
 ```
 
-固定长度模式不调用 `Qwen35Engine`。Prefill Chunk、Cache 和 `context_length` 均由
-`Qwen35Module` 管理。
+固定长度模式从模型目录加载 Process/Module，不使用 `postmo_engine` 下已删除的
+`module/`、`process/`、`engine/` 实现，也不调用 `Qwen35Engine`。Prefill Chunk、
+Cache 和 `context_length` 均由模型目录中的 `Qwen35Module` 管理。
 
 ## 配置
 

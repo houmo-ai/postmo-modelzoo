@@ -243,12 +243,22 @@ static void printModelInfo(houmo::LLMModel& model) {
   std::cout << "embedding_dim:    " << model.embedding_dim() << "\n";
 }
 
-static std::string BuildImagePromptPrefix(size_t image_count) {
+static std::string BuildVisionPlaceholders(size_t image_count) {
   std::string content;
   for (size_t i = 0; i < image_count; ++i) {
     content += "<|vision_start|><|image_pad|><|vision_end|>";
   }
   return content;
+}
+
+static std::string BuildImageUserContent(const std::string& prompt,
+                                          size_t image_count,
+                                          bool image_after) {
+  const std::string placeholders = BuildVisionPlaceholders(image_count);
+  if (image_after) {
+    return prompt + placeholders;
+  }
+  return placeholders + prompt;
 }
 
 static void printGenerationMetrics(houmo::Context& ctx) {
@@ -308,7 +318,8 @@ static void exampleImageUnderstanding(houmo::LLMModel& model,
                                       const std::string& prompt,
                                       const std::string& system_prompt,
                                       const houmo::SamplingParams& params,
-                                      bool enable_thinking) {
+                                      bool enable_thinking,
+                                      bool image_after) {
   printSeparator("Image Understanding");
 
   auto ctx = model.create_context();
@@ -321,7 +332,8 @@ static void exampleImageUnderstanding(houmo::LLMModel& model,
   qwen_ctx->set_images(images);
   std::cout << "Loaded " << images.size() << " images (Qwen35MLLM)\n";
 
-  std::string content = BuildImagePromptPrefix(images.size()) + prompt;
+  std::string content =
+      BuildImageUserContent(prompt, images.size(), image_after);
   // Match Qwen35Engine.generate(): multimodal requests use this default
   // system prompt when the caller does not provide one.
   std::vector<Message> msgs = {
@@ -508,9 +520,10 @@ int main(int argc, char* argv[]) {
     params.repetition_penalty = repetition_penalty;
 
     bool enable_thinking = false;
+    const bool image_after = false;
     if (!image_paths.empty()) {
       exampleImageUnderstanding(*model, image_paths, prompt, system_prompt,
-                                params, enable_thinking);
+                                params, enable_thinking, image_after);
     } else {
       exampleBasicInference(*model, prompt, system_prompt, params, enable_thinking);
     }

@@ -53,21 +53,26 @@ void SetHostInput(const std::shared_ptr<tcim::Module>& module,
   CHECK_TCIM_RET_STATUS(module->SetInput(name, tensor));
 }
 
-void SetPrefillInput(
-    const std::string& name, tcim::Tensor& tensor, const std::vector<float16>& embeds,
-    const std::vector<int32_t>& time_pos, const std::vector<int32_t>& height_pos,
-  const std::vector<int32_t>& width_pos, const std::vector<float16>& attn_mask,
-    int32_t valid_length, int32_t current_length) {
+void SetPrefillInput(const std::string& name, tcim::Tensor& tensor,
+                     const std::vector<float16>& embeds,
+                     const std::vector<int32_t>& time_pos,
+                     const std::vector<int32_t>& height_pos,
+                     const std::vector<int32_t>& width_pos,
+                     const std::vector<float16>& attn_mask,
+                     int32_t valid_length, int32_t current_length) {
   const size_t mem_size = tensor.MemSize();
   if (IsActivationInput(name)) {
     tensor.Buffer().CopyFromHost(embeds.data(), mem_size);
   } else if (name.find("time_position_ids") != std::string::npos) {
-    tensor.Buffer().CopyFromHost(time_pos.data(), time_pos.size() * sizeof(int32_t));
+    tensor.Buffer().CopyFromHost(time_pos.data(),
+                                 time_pos.size() * sizeof(int32_t));
   } else if (name.find("hight_position_ids") != std::string::npos ||
              name.find("height_position_ids") != std::string::npos) {
-    tensor.Buffer().CopyFromHost(height_pos.data(), height_pos.size() * sizeof(int32_t));
+    tensor.Buffer().CopyFromHost(height_pos.data(),
+                                 height_pos.size() * sizeof(int32_t));
   } else if (name.find("width_position_ids") != std::string::npos) {
-    tensor.Buffer().CopyFromHost(width_pos.data(), width_pos.size() * sizeof(int32_t));
+    tensor.Buffer().CopyFromHost(width_pos.data(),
+                                 width_pos.size() * sizeof(int32_t));
   } else if (name.find("valid_length") != std::string::npos) {
     tensor.Buffer().CopyFromHost(&valid_length, mem_size);
   } else if (name.find("current_length") != std::string::npos) {
@@ -89,7 +94,8 @@ std::string BareTensorName(const std::string& name) {
 
 bool IsActivationInput(const std::string& name) {
   const std::string bare = BareTensorName(name);
-  return bare == "input_1" || bare.find("input_embedding") != std::string::npos ||
+  return bare == "input_1" ||
+         bare.find("input_embedding") != std::string::npos ||
          bare.find("next_token_embedding") != std::string::npos ||
          bare.find("hidden_states") != std::string::npos ||
          bare.find("post_norm_hidden") != std::string::npos ||
@@ -169,7 +175,8 @@ void Qwen35MLLMContext::generate(const std::vector<Token>& prompt,
 
   // Start E2E timing
   p.start("generate");
-  // Note: input_tokens will be updated after prefill to include expanded image tokens
+  // Note: input_tokens will be updated after prefill to include expanded image
+  // tokens
   int initial_context_length = context_length_;
 
   set_sampler(params);
@@ -180,7 +187,8 @@ void Qwen35MLLMContext::generate(const std::vector<Token>& prompt,
   // the same parent path double-counts total_time in PerfProfiler.
   token = prefill(prompt);
 
-  // Update input_tokens with actual processed tokens (including expanded image tokens)
+  // Update input_tokens with actual processed tokens (including expanded image
+  // tokens)
   p.set_input_tokens(context_length_ - initial_context_length);
 
   p.record_ttft();
@@ -254,8 +262,8 @@ std::vector<Token> Qwen35MLLMContext::pad_visual_token(
           w % SPATIAL_MERGE_SIZE != 0) {
         throw Exception("invalid image_grid_thw for image token expansion");
       }
-      const int grid_size = t * (h / SPATIAL_MERGE_SIZE) *
-                            (w / SPATIAL_MERGE_SIZE);
+      const int grid_size =
+          t * (h / SPATIAL_MERGE_SIZE) * (w / SPATIAL_MERGE_SIZE);
       for (int j = 0; j < grid_size - 1; ++j) {
         results.push_back(IMAGE_TOKEN_ID);
       }
@@ -283,17 +291,20 @@ void Qwen35MLLMContext::vision_preprocess(int image_idx, int gear) {
     throw Exception("image exceeds selected dynamic vision gear capacity");
   }
   current_vision_tensor_ = image.pixel_values;
-  current_vision_tensor_.resize(static_cast<size_t>(patch_capacity) * image.patch_dim,
-                                static_cast<float16>(0.0f));
+  current_vision_tensor_.resize(
+      static_cast<size_t>(patch_capacity) * image.patch_dim,
+      static_cast<float16>(0.0f));
 
   const int side = static_cast<int>(std::sqrt(NUM_POSITION_EMBEDDINGS));
   if (side * side != NUM_POSITION_EMBEDDINGS) {
     throw Exception("NUM_POSITION_EMBEDDINGS must be a square");
   }
   std::vector<int32_t> position_ids(4 * patch_capacity, 0);
-  std::vector<float16> position_weights(4 * patch_capacity, static_cast<float16>(0.0f));
+  std::vector<float16> position_weights(4 * patch_capacity,
+                                        static_cast<float16>(0.0f));
   std::vector<int32_t> rotary_position_ids(2 * patch_capacity, 0);
-  std::vector<float16> attention_mask(patch_capacity, static_cast<float16>(0.0f));
+  std::vector<float16> attention_mask(patch_capacity,
+                                      static_cast<float16>(0.0f));
   auto merge_index = [&](int row, int col) {
     const int block_h = row / SPATIAL_MERGE_SIZE;
     const int block_w = col / SPATIAL_MERGE_SIZE;
@@ -304,20 +315,22 @@ void Qwen35MLLMContext::vision_preprocess(int image_idx, int gear) {
            local_h * SPATIAL_MERGE_SIZE + local_w;
   };
   for (int row = 0; row < image.grid_h; ++row) {
-    const double y = image.grid_h == 1 ? 0.0 :
-        static_cast<double>(row) * (side - 1) / (image.grid_h - 1);
+    const double y = image.grid_h == 1 ? 0.0
+                                       : static_cast<double>(row) * (side - 1) /
+                                             (image.grid_h - 1);
     const int y0 = static_cast<int>(std::floor(y));
     const int y1 = std::min(y0 + 1, side - 1);
     const double dy = y - y0;
     for (int col = 0; col < image.grid_w; ++col) {
-      const double x = image.grid_w == 1 ? 0.0 :
-          static_cast<double>(col) * (side - 1) / (image.grid_w - 1);
+      const double x = image.grid_w == 1 ? 0.0
+                                         : static_cast<double>(col) *
+                                               (side - 1) / (image.grid_w - 1);
       const int x0 = static_cast<int>(std::floor(x));
       const int x1 = std::min(x0 + 1, side - 1);
       const double dx = x - x0;
       const int index = merge_index(row, col);
-      const int ids[4] = {y0 * side + x0, y0 * side + x1,
-                          y1 * side + x0, y1 * side + x1};
+      const int ids[4] = {y0 * side + x0, y0 * side + x1, y1 * side + x0,
+                          y1 * side + x1};
       const double weights[4] = {(1 - dy) * (1 - dx), (1 - dy) * dx,
                                  dy * (1 - dx), dy * dx};
       for (int i = 0; i < 4; ++i) {
@@ -349,7 +362,8 @@ void Qwen35MLLMContext::vision_inference(int gear) {
 void Qwen35MLLMContext::vision_postprocess(int image_idx) {
   auto* model = static_cast<Qwen35MLLMModel*>(model_);
   const auto [t, h, w] = image_grid_thw_[image_idx];
-  const int valid_tokens = t * (h / SPATIAL_MERGE_SIZE) * (w / SPATIAL_MERGE_SIZE);
+  const int valid_tokens =
+      t * (h / SPATIAL_MERGE_SIZE) * (w / SPATIAL_MERGE_SIZE);
   int selected_gear = 0;
   for (int gear : model->vision_gears()) {
     if (valid_tokens <= gear) {
@@ -373,8 +387,9 @@ void Qwen35MLLMContext::vision_postprocess(int image_idx) {
   if (output_size < static_cast<size_t>(valid_tokens) * embed_dim) {
     throw Exception("dynamic vision output is shorter than valid image tokens");
   }
-  flat_image_embeds_.insert(flat_image_embeds_.end(), output_data,
-                            output_data + static_cast<size_t>(valid_tokens) * embed_dim);
+  flat_image_embeds_.insert(
+      flat_image_embeds_.end(), output_data,
+      output_data + static_cast<size_t>(valid_tokens) * embed_dim);
 }
 
 void Qwen35MLLMContext::run_vision() {
@@ -394,9 +409,10 @@ void Qwen35MLLMContext::run_vision() {
     image_grid_thw_.emplace_back(current_processed_image_.grid_t,
                                  current_processed_image_.grid_h,
                                  current_processed_image_.grid_w);
-    const int valid_tokens = current_processed_image_.grid_t *
-                             (current_processed_image_.grid_h / SPATIAL_MERGE_SIZE) *
-                             (current_processed_image_.grid_w / SPATIAL_MERGE_SIZE);
+    const int valid_tokens =
+        current_processed_image_.grid_t *
+        (current_processed_image_.grid_h / SPATIAL_MERGE_SIZE) *
+        (current_processed_image_.grid_w / SPATIAL_MERGE_SIZE);
     int gear = 0;
     for (int candidate : model->vision_gears()) {
       if (valid_tokens <= candidate) {
@@ -462,7 +478,8 @@ void Qwen35MLLMContext::scatter_image_embeds(
 
   // 2. Compute boundaries for each image
   // image_grid_thw_ contains (t, h, w) for each image
-  // Each image's grid_size = t * (h/SPATIAL_MERGE_SIZE) * (w/SPATIAL_MERGE_SIZE)
+  // Each image's grid_size = t * (h/SPATIAL_MERGE_SIZE) *
+  // (w/SPATIAL_MERGE_SIZE)
   std::vector<size_t> image_boundaries;
   size_t current_boundary = 0;
   for (const auto& [t, h, w] : image_grid_thw_) {
@@ -586,7 +603,8 @@ Qwen35MLLMContext::get_rope_index(
     // Update start_index: max position across three dimensions + 1
     // Python: start_index = llm_pos_ids_list[-1].max() + 1
     // Image portion max position = max(t, h, w) + text_len + start_index
-    // So start_index should increase max(llm_grid_t, llm_grid_h, llm_grid_w) - 1 + 1
+    // So start_index should increase max(llm_grid_t, llm_grid_h, llm_grid_w) -
+    // 1 + 1
     int max_dim = std::max({llm_grid_t, llm_grid_h, llm_grid_w});
     start_index += max_dim;
     start = end + grid_size;
@@ -718,7 +736,8 @@ Token Qwen35MLLMContext::do_prefill_inference(const std::vector<Token>& tokens,
                                               Sampler* sampler) {
   auto& p = profiler_;
 
-  // 1. Vision processing must run before token expansion so image grids are known.
+  // 1. Vision processing must run before token expansion so image grids are
+  // known.
   run_vision();
 
   // 2. Expand image tokens using the actual per-image grids.
@@ -864,7 +883,8 @@ Qwen35MLLMModel::Qwen35MLLMModel(const ModelConfig& config) : VLMModel(config) {
 int Qwen35MLLMModel::vision_patch_capacity(int gear) const {
   auto it = vision_patch_capacities_.find(gear);
   if (it == vision_patch_capacities_.end()) {
-    throw Exception("dynamic vision gear is not loaded: m" + std::to_string(gear));
+    throw Exception("dynamic vision gear is not loaded: m" +
+                    std::to_string(gear));
   }
   return it->second;
 }
@@ -890,32 +910,14 @@ std::unique_ptr<Context> Qwen35MLLMModel::create_context(int n_ctx) {
 void Qwen35MLLMModel::ClearKVCache() {
   if (!prefill_module_ || !decode_module_) return;
 
-  // Clear conv_cache and recurrent_state (if they exist)
-    for (int idx = 0; idx < prefill_module_->GetInputNum(); idx++) {
-      const auto input_name = prefill_module_->GetInputName(idx);
-      const auto bare_name = BareTensorName(input_name);
-      if (bare_name.find("conv_cache") == std::string::npos &&
-          bare_name.find("recurrent_state") == std::string::npos) {
-        continue;
-      }
-
-    // Clear prefill cache
-    auto prefill_input_info =
-        prefill_module_->GetInputInfo(input_name).AsContiguous();
-    auto prefill_host_tensor =
-        tcim::Tensor::CreateHostTensor(prefill_input_info);
-    std::vector<uint8_t> zeros(prefill_host_tensor.MemSize(), 0);
-    prefill_host_tensor.Buffer().CopyFromHost(zeros.data(), zeros.size());
-    prefill_module_->SetInput(input_name, prefill_host_tensor);
-
-    // Clear decode cache
-    auto decode_input_info =
-        decode_module_->GetInputInfo(input_name).AsContiguous();
-    auto decode_host_tensor = tcim::Tensor::CreateHostTensor(decode_input_info);
-    std::vector<uint8_t> decode_zeros(decode_host_tensor.MemSize(), 0);
-    decode_host_tensor.Buffer().CopyFromHost(decode_zeros.data(),
-                                             decode_zeros.size());
-    decode_module_->SetInput(input_name, decode_host_tensor);
+  // Clear every shared cache, including the global attention KV cache.
+  for (int idx = 0; idx < prefill_module_->GetInputNum(); ++idx) {
+    const std::string input_name = prefill_module_->GetInputName(idx);
+    if (!IsCacheInput(input_name)) continue;
+    auto cache = prefill_module_->GetDevInput(input_name);
+    std::vector<uint8_t> zeros(cache.MemSize(), 0);
+    CHECK_TCIM_RET_STATUS(
+        cache.Buffer().CopyFromHost(zeros.data(), zeros.size()));
   }
 }
 
@@ -967,7 +969,8 @@ void Qwen35MLLMModel::load() {
       }
     }
 
-    if (attn_idx_start_ > 0 && attn_idx_start_ < prefill_module_->GetInputNum()) {
+    if (attn_idx_start_ > 0 &&
+        attn_idx_start_ < prefill_module_->GetInputNum()) {
       auto attn_shape =
           prefill_module_
               ->GetInputInfo(prefill_module_->GetInputName(attn_idx_start_))
@@ -1044,8 +1047,8 @@ void Qwen35MLLMModel::load() {
     } else if (fs::is_directory(vision_path)) {
       vision_paths.clear();
       std::string model_prefix = fs::path(config_.decode_path).stem().string();
-      const std::array<std::string, 2> decode_suffixes = {
-          "_decode_mtp", "_decode"};
+      const std::array<std::string, 2> decode_suffixes = {"_decode_mtp",
+                                                          "_decode"};
       for (const auto& suffix : decode_suffixes) {
         if (model_prefix.size() >= suffix.size() &&
             model_prefix.compare(model_prefix.size() - suffix.size(),
@@ -1083,8 +1086,8 @@ void Qwen35MLLMModel::load() {
         continue;
       }
       if (vision_modules_.count(gear) != 0) {
-        throw Exception("duplicate dynamic vision gear m" + std::to_string(gear) +
-                        ": " + path);
+        throw Exception("duplicate dynamic vision gear m" +
+                        std::to_string(gear) + ": " + path);
       }
       auto module = std::make_shared<tcim::Module>();
       CHECK_TCIM_RET_STATUS(module->LoadModel(path, option_vision));
@@ -1093,7 +1096,8 @@ void Qwen35MLLMModel::load() {
           "pixel_values", "position_ids", "position_weights",
           "rotary_position_ids", "attention_mask"};
       if (names != static_cast<int>(expected.size())) {
-        throw Exception("dynamic vision graph must expose five inputs: " + path);
+        throw Exception("dynamic vision graph must expose five inputs: " +
+                        path);
       }
       for (int i = 0; i < names; ++i) {
         if (module->GetInputName(i) != expected[static_cast<size_t>(i)]) {
@@ -1101,8 +1105,10 @@ void Qwen35MLLMModel::load() {
         }
       }
       const auto shape = module->GetInputInfo("pixel_values").Shape();
-      const int expected_capacity = gear * SPATIAL_MERGE_SIZE * SPATIAL_MERGE_SIZE;
-      if (shape.size() != 3 || shape[0] != 1 || shape[1] != expected_capacity || shape[2] != 1536) {
+      const int expected_capacity =
+          gear * SPATIAL_MERGE_SIZE * SPATIAL_MERGE_SIZE;
+      if (shape.size() != 3 || shape[0] != 1 || shape[1] != expected_capacity ||
+          shape[2] != 1536) {
         throw Exception("dynamic vision pixel_values shape mismatch: " + path);
       }
       const std::map<std::string, std::vector<int64_t>> expected_shapes = {
@@ -1114,19 +1120,23 @@ void Qwen35MLLMModel::load() {
       for (const auto& [name, expected_shape] : expected_shapes) {
         const auto actual_shape = module->GetInputInfo(name).Shape();
         if (actual_shape.size() != expected_shape.size() ||
-            !std::equal(actual_shape.begin(), actual_shape.end(), expected_shape.begin())) {
-          throw Exception("dynamic vision input shape mismatch for " + name + ": " + path);
+            !std::equal(actual_shape.begin(), actual_shape.end(),
+                        expected_shape.begin())) {
+          throw Exception("dynamic vision input shape mismatch for " + name +
+                          ": " + path);
         }
       }
       vision_patch_capacities_[gear] = expected_capacity;
       vision_modules_[gear] = module;
       vision_gears_.push_back(gear);
       vision_patch_dim_ = shape[2];
-      vision_hidden_size_ = module->GetOutputInfo(module->GetOutputName(0)).Shape().back();
+      vision_hidden_size_ =
+          module->GetOutputInfo(module->GetOutputName(0)).Shape().back();
       std::cout << "Vision gear m" << gear << " loaded: " << path << std::endl;
     }
     std::sort(vision_gears_.begin(), vision_gears_.end());
-    if (vision_gears_.empty()) throw Exception("no supported dynamic vision gears loaded");
+    if (vision_gears_.empty())
+      throw Exception("no supported dynamic vision gears loaded");
     vision_module_ = vision_modules_.at(vision_gears_.back());
     vision_input_name_ = "pixel_values";
     vision_output_name_ = vision_module_->GetOutputName(0);
@@ -1145,9 +1155,11 @@ void Qwen35MLLMModel::load() {
           bare_layer_name.find("past_key_cache_") != std::string::npos ||
           bare_layer_name.find("past_value_cache_") != std::string::npos) {
         auto cache = prefill_module_->GetDevInput(layer_name);
-        const std::string decode_input = FindInputByBare(decode_module_, bare_layer_name);
+        const std::string decode_input =
+            FindInputByBare(decode_module_, bare_layer_name);
         if (!decode_input.empty()) {
-          CHECK_TCIM_RET_STATUS(decode_module_->SetDevInput(decode_input, cache));
+          CHECK_TCIM_RET_STATUS(
+              decode_module_->SetDevInput(decode_input, cache));
         }
       }
 
@@ -1167,7 +1179,8 @@ void Qwen35MLLMModel::load() {
             FindOutputByBare(decode_module_, output_name);
         if (actual_prefill_output.empty() || decode_input.empty() ||
             actual_decode_output.empty()) {
-          throw Exception("conv cache graph contract mismatch for " + bare_layer_name);
+          throw Exception("conv cache graph contract mismatch for " +
+                          bare_layer_name);
         }
         CHECK_TCIM_RET_STATUS(
             prefill_module_->SetDevOutput(actual_prefill_output, cache));
@@ -1197,7 +1210,8 @@ void Qwen35MLLMModel::load() {
               prefill_module_->SetDevOutput(actual_prefill_output, cache));
         }
         if (decode_input.empty()) {
-          throw Exception("decode recurrent input is missing for " + bare_layer_name);
+          throw Exception("decode recurrent input is missing for " +
+                          bare_layer_name);
         }
         CHECK_TCIM_RET_STATUS(decode_module_->SetDevInput(decode_input, cache));
         if (!actual_decode_output.empty()) {
@@ -1294,7 +1308,8 @@ void Qwen35MLLMModel::load() {
 // ============================================================================
 
 // Static registration for Qwen35 MLLM model
-REGISTER_MODEL(LLMModel, qwen35_mllm, ModelSeries::kQwen35MLLM,
+REGISTER_MODEL(
+    LLMModel, qwen35_mllm, ModelSeries::kQwen35MLLM,
     [](const ModelConfig& c) { return std::make_unique<Qwen35MLLMModel>(c); },
     "Qwen3.5 multimodal MLLM");
 

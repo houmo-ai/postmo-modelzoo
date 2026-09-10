@@ -61,7 +61,15 @@ class Qwen35GraphSignature:
     embedding_size: int
 
 
+def _tensor_item(item: dict[str, Any]) -> dict[str, Any]:
+    info = item.get("info")
+    if isinstance(info, dict) and "name" in info:
+        return info
+    return item
+
+
 def _spec(item: dict[str, Any]) -> TensorSpec:
+    item = _tensor_item(item)
     dtype = str(item["dtype"]).upper()
     if dtype not in _DTYPE_MAP:
         raise ValueError(f"unsupported tensor dtype: {item['dtype']!r}")
@@ -81,8 +89,8 @@ def _require(inputs: dict[str, dict[str, Any]], *names: str) -> dict[str, Any]:
 
 def parse_qwen35_signature(model_info: str) -> Qwen35GraphSignature:
     payload = json.loads(model_info)
-    inputs = {item["name"]: item for item in payload["input"]}
-    outputs = {item["name"]: item for item in payload["output"]}
+    inputs = {_tensor_item(item)["name"]: _tensor_item(item) for item in payload["input"]}
+    outputs = {_tensor_item(item)["name"]: _tensor_item(item) for item in payload["output"]}
     if "logits" not in outputs:
         raise ValueError("graph is missing logits output")
     embeddings = _spec(_require(inputs, "input_1", "embeddings"))

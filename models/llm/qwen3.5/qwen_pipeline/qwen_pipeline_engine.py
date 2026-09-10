@@ -54,6 +54,7 @@ class QwenPipelineEngineRequest:
     max_new_tokens: int
     images: tuple[Any, ...] = ()
     system_prompt: str | None = None
+    image_after: bool = False
 
 
 class QwenPipelineEngine(PostMoEngine):
@@ -143,12 +144,14 @@ class QwenPipelineEngine(PostMoEngine):
             max_new_tokens = request.max_new_tokens
             images = request.images
             system_prompt = request.system_prompt
+            image_after = request.image_after
         elif isinstance(request, EngineRequest):
             request_id = request.request_id
             prompt = request.prompt
             max_new_tokens = request.max_new_tokens
             images = ()
             system_prompt = None
+            image_after = False
         else:
             raise TypeError("request must be an EngineRequest or QwenPipelineEngineRequest")
         if system_prompt is None:
@@ -164,6 +167,7 @@ class QwenPipelineEngine(PostMoEngine):
                 prompt,
                 images=images,
                 system_prompt=system_prompt,
+                image_after=image_after,
             )
             rope_delta = 0
             if prepared.uses_vision:

@@ -172,18 +172,38 @@ class Qwen35Process(PostMoProcessor):
         positions = np.arange(length, dtype=np.int32)
         return np.broadcast_to(positions, (3, length)).copy()
 
+    def _vision_user_content(self, prompt: str, images: list[Any], image_after: bool):
+        image_items = [
+            {
+                "type": "image",
+                "image": image,
+                "min_pixels": self.vision_min_pixels,
+                "max_pixels": self.vision_max_pixels,
+            }
+            for image in images
+        ]
+        text_item = {"type": "text", "text": prompt}
+        if image_after:
+            return [text_item, *image_items]
+        return [*image_items, text_item]
+
     def preprocess(
         self,
         prompt: str,
         *,
         system_prompt: str | None = None,
         images: Any | None = None,
+        user_content: Any | None = None,
+        enable_thinking: bool = False,
+        image_after: bool = False,
     ) -> Qwen35PreparedRequest:
         if not isinstance(prompt, str) or not prompt:
             raise ValueError("prompt must be a non-empty string")
         selected_system_prompt = self.system_prompt if system_prompt is None else system_prompt
         if not isinstance(selected_system_prompt, str):
             raise TypeError("system_prompt must be a string")
+        if not isinstance(image_after, bool):
+            raise TypeError("image_after must be a boolean")
         messages = []
         images = [] if images is None else ([images] if isinstance(images, (str, Path)) else list(images))
         if selected_system_prompt:
@@ -193,15 +213,12 @@ class Qwen35Process(PostMoProcessor):
                 from qwen35_vision import build_vision_processor, process_vision_info
             except ImportError as error:
                 raise ImportError("Vision input requires the Qwen3.5 vision dependencies") from error
-            messages.append({
-                "role": "user",
-                "content": [
-                    *[{"type": "image", "image": image,
-                       "min_pixels": self.vision_min_pixels,
-                       "max_pixels": self.vision_max_pixels} for image in images],
-                    {"type": "text", "text": prompt},
-                ],
-            })
+            content = (
+                list(user_content)
+                if user_content is not None
+                else self._vision_user_content(prompt, images, image_after)
+            )
+            messages.append({"role": "user", "content": content})
             if self._vision_processor is None:
                 if self.tokenizer_path is None:
                     raise ValueError("Vision input requires tokenizer_path")
@@ -212,7 +229,7 @@ class Qwen35Process(PostMoProcessor):
                     patch_size=self.patch_size,
                 )
             text = self._vision_processor.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
             )
             image_inputs, video_inputs = process_vision_info(messages)
             model_inputs = self._vision_processor(
@@ -227,9 +244,9 @@ class Qwen35Process(PostMoProcessor):
                 np.float16, copy=False
             )
         else:
-            messages.append({"role": "user", "content": prompt})
+            messages.append({"role": "user", "content": user_content if user_content is not None else prompt})
             text = self.tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
             )
             encoded = self.tokenizer(text, return_tensors="np", add_special_tokens=False)
             input_ids = _as_numpy(encoded["input_ids"]).astype(np.int64, copy=False)

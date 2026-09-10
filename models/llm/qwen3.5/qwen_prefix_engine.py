@@ -91,6 +91,9 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
             request.prompt,
             images=request.images,
             system_prompt=request.system_prompt,
+            user_content=request.user_content,
+            enable_thinking=request.enable_thinking,
+            image_after=request.image_after,
         )
         rope_delta = 0
         if prepared.uses_vision:

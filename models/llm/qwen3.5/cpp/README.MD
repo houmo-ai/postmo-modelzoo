@@ -203,8 +203,8 @@ output/xh2/qwen3.5-9b_visual_m1536.hmm
 `.hmcc.format` 后缀，recurrent state output 缺失时不会强制绑定 prefill output，
 prefill/decode 的输入会按语义名称处理，而不是只依赖固定输入下标。
 
-图像输入时需要额外传入 `--visual` 和至少一个 `--image`。demo 会自动在 prompt
-前插入图片占位 token：
+图像输入时需要额外传入 `--visual` 和至少一个 `--image`。默认按官方约定将图片
+占位 token 放在文本前：
 
 ```text
 <|vision_start|><|image_pad|><|vision_end|>

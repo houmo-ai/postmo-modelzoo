@@ -74,7 +74,11 @@ class Qwen35MultiBatchEngine(PostMoEngine):
         self.module.clear_session()
 
     def _prepare_state(self, slot, request):
-        prepared = self.process.preprocess(request.prompt, images=getattr(request, "images", ()))
+        prepared = self.process.preprocess(
+            request.prompt,
+            images=getattr(request, "images", ()),
+            image_after=getattr(request, "image_after", False),
+        )
         if prepared.uses_vision:
             self.capabilities.require("vision")
             vision_output = self.module.run_vision(

@@ -122,7 +122,7 @@ if should_run_step "demo"; then
     fi
 
     echo "Execute demo."
-    demo_args=(--model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}")
+    demo_args=(--model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}")
     if [ "${MTP}" = "true" ]; then
 
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
@@ -136,7 +136,7 @@ if should_run_step "demo"; then
         if [ "${LORA}" = "true" ]; then
             echo "Skip prefix caching, cpp demo, and llm_perf in LoRA mode."
         else
-            python3 python/demo_prefix_caching.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
+            python3 python/demo_prefix_caching.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}"
 
             python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
             echo "Execute cpp demo."

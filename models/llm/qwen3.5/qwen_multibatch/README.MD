@@ -150,7 +150,7 @@ Demo 默认从 `output/xh2` 加载 prefill、decode、visual HMM，以及 `hmqua
 python3 demo.py --request 8 --ndevice 1
 ```
 
-可以使用 `--model-dir` 指定完整模型目录，或分别使用 `--prefill-path`、`--decode-path`、`--tokenizer-dir`、`--embedding-path` 和可重复的 `--vision-path` 指定资源。
+可以使用 `--model-dir` 指定完整模型目录，或分别使用 `--prefill-path`、`--decode-path`、`--tokenizer-dir`、`--embedding-path` 和可重复的 `--vision-path` 指定资源。图文请求默认按官方 ModelScope / Hugging Face 约定构造：**图片在前，文本在后**。官方 chat template 按 `content` 列表顺序展开，Qwen3.5 / Qwen3.6 / Qwen3.8 的 VL 示例均为图像或视频项在前、文本项在后。
 
 ## 3 一键评估
 

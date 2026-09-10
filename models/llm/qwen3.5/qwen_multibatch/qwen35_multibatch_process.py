@@ -93,11 +93,13 @@ class Qwen35MultiBatchProcess(PostMoProcessor):
     def text_positions(length: int) -> np.ndarray:
         return np.broadcast_to(np.arange(length, dtype=np.int32), (3, length)).copy()
 
-    def preprocess(self, prompt: str, *, images=None) -> Qwen35PreparedRequest:
+    def preprocess(self, prompt: str, *, images=None, image_after: bool = False) -> Qwen35PreparedRequest:
         if not isinstance(prompt, str) or not prompt:
             raise ValueError("prompt must be a non-empty string")
         if images:
-            prepared = self._get_vision_process().preprocess(prompt, images=images)
+            prepared = self._get_vision_process().preprocess(
+                prompt, images=images, image_after=image_after
+            )
             return Qwen35PreparedRequest(
                 prepared.input_ids,
                 prepared.embeddings,

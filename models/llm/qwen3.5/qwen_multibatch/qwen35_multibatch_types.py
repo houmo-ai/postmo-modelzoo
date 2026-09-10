@@ -52,6 +52,7 @@ class Qwen35BatchRequest:
     prompt: str
     max_new_tokens: int
     images: tuple[Any, ...] = ()
+    image_after: bool = False
 
 
 @dataclass

@@ -293,6 +293,8 @@ python3 python/demo.py --model_name qwen3.6 --model_size 35b-a3b --lora --it
 
 多设备场景下，demo 脚本会自动把 `prefill` / `decode` 默认模型后缀从 `.hmm` 切换为 `.hmms`，`visual` 仍保持 `.hmm`。
 
+图文 / 视频问答时，本示例默认按官方 ModelScope / Hugging Face 模型卡构造 user content：**图片或视频在前，文本在后**。官方 `chat_template.jinja` 按 `content` 列表顺序展开，不自动重排；官方 README 的 VL 示例也是图像/视频项在前、文本项在后。因此默认 prompt 会展开为 `<|vision_start|><|image_pad|><|vision_end|>` 后再接用户问题。Qwen3.5、Qwen3.6、Qwen3.8 共用该约定。
+
 ## 3 一键评估
 
 以上步骤可以通过 `test.sh` 脚本执行。脚本默认使用：

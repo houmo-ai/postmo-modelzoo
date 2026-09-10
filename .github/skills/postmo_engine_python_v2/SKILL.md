@@ -1,0 +1,150 @@
+---
+name: postmo_engine_python_v2
+description: 将现有模型 Demo 迁移为模型目录内自包含的 PostMo Engine 实现。模型专属 Engine、Process、Module、Types 和阶段逻辑放在模型目录，公共 `utils/python/postmo_engine` 只提供跨模型基础 contract、Backend、Perf、Sampling 和 Tensor 原语。Use when migrating Qwen3-ASR, Qwen3.5, VLM, TTS or other multimodal demos to a model-local PostMo implementation.
+---
+
+# 模型目录内 PostMo Engine
+
+## 目标
+
+将现有 Demo 按 PostMo contract 拆分到模型目录：
+
+```text
+models/<task>/<model>/
+├── demo.py
+├── <model>_engine.py
+├── <model>_process.py
+├── <model>_module.py
+├── <model>_types.py
+└── <model>_signature.py
+```
+
+调用链为：`demo.py -> XxxEngine -> XxxProcess -> XxxModule -> PostMoBackend -> Runtime`。
+具体类直接继承 `PostMoEngine`、`PostMoProcessor`、`PostMoModule`。模型专属实现默认不放回
+`utils/python/postmo_engine`，不为了注册模型修改公共导出。
+
+## 适用范围
+
+- Qwen3.5 文本/视觉、MTP、Prefix Cache 等模型本地实现。
+- Qwen3-ASR 的 Encode、音频 feature chunk、Prefill、Decode 和流式转写。
+- Qwen3-ForcedAligner 的 Encode、一次性 Prefill 和词级时间戳。
+- 有音频、视觉、扩散、Flow、Vocoder、VAD 或多图阶段的模型。
+
+不适用于 C++ Engine、只有量化/编译/下载改动的任务，或没有可审计行为基线的全新模型。
+
+## 开始前阅读
+
+1. `utils/python/postmo_engine/CLAUDE.md`。
+2. `utils/python/postmo_engine/DESIGN.md`、`DESIGN_REVISION.md` 和适用 Perf 文档。
+3. 原始 Demo 及直接调用的模型脚本。
+4. 目标模型的 `config.yaml`、`test.sh`、`README.MD`。
+5. `.github/skills/imodelzoo-postmo_engine-review/SKILL.md` 及 references。
+
+若文档与当前代码冲突，以公共 `CLAUDE.md` 和已验证 contract 为准；不得带入旧 Houmo
+Engine 的路径、基类或接口。
+
+## 硬规则
+
+1. 原始 Demo 是行为真值源；第一阶段只做等价分层，原入口默认保留。
+2. Engine 负责请求/能力校验、session reset、阶段编排、Decode 外循环、Sampling、
+   EOS/停止、最大长度、流式 yield 和请求级 E2E/TTFT。
+3. Engine 不调用 Backend/Runtime，不接触 HMM/Tensor handle/图端口，不写 Module 的
+   `context_length`，不切分或 padding 语言模型 Runtime Prefill chunk。
+4. Process 负责 raw input、Tokenizer/Processor、chat template、音频/视觉 CPU 前处理、
+   CPU embedding、逻辑输入、输出解析和文本增量；不调用 Backend，不绑定设备 cache，不持有
+   真实 `context_length`，不实现 Sampling/EOS/完整生成循环。
+5. Module 独占模型加载、Runtime signature、输入输出适配、设备 tensor、cache/session state、
+   Prefill Runtime chunk loop 和单步 Decode；只有 Module 能写真实 `context_length`，且只在
+   执行成功后提交。
+6. Module 不做 tokenizer、音频/图片业务处理、Sampling、EOS、流式输出或用户打印。
+7. Backend 只负责 load、host input、run+sync、output copy/read 及 opaque Tensor/cache
+   原语，不知道 Token、EOS、Sampling、业务阶段语义或 `context_length`。
+8. 层间使用 `PrefillInputs`、`DecodeInputs`、`PrefillOutputs`、`DecodeOutputs` 和模型专用
+   dataclass，不传无语义裸 tuple。
+9. Demo 只组合一个 Engine，对外统一使用 `generate()`；不创建 Runner，不直接调用
+   Process、Module 或 Runtime。
+10. Engine、Process、Module/Backend 共享同一个 `PerfTracker`；scope 使用稳定的
+    `<model_type>.<stage>` 或 `<model_type>.<stage>.<operation>`，Runtime scope 不包含 CPU
+    准备、normalize 或 NumPy copy。
+
+## ASR 专属规则
+
+Qwen3-ASR 的 feature chunk loop 可以由 Engine 编排，但前提是每个 feature chunk 都是独立
+session，并在 chunk 间按 contract 清理 session：
+
+```text
+Process.preprocess(audio) -> feature chunks
+Engine: for each independent feature chunk
+  -> Process.build_encode_inputs -> Module.encode
+  -> Process.merge_encode -> Module.prefill(full logical chunk input)
+       -> Module internal language Runtime chunk loop
+  -> Engine Decode loop
+       -> Process.build_decode_inputs -> Module.decode(one step)
+```
+
+Engine 不得根据 `prefill_length` 遍历语言模型 Runtime chunks，也不得构造
+`valid_length/current_length`。Process 可以产生未 padding 的逻辑 feature chunk；Module
+负责 Encoder 固定 shape padding、Runtime length 和设备 cache。ASR 有效 scope 为
+`asr.init`、`asr.load`、`asr.encode`、`asr.prefill`、`asr.decode`、`asr.e2e`、`asr.ttft`。
+
+ForcedAligner 可使用 `Encode -> one-shot Prefill -> word-level output`，不强行增加
+Decode/EOS；其 session、错误失效和性能边界仍须符合 PostMo contract。
+
+## 文件职责
+
+### `<model>_types.py`
+
+定义请求、准备结果、阶段输入输出、生成状态、采样参数和结果事件。Runtime handle、设备
+tensor、真实 cache 不放入 Engine CPU state。
+
+### `<model>_process.py`
+
+放置 tokenizer/processor、chat template、音频/视觉 CPU 前处理、CPU embedding、逻辑输入、
+输出解析、detokenization 和稳定增量。应可在无 NPU 环境做纯 CPU 验证，不得导入
+`tcim_lite` 或调用 Backend。
+
+### `<model>_module.py`
+
+放置图加载、signature、`set_input`/`run`/`get_output`、Runtime padding/length、cache
+bind/reset/copy/commit 和 session invalidation。`prefill(inputs)` 可在内部执行 Runtime
+chunk loop；`decode(inputs)` 一次只执行一个逻辑 Decode step。
+
+### `<model>_engine.py`
+
+放置能力/请求校验、session 时机、阶段顺序、Decode 外循环、Sampling、停止、流式结果和
+请求级性能。普通阶段显式执行 Process prepare -> Module set/run/get。
+
+### `demo.py`
+
+放置 CLI、动态默认值、唯一 Engine 创建、`generate()` 调用、终端输出和报告展示。重依赖
+延迟到 Engine 构造；`--help` 不加载模型、Runtime、Tokenizer 或 NPU。
+
+## 迁移和验证
+
+1. 记录原始入口、CLI、图签名、阶段顺序、cache、Sampling、输出和 TTFT/E2E 边界。
+2. 建立职责映射，创建本地 Types/Process/Module/Engine。
+3. 先做 CPU Process 验证，再做 Fake Backend/Module 调用顺序验证。
+4. 验证逻辑 Prefill 调用次数、Module 内 Runtime chunk 次数、Decode 单步次数和
+   `context_length` 的唯一写入点。
+5. 无硬件运行语法和 `--help`；有资产/NPU 时做新旧 Demo 对照。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python -m compileall models/<task>/<model>
+PYTHONDONTWRITEBYTECODE=1 python models/<task>/<model>/demo.py --help
+git diff --check
+```
+
+缺少资产、Runtime 或 NPU 时，只能报告静态迁移和无硬件验证完成，不能声称输出、cache 或
+性能已经对齐。
+
+## 交付清单
+
+- [ ] 原始 Demo 基线已记录且未被无必要修改。
+- [ ] Engine、Process、Module、Types 位于模型目录并直接继承 PostMo 基类。
+- [ ] Engine 不调用 Runtime，Process 不调用 Backend，Module 独占设备状态。
+- [ ] Prefill Runtime chunk loop 在 Module，Decode token loop 在 Engine。
+- [ ] ASR feature chunk 与 Runtime Prefill chunk 的边界明确。
+- [ ] `context_length` 只有 Module 写入，成功提交和失败失效语义明确。
+- [ ] Perf scope、计时边界、yield 暂停和 count 语义明确。
+- [ ] `--help`、语法、Fake 调用顺序和 `git diff --check` 已验证。
+- [ ] 真实设备回归与未完成项如实报告。

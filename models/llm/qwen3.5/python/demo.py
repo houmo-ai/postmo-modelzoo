@@ -181,7 +181,10 @@ class HmQwen35:
             aggregate_parents=False,
         )
 
-    def generate(self, prompt: str, *, images, max_new_tokens, keep_history, system_prompt):
+    def generate(
+        self, prompt: str, *, images, max_new_tokens, keep_history, system_prompt,
+        user_content=None, enable_thinking=False, image_after=False,
+    ):
         from qwen_types import Qwen35Request
 
         request = Qwen35Request(
@@ -191,6 +194,9 @@ class HmQwen35:
             images=tuple(images or ()),
             keep_history=keep_history,
             system_prompt=system_prompt,
+            user_content=None if user_content is None else tuple(user_content),
+            enable_thinking=enable_thinking,
+            image_after=image_after,
         )
         for chunk in self.engine.generate(request):
             if chunk.text_delta:
