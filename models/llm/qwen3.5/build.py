@@ -325,6 +325,16 @@ def rename_lora_input_dirs(output_dir: str, model_name: str, model_size: str, ad
         shutil.move(source_dir, target_dir)
 
 
+def remove_lora_compile_results(output_dir: str, model_name: str, model_size: str) -> None:
+    if not os.path.isdir(output_dir):
+        return
+    hmm_names = {f"{model_name}-{model_size}_{stage}" for stage in ["prefill", "decode"]}
+    for file_name in os.listdir(output_dir):
+        result_path = os.path.join(output_dir, file_name)
+        if os.path.isfile(result_path) and os.path.splitext(file_name)[0] in hmm_names:
+            os.remove(result_path)
+
+
 def enable_lora_build_params(build_tasks: list[dict]) -> None:
     for build_kwargs in build_tasks:
         if build_kwargs["hmm_name"].endswith(("_prefill", "_decode")):
@@ -371,6 +381,7 @@ def build_lora_adapters(
     run_build,
 ) -> ModelDirs:
     if not lora_backup_dirs:
+        remove_lora_compile_results(output_dir, model_name, model_size)
         model_dirs = run_build()
         adapter_name = os.path.basename(lora_build_dirs[0])
         rename_lora_input_dirs(output_dir, model_name, model_size, adapter_name)
@@ -397,6 +408,7 @@ def build_backed_up_lora_adapters(
         print(f"\n===> LoRA adapter build start: {lora_build_dir}")
         shutil.move(lora_build_dir, active_lora_dir)
         try:
+            remove_lora_compile_results(output_dir, model_name, model_size)
             model_dirs = run_build()
         finally:
             rename_lora_input_dirs(output_dir, model_name, model_size, adapter_name)
