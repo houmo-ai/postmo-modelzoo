@@ -29,8 +29,8 @@ iModelzoo 位于编译器、量化工具和运行时之上，主要提供可执�
 
 ## 专项 skill 路由
 
-当变更涉及 `utils/python/postmo_engine/**` 或直接耦合的 PostMo Engine
-`examples/**` 生产入口、Engine/Process/Module/Backend/Perf 集成时，同时加载
+当变更涉及 `utils/python/postmo_engine/**`、`models/**` 中的模型本地
+Engine/Process/Module/Demo，或 `tools/postmo_perf/**` 的 PostMo 集成时，同时加载
 `imodelzoo-postmo_engine-review`。该专项 skill 负责 PostMo Engine 的职责边界、
 Prefill/Decode 循环归属、`context_length` 所有权和 Perf 打点 contract；其明确
 违规按该专项规则定为 P0。具体路径排除和 mixed review 规则仍以

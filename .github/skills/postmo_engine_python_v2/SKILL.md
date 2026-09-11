@@ -34,33 +34,40 @@ models/<task>/<model>/
 
 ## 开始前阅读
 
-1. `utils/python/postmo_engine/CLAUDE.md`。
-2. `utils/python/postmo_engine/DESIGN.md`、`DESIGN_REVISION.md` 和适用 Perf 文档。
-3. 原始 Demo 及直接调用的模型脚本。
-4. 目标模型的 `config.yaml`、`test.sh`、`README.MD`。
-5. `.github/skills/imodelzoo-postmo_engine-review/SKILL.md` 及 references。
+分层职责以飞书职责边界文档为硬合同；开发说明只作落地参考。冲突时以职责边界文档和
+当前代码为准。
 
-若文档与当前代码冲突，以公共 `CLAUDE.md` 和已验证 contract 为准；不得带入旧 Houmo
-Engine 的路径、基类或接口。
+1. https://houmo.feishu.cn/docx/SctBdIBOuohUAyxxHUMczcd3ndg （硬合同）
+2. https://houmo.feishu.cn/docx/BahQdy5wqoFqhlxhYFTcOZb4n0f （开发参考）
+3. `utils/python/postmo_engine/CLAUDE.md` 和 `tools/postmo_perf/CLAUDE.md`。
+4. 原始 Demo 及直接调用的模型脚本。
+5. 目标模型的 `config.yaml`、`test.sh`、`README.MD`。
+6. `.github/skills/imodelzoo-postmo_engine-review/SKILL.md` 及 references。
+
+不得带入旧 Houmo Engine 的路径、基类或接口。不要把模型专属实现写回公共
+`engine/`、`process/`、`module/` 或 `examples/`。
 
 ## 硬规则
 
+这些规则来自职责边界硬合同，不得弱化。
+
 1. 原始 Demo 是行为真值源；第一阶段只做等价分层，原入口默认保留。
-2. Engine 负责请求/能力校验、session reset、阶段编排、Decode 外循环、Sampling、
-   EOS/停止、最大长度、流式 yield 和请求级 E2E/TTFT。
-3. Engine 不调用 Backend/Runtime，不接触 HMM/Tensor handle/图端口，不写 Module 的
-   `context_length`，不切分或 padding 语言模型 Runtime Prefill chunk。
+2. Engine 负责请求/能力校验、session reset、阶段编排、一次逻辑 Prefill、Decode 外循环、
+   Sampling、EOS/停止、最大长度、流式 yield 和请求级 E2E/TTFT。Engine 可以读取
+   `context_length`，但不能写入。
+3. Engine 不调用 Backend/Runtime，不接触 HMM/Tensor handle/图端口，不切分或 padding
+   语言模型 Runtime Prefill chunk，不构造 Runtime `valid_length/current_length`。
 4. Process 负责 raw input、Tokenizer/Processor、chat template、音频/视觉 CPU 前处理、
-   CPU embedding、逻辑输入、输出解析和文本增量；不调用 Backend，不绑定设备 cache，不持有
-   真实 `context_length`，不实现 Sampling/EOS/完整生成循环。
-5. Module 独占模型加载、Runtime signature、输入输出适配、设备 tensor、cache/session state、
-   Prefill Runtime chunk loop 和单步 Decode；只有 Module 能写真实 `context_length`，且只在
-   执行成功后提交。
+   CPU embedding、完整逻辑 Prefill/Decode 输入、输出解析和文本增量；不调用 Backend，
+   不绑定设备 cache，不持有真实 `context_length`，不实现 Sampling/EOS/完整生成循环。
+5. Module 独占模型加载、Runtime signature、输入输出适配、设备 tensor、cache/session
+   state、Prefill Runtime chunk loop 和单步 Decode；只有 Module 能写真实
+   `context_length`，且只在对应执行成功后提交。`clear_session()` 必须同时清设备和逻辑状态。
 6. Module 不做 tokenizer、音频/图片业务处理、Sampling、EOS、流式输出或用户打印。
 7. Backend 只负责 load、host input、run+sync、output copy/read 及 opaque Tensor/cache
    原语，不知道 Token、EOS、Sampling、业务阶段语义或 `context_length`。
-8. 层间使用 `PrefillInputs`、`DecodeInputs`、`PrefillOutputs`、`DecodeOutputs` 和模型专用
-   dataclass，不传无语义裸 tuple。
+8. 请求状态归 Engine；设备状态归 Module。层间使用 `PrefillInputs`、`DecodeInputs`、
+   `PrefillOutputs`、`DecodeOutputs` 和模型专用 dataclass，不传无语义裸 tuple。
 9. Demo 只组合一个 Engine，对外统一使用 `generate()`；不创建 Runner，不直接调用
    Process、Module 或 Runtime。
 10. Engine、Process、Module/Backend 共享同一个 `PerfTracker`；scope 使用稳定的
@@ -89,6 +96,13 @@ Engine 不得根据 `prefill_length` 遍历语言模型 Runtime chunks，也不�
 
 ForcedAligner 可使用 `Encode -> one-shot Prefill -> word-level output`，不强行增加
 Decode/EOS；其 session、错误失效和性能边界仍须符合 PostMo contract。
+
+## VLM / TTS / LALM 规则
+
+- VLM 的 Vision 循环在 Module 内；主 Prefill/Decode 与 LLM 共用。
+- TTS 和 LALM 的各 Prefill Chunk Loop 与对应 context 由 Module 维护。
+- FunAudioChat 不归类为 ASR。
+- 固定长度 `postmo_perf` 不调用 Engine；Runner 不得拥有 Chunk Loop 或 `context_length`。
 
 ## 文件职责
 

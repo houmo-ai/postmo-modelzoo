@@ -108,7 +108,7 @@ HMATC 是公共工具。评审其 CLI、配置或执行行为变化时，必须�
 
 - 新增或重构 `tests/models_tests` 接入：`generate-model-pytest-cases`
 - 大模型 README：`large-model-readme-generation`
-- 单文件 Python Demo 迁移到 Demo/Engine/Process/Module：`houmo-python-engine-support`
+- 单文件 Python Demo 迁移到模型目录内 Engine/Process/Module：`postmo_engine_python_v2`
 
 以下变更同时使用 `imodelzoo-postmo_engine-review`：
 

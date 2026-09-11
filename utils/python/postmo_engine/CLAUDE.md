@@ -2,12 +2,10 @@
 
 ## Current Status
 
-This workspace is not yet a real-device validated end-to-end Qwen3.5 Engine.
-`perf/`, Backend, core contracts, Qwen35 Process/Sampler/Module/Engine offline
-implementations now have unit-test coverage, but there is no real-device or
-Qwen3.5 output alignment validation. Tensor Transfer, contract tests, and smoke
-tests are not complete. See `docs/IMPLEMENTATION_STATUS.md` before treating
-design text as implemented behavior.
+This package provides PostMo core contracts, Backend, Perf, and Sampling.
+Model-specific Engine, Process, and Module implementations live in the
+corresponding model directory. Do not reintroduce public `engine/`,
+`process/`, `module/`, or `examples/` implementations here.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -23,33 +21,16 @@ export PYTHONPATH=/hmdd/lyz_codes/codes_tmp
 
 There is no `pyproject.toml`, `setup.py`, or `requirements.txt` in this copy. Runtime/tests that are present need Python 3.10+ style typing, `pytest`, `numpy`, and `loguru`. YAML export (`perf.dumper`) additionally needs `PyYAML`. `TcimBackend` imports `tcim_lite` only when constructed without an injected `runtime`.
 
-## Commands
-
-```bash
-# All unit tests (from this directory)
-PYTHONPATH=/hmdd/lyz_codes/codes_tmp python3 -m pytest tests/unit -q
-
-# One file
-PYTHONPATH=/hmdd/lyz_codes/codes_tmp python3 -m pytest tests/unit/test_backend_base.py -q
-
-# One test
-PYTHONPATH=/hmdd/lyz_codes/codes_tmp python3 -m pytest \
-  tests/unit/test_backend_base.py::test_base_class_owns_all_four_perf_boundaries -q
-```
-
-There is no project lint/format/build command. Unit tests are offline: `TcimBackend` tests inject a fake TCIM runtime; they do not need a device.
-
-The current unit suite covers the implemented Perf and Backend layers. It does not prove an end-to-end model path or real TCIM behavior.
-
-## What exists vs what is planned
+## What exists
 
 Implemented today:
 
+- `core/` — `PostMoEngine`、`PostMoProcessor`、`PostMoModule` contracts and types
 - `backend/` — `PostMoBackend` contract + `TcimBackend`
 - `perf/` — Houmo-style free-path tracker, report formatter, and PostMo YAML dumper
-- `tests/unit/` — Perf and Backend offline unit tests
+- `sampling/` — greedy sampling primitives
 
-Not implemented yet (described in `FIRST_VERSION_PLAN.md`): `core/`, `sampling/`, `process/`, `module/`, `engine/`, tensor-transfer modules (`backend/tensor.py`, `backend/tcim_tensor.py`), and `tests/contract` / `tests/smoke`. Do not create empty VLM/ASR/TTS/LALM layers or a product `FakeBackend`.
+Do not create empty VLM/ASR/TTS/LALM layers or a product `FakeBackend` in this package.
 
 Authoritative docs:
 

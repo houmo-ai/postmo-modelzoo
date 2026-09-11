@@ -4,7 +4,7 @@
 分层职责和 Perf contract。Qwen3.5 仅作为当前参考实现；新增模型或模态时，应沿对应
 模型目录的生产入口识别具体类和阶段，不得机械要求使用 Qwen3.5 类名或拓扑。
 
-## 当前 Text-only LLM 参考锚点
+## 当前参考锚点
 
 | Layer | Current responsibility | Hard prohibition |
 |---|---|---|
@@ -12,6 +12,18 @@
 | `Qwen35Process` | Chat Template、Tokenize、CPU Embedding、逻辑 Position/Mask、输出解析、文本增量 | 真实 Cache 长度、Runtime Chunk、Cache binding、Runtime execution |
 | `Qwen35Module` | 图加载、Cache/session、Prefill Chunk Loop、Padding/Mask/Length、单步 Decode、`context_length` | EOS/max token/streaming/完整 Decode loop |
 | `TcimBackend` | Load、Host input、Run+Sync、Output，以及 Tensor/Cache Runtime primitives | Token、EOS、Sampling、Prefill/Decode 语义、请求调度、`context_length` |
+
+Qwen3-ASR 的模型本地实现补充以下职责：
+
+| Layer | Current responsibility | Hard prohibition |
+|---|---|---|
+| `Qwen3AsrEngine` | 音频 feature chunk 编排、每 chunk session reset、Encode/Prefill/Decode 阶段、采样、EOS、流式输出和 ASR 指标 | Runtime chunk loop、Backend API、写 Module `context_length` |
+| `Qwen3AsrProcess` | 音频加载/重采样、特征切分、CPU embedding、Encode/Prefill/Decode 输入输出和增量文本 | Runtime cache、Backend、设备真实 context、完整生成循环 |
+| `Qwen3AsrModule` | Encode 图、语言模型 Prefill/Decode、Runtime padding/length、KV cache 和 session state | Token sampling、EOS、流式输出、音频业务处理 |
+| `Qwen3ForceAlignerEngine` | 一次 Encode + Prefill 编排、词级结果交付和请求级计时 | 把一次性对齐伪装成 Token Decode 循环、Backend API |
+
+ASR Engine 的 feature-chunk loop 仅适用于每个音频 chunk 都是独立模型 session 的已声明
+contract，不得扩大为允许 Engine 遍历语言模型 Runtime Prefill chunks。
 
 ## 必查源码证据
 
@@ -27,6 +39,10 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 - Processor 的完整逻辑输入：`models/llm/qwen3.5/qwen_process.py` 中不包含 Chunk/runtime context 的 Prefill 构造。
 - Backend 的 Runtime boundary：`backend/base.py` 和 `backend/tcim_backend.py` 中 load/set/run+sync/get 的计时与调用顺序。
 - 当前 Text-only LLM 参考入口：`models/llm/qwen3.5/python/demo.py`。
+- 当前 ASR 参考入口：`models/asr/qwen3-asr/demo.py`，包含 ASR 和 ForcedAligner 两个
+  生产调用分支。
+- 当前固定长度 Perf 入口：`tools/postmo_perf/model_loader.py` 加载模型目录
+  Process/Module，不得 import 已删除的 `postmo_engine.module/process/engine`。
 
 ## P0 触发矩阵
 
@@ -41,6 +57,7 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 | Scope 名称不合约 | 使用未定义 root、动态路径或不稳定 synonym | 下游报告无法稳定分类 |
 | Timing 配对错误 | 非连续生命周期使用 path string 配对、异常路径泄漏 open span | E2E/TTFT 样本错误或状态污染 |
 | Count 伪造 | 手工把 token/chunk/request 数写成 timing count | 性能报告统计含义错误 |
+| 恢复已删除公共实现 | 新增或恢复 `postmo_engine.module`、`postmo_engine.process`、`postmo_engine.engine` 或 `postmo_perf` 直接 import 这些包 | 模型实现回到公共包，破坏模型目录合同 |
 
 以上问题均为 `[P0]`，不按影响范围降级。
 
@@ -50,7 +67,7 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 - Engine 可以读取 `module.remaining_context` 或 `module.context_length` 做停止判断；只能读，不能写。
 - Process 可以生成 request-relative positions；Module 负责叠加当前真实 `context_length` 并生成 Runtime-specific position/length。
 - Engine 可以使用 `PerfTracker` 记录请求级 E2E/TTFT；Backend public API 负责 Runtime operation timing。
-- `tests/unit/` 可以使用 Fake Process/Module/Backend 验证调用次数和 contract；这不改变生产链路的职责归属。
+- 离线测试可以使用 Fake Process/Module/Backend 验证调用次数和 contract；这不改变生产链路的职责归属。不要把模型专属测试写回公共 `postmo_engine`。
 - 新模型可以在模型目录中增加新的 Demo/Example、具体 Engine/Process/Module 类和模型阶段；只要遵守稳定分层职责和对应模型已声明的阶段 contract，就不因名称或拓扑不同形成 finding。
 - 公共 `utils/python/postmo_engine` 保留跨模型复用的 core、Backend、Perf、Sampling 和 Tensor 原语；具体模型实现默认放在对应模型目录，不要求恢复公共具体 Engine/Process/Module。
 

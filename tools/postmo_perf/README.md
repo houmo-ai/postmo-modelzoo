@@ -1,21 +1,25 @@
 # postmo_perf
 
-`postmo_perf` 是基于 Python PostMo Engine 的固定长度设备性能测试工具。首版仅支持
-Qwen3.5 Text-only、Batch 1、单设备和固定 Decode 次数。
+`postmo_perf` 是基于 Python PostMo 合同的固定长度设备性能测试工具。首版仅支持
+Qwen3.5 Text-only、Batch 1、单设备和固定 Decode 次数。它不调用 Engine，也不走真实
+请求的 Tokenizer、Sampling、EOS 或流式输出。
 
 调用关系：
 
 ```text
 postmo_perf
-  -> models/llm/qwen3.5/qwen_process.py
-  -> models/llm/qwen3.5/qwen_module.py
-  -> TcimBackend
-  -> TCIM Lite
+  -> tools/postmo_perf/model_loader.py
+      -> models/llm/qwen3.5/qwen_process.py
+      -> models/llm/qwen3.5/qwen_module.py
+          -> TcimBackend
+          -> TCIM Lite
 ```
 
-固定长度模式从模型目录加载 Process/Module，不使用 `postmo_engine` 下已删除的
-`module/`、`process/`、`engine/` 实现，也不调用 `Qwen35Engine`。Prefill Chunk、
-Cache 和 `context_length` 均由模型目录中的 `Qwen35Module` 管理。
+Process/Module 从模型目录加载，公共 `postmo_engine` 只提供 Backend、Perf 和 Core
+合同。不要使用已删除的 `postmo_engine.module`、`postmo_engine.process` 或
+`postmo_engine.engine`。Runner 只负责 Warmup、正式 Loop 和固定 Decode 次数；
+Prefill Chunk、Cache 和 `context_length` 仍由模型目录中的 `Qwen35Module` 管理。
+Qwen3-ASR 需要独立的音频/Encode 性能合同，不属于本工具。
 
 ## 配置
 
@@ -24,7 +28,7 @@ Cache 和 `context_length` 均由模型目录中的 `Qwen35Module` 管理。
 单 Case：
 
 ```yaml
-model_dir: ../../utils/python/postmo_engine/models/qwen3.5-0.8b
+model_dir: /path/to/compiled/qwen3.5-0.8b
 input_tokens: 512
 output_tokens: 128
 warmup: 2
@@ -39,14 +43,14 @@ dump_file: result.yaml
 ```yaml
 dump_file: result.yaml
 cases:
-  - model_dir: ../../utils/python/postmo_engine/models/qwen3.5-0.8b
+  - model_dir: /path/to/compiled/qwen3.5-0.8b
     input_tokens: 128
     output_tokens: 32
     warmup: 2
     loop: 10
     seed: 1
     model_name: qwen3.5-0.8b
-  - model_dir: ../../utils/python/postmo_engine/models/qwen3.5-0.8b
+  - model_dir: /path/to/compiled/qwen3.5-0.8b
     input_tokens: 512
     output_tokens: 128
     warmup: 2
@@ -134,12 +138,14 @@ Host/Device Monitor 和 ModelLoadMemory 字段保留但值为空。
 
 ## 指标
 
-- Runtime Operation：Prefill/Decode 的 Load、SetInput、Run+Sync 和 GetOutput。
+- Runtime Operation：`llm.load.prefill_model`、`llm.load.decode_model`，以及
+  Prefill/Decode 的 SetInput、Run+Sync 和 GetOutput。
 - Stage：`llm.prefill`、`llm.decode`、`llm.e2e`。
 - 派生指标：Prefill TPS、Prefill Runtime TPS、Decode TPS、Decode Runtime TPS、TTFT、
-  TPOT 和 E2E TPS。
+  TPOT 和 E2E TPS。固定长度路径的 TTFT 使用 `llm.prefill` 作为近似，不是真实请求
+  开始到首 Token 的 `llm.ttft`。
 - Prefill Chunk Count：`llm.prefill.run.count`。
-- Decode Step Count：`llm.decode.run.count`。
+- Decode Step Count：`llm.decode.run.count`。`output_tokens` 表示固定 Decode 步数。
 
 这些指标是 device-oriented 口径，不包含真实 Prompt Tokenize、流式消费和外部服务开销。
 
@@ -149,3 +155,5 @@ Host/Device Monitor 和 ModelLoadMemory 字段保留但值为空。
 - 不支持 Multi-Batch 和 Multi-Device。
 - 不支持 Host Monitor 和 Device Monitor。
 - 固定 Token 会排除 EOS 和 Tokenizer 已知特殊 Token。
+- 当前只通过 `model_name` 为 `qwen3.5` 或 `qwen3.5-*` 加载
+  `models/llm/qwen3.5` 的 Process/Module。

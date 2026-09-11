@@ -77,7 +77,13 @@ Then read the target model's:
 - `build.py`, `ptq.py`, `get_model.py`, and `test.sh` when present;
 - existing model tests and reference output path.
 
-Use the current code and tests as the behavioral source of truth. Design documents describe intent, not proof of implementation.
+分层职责以飞书职责边界文档为硬合同；开发说明只作落地参考。冲突时以职责边界文档和
+当前代码为准。
+
+- https://houmo.feishu.cn/docx/SctBdIBOuohUAyxxHUMczcd3ndg （硬合同）
+- https://houmo.feishu.cn/docx/BahQdy5wqoFqhlxhYFTcOZb4n0f （开发参考）
+
+Use the current code and tests as the behavioral source of truth. Design documents describe intent, not proof of implementation. The fixed-length path does not call Engine; the Runner must not own Prefill Chunk Loop or `context_length`. Current support is Qwen3.5 text-only. ASR Encode is out of scope for this tool.
 
 ## Decide Scope First
 
@@ -352,13 +358,17 @@ Reject unsupported features explicitly. Do not silently accept or ignore:
 
 ## Runtime Timing Contract
 
-Preserve these Runtime scopes:
+Preserve these Runtime scopes for the current LLM path:
 
 ```text
-<category>.<role>.load_model
-<category>.<role>.set_input
-<category>.<role>.run
-<category>.<role>.get_output
+llm.load.prefill_model
+llm.load.decode_model
+llm.prefill.set_input
+llm.prefill.run
+llm.prefill.get_output
+llm.decode.set_input
+llm.decode.run
+llm.decode.get_output
 ```
 
 The timing boundaries are:
@@ -499,28 +509,10 @@ Validate all of the following:
 
 ## Required Tests
 
-Add model-specific tests next to the model implementation and the Perf loader:
-
-```text
-models/<task>/<model>/tests/test_<model>_process.py
-models/<task>/<model>/tests/test_<model>_signature.py
-models/<task>/<model>/tests/test_<model>_module.py
-tools/postmo_perf/tests/test_model_loader.py
-tools/postmo_perf/tests/test_<model>_adapter.py
-```
-
-Do not add model-specific Process/Module tests back under
-`utils/python/postmo_engine`. Add `test_<model>_engine.py` only when full Engine
-support is in scope.
-
-Run the common suites:
-
-```bash
-PYTHONPATH=/hmdd/imodelzoo/utils/python:/hmdd/imodelzoo \
-python -m pytest \
-  /hmdd/imodelzoo/tools/postmo_perf/tests \
-  -q
-```
+Add model-specific Process, Signature, and Module tests next to the model
+implementation or in the existing shared test location. Do not add them under
+`utils/python/postmo_engine`. Add Engine tests only when full Engine support is
+in scope.
 
 At minimum, test:
 
