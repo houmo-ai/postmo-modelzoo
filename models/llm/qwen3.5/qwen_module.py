@@ -188,6 +188,10 @@ class Qwen35Module(PostMoModule):
         self.prefill_signature = parse_qwen35_signature(backend.model_info(prefill_path))
         self.decode_signature = parse_qwen35_signature(backend.model_info(decode_path))
         self._validate_signatures()
+        backend.prepare_model_group(
+            manager,
+            model_paths=(prefill_path, decode_path),
+        )
         dummy_inputs = self.prefill_signature.kv_inputs
         self.prefill_model = backend.load_model(
             prefill_path,

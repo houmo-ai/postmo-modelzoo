@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from postmo_engine.backend import TcimBackend
+from postmo_engine.backend import PostMoBackend, TcimBackend
 from postmo_engine.core import (
     CapabilityAccess,
     EngineCapabilities,
@@ -66,14 +66,21 @@ class Qwen3AsrEngine(PostMoEngine):
         batch: int = 1,
         sampling_params: GreedySamplingParams | None = None,
         perf: bool | PerfTracker = False,
+        backend: PostMoBackend | None = None,
     ) -> Qwen3AsrEngine:
         if isinstance(batch, bool) or not isinstance(batch, int) or batch != 1:
             raise ValueError("Qwen3AsrEngine only supports batch=1")
         if isinstance(ndevice, bool) or not isinstance(ndevice, int) or ndevice not in (1, 2):
             raise ValueError("Qwen3AsrEngine only supports ndevice=1 or 2")
-        tracker = perf if isinstance(perf, PerfTracker) else PerfTracker.create(enabled=perf)
+        if backend is not None:
+            tracker = backend.perf
+            if isinstance(perf, PerfTracker) and perf is not tracker:
+                raise ValueError("perf must be the injected backend's tracker")
+        else:
+            tracker = perf if isinstance(perf, PerfTracker) else PerfTracker.create(enabled=perf)
         with tracker.scope("asr.init"):
-            backend = TcimBackend(perf=tracker)
+            if backend is None:
+                backend = TcimBackend(perf=tracker)
             from hmatc.python.get_hm_devices import get_hm_devices
 
             weight_manager = backend.create_weight_manager(device_ids=tuple(get_hm_devices(ndevice)))

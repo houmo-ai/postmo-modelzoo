@@ -21,7 +21,16 @@
 """PostMo runtime backend contracts and implementations."""
 
 from .base import ModelHandle, PostMoBackend
-from .tcim_backend import TcimBackend
+from . import hmonnx_runtime
+from .runtime_backend import RuntimeBackend, TcimBackend
 from .tensor import TensorHandle, TensorInfo
 
-__all__ = ["ModelHandle", "PostMoBackend", "TcimBackend", "TensorHandle", "TensorInfo"]
+__all__ = [
+    "ModelHandle",
+    "PostMoBackend",
+    "RuntimeBackend",
+    "TcimBackend",
+    "TensorHandle",
+    "TensorInfo",
+    "hmonnx_runtime",
+]

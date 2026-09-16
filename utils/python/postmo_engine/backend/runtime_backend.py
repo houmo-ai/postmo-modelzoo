@@ -1,8 +1,8 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: tcim_backend.py
+# File: runtime_backend.py
 # Description:
-#   TCIM Lite implementation of the PostMo runtime backend contract.
+#   PostMo Backend for Runtime implementations using the TCIM-style API.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,14 +18,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""TCIM Lite implementation of the PostMo runtime backend contract."""
+"""PostMo Backend for Runtime implementations using the TCIM-style API."""
 
 from typing import Any
 
 import numpy as np
 
 from .base import PostMoBackend
-from . import tcim_tensor
 from .tensor import TensorInfo
 
 
@@ -37,8 +36,8 @@ def _load_tcim_runtime():
     return tcim.runtime
 
 
-class TcimBackend(PostMoBackend):
-    """PostMo backend using TCIM Lite runtime models."""
+class RuntimeBackend(PostMoBackend):
+    """PostMo backend using a TCIM-style Runtime implementation."""
 
     def __init__(
         self,
@@ -72,6 +71,21 @@ class TcimBackend(PostMoBackend):
     def model_info(self, path) -> str:
         return self._runtime.load_model_info(str(path))
 
+    @property
+    def model_suffixes(self) -> tuple[str, ...]:
+        return tuple(
+            getattr(self._runtime, "MODEL_SUFFIXES", super().model_suffixes)
+        )
+
+    def _prepare_model_group(
+        self,
+        weight_manager: Any,
+        model_paths: tuple[str, ...],
+    ) -> None:
+        prepare = getattr(self._runtime, "prepare_model_group", None)
+        if callable(prepare):
+            prepare(weight_manager, model_paths)
+
     def _input_names(self, model: Any) -> tuple[str, ...]:
         return tuple(model.get_input_name(index) for index in range(model.get_num_inputs()))
 
@@ -97,16 +111,24 @@ class TcimBackend(PostMoBackend):
         model.set_dev_output(name, tensor)
 
     def _tensor_info(self, tensor: Any, *, name: str = "") -> TensorInfo:
-        return tcim_tensor.tensor_info(tensor, name=name)
+        return TensorInfo.from_runtime(tensor, name=name)
 
     def _zero_tensor(self, tensor: Any) -> None:
-        tcim_tensor.set_zero(tensor)
+        if hasattr(tensor, "set_zero"):
+            tensor.set_zero()
+            return
+        np.asarray(tensor).fill(0)
 
     def _copy_tensor(self, source: Any, destination: Any) -> None:
-        tcim_tensor.copy_tensor(source, destination)
+        if hasattr(source, "copy_to"):
+            source.copy_to(destination)
+            return
+        np.copyto(np.asarray(destination), self._to_host(source, copy=False), casting="no")
 
     def _clone_tensor(self, tensor: Any) -> Any:
-        return tcim_tensor.clone_tensor(tensor)
+        if hasattr(tensor, "clone"):
+            return tensor.clone(True)
+        return np.array(self._to_host(tensor), copy=True)
 
     def _copy_tensor_roi(
         self,
@@ -117,13 +139,11 @@ class TcimBackend(PostMoBackend):
         destination_start: tuple[int, ...],
         shape: tuple[int, ...],
     ) -> None:
-        tcim_tensor.copy_tensor_roi(
-            source,
-            destination,
-            source_start=source_start,
-            destination_start=destination_start,
-            shape=shape,
-        )
+        source_roi = source.select_roi(list(source_start), list(shape))
+        destination_roi = destination.select_roi(list(destination_start), list(shape))
+        if source is destination:
+            source_roi = source_roi.clone(True)
+        source_roi.copy_to(destination_roi)
 
     def _prepare_model_load(
         self,
@@ -172,3 +192,18 @@ class TcimBackend(PostMoBackend):
     def _normalize_host_output(self, output: Any) -> np.ndarray:
         value = output.numpy() if hasattr(output, "numpy") else output
         return np.array(value, copy=True)
+
+    @staticmethod
+    def _to_host(value: Any, *, copy: bool = True) -> np.ndarray:
+        if hasattr(value, "to_host"):
+            host = value.to_host(True)
+            array = host.numpy() if hasattr(host, "numpy") else np.asarray(host)
+        elif hasattr(value, "numpy"):
+            array = value.numpy()
+        else:
+            array = np.asarray(value)
+        return np.array(array, copy=True) if copy else np.ascontiguousarray(array)
+
+
+# Retain the established public name while callers migrate to RuntimeBackend.
+TcimBackend = RuntimeBackend

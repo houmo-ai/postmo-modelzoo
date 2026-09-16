@@ -151,6 +151,10 @@ class Qwen35MultiBatchModule(PostMoModule):
             raise ValueError(f"requested batch must be between 1 and graph batch {self.batch_size}")
         self._validate_signatures()
         manager = backend.create_weight_manager(device)
+        backend.prepare_model_group(
+            manager,
+            model_paths=(prefill_path, decode_path),
+        )
         self.prefill_model = backend.load_model(prefill_path, model_category="llm", model_role="prefill", weight_manager=manager)
         self.decode_model = backend.load_model(
             decode_path,

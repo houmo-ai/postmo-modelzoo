@@ -142,6 +142,10 @@ def _worker_main(stage: int, model_dir: str, model_prefix: str, vision_paths, pe
         manager = backend.create_weight_manager(stage)
         prefill_path = root / f"{model_prefix}_prefill_part{stage}.hmm"
         decode_path = root / f"{model_prefix}_decode_part{stage}.hmm"
+        backend.prepare_model_group(
+            manager,
+            model_paths=(prefill_path, decode_path),
+        )
         prefill = backend.load_model(
             prefill_path,
             model_category="llm",

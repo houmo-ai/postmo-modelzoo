@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from postmo_engine.backend import TcimBackend
+from postmo_engine.backend import PostMoBackend, TcimBackend
 from postmo_engine.core import (
     CapabilityAccess,
     EngineCapabilities,
@@ -105,6 +105,7 @@ class Qwen35Engine(PostMoEngine):
         embedding_path: str | Path | None = None,
         perf: bool | PerfTracker = False,
         aggregate_parents: bool = False,
+        backend: PostMoBackend | None = None,
     ) -> "Qwen35Engine":
         root = Path(model_dir)
         uses_model_dir = any(
@@ -118,15 +119,20 @@ class Qwen35Engine(PostMoEngine):
         )
         if uses_model_dir and not root.is_dir():
             raise FileNotFoundError(f"model directory does not exist: {root}")
-        tracker = (
-            perf
-            if isinstance(perf, PerfTracker)
-            else PerfTracker.create(
-                enabled=bool(perf),
-                aggregate_parents=aggregate_parents,
+        if backend is not None:
+            tracker = backend.perf
+            if isinstance(perf, PerfTracker) and perf is not tracker:
+                raise ValueError("perf must be the injected backend's tracker")
+        else:
+            tracker = (
+                perf
+                if isinstance(perf, PerfTracker)
+                else PerfTracker.create(
+                    enabled=bool(perf),
+                    aggregate_parents=aggregate_parents,
+                )
             )
-        )
-        backend = TcimBackend(perf=tracker)
+            backend = TcimBackend(perf=tracker)
         if isinstance(ndevice, bool) or not isinstance(ndevice, int) or ndevice <= 0:
             raise ValueError("ndevice must be a positive integer")
         if isinstance(batch, bool) or not isinstance(batch, int) or batch != 1:
@@ -136,7 +142,9 @@ class Qwen35Engine(PostMoEngine):
             if not model_name or not model_size:
                 raise ValueError("model_name and model_size must be provided together")
             prefix = f"{model_name}-{model_size}_"
-        suffixes = (".hmms", ".hmm") if ndevice > 1 else (".hmm",)
+        suffixes = backend.model_suffixes
+        if ndevice == 1:
+            suffixes = tuple(suffix for suffix in suffixes if suffix != ".hmms")
         if prefill_path is None:
             prefill_models = tuple(
                 path for suffix in suffixes for path in root.glob(f"{prefix}prefill{suffix}")

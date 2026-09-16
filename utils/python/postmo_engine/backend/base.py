@@ -75,6 +75,11 @@ class PostMoBackend(ABC):
     def perf(self) -> PerfTracker:
         return self._perf
 
+    @property
+    def model_suffixes(self) -> tuple[str, ...]:
+        """Artifact suffixes accepted by the default model-directory loader."""
+        return (".hmms", ".hmm")
+
     def load_model(
         self,
         path: str | Path,
@@ -385,6 +390,30 @@ class PostMoBackend(ABC):
     @abstractmethod
     def model_info(self, path: str | Path) -> str:
         """Return Runtime model metadata without loading the executable model."""
+
+    def prepare_model_group(
+        self,
+        weight_manager: Any,
+        *,
+        model_paths: tuple[str | Path, ...],
+    ) -> None:
+        """Declare related Runtime artifacts before any member is loaded.
+
+        Backends whose Runtime does not require explicit model grouping may
+        leave this as a no-op.
+        """
+        if not isinstance(model_paths, tuple):
+            raise TypeError("model_paths must be a tuple")
+        if len(model_paths) < 2:
+            raise ValueError("model_paths must contain at least two paths")
+        self._prepare_model_group(weight_manager, tuple(str(Path(path)) for path in model_paths))
+
+    def _prepare_model_group(
+        self,
+        weight_manager: Any,
+        model_paths: tuple[str, ...],
+    ) -> None:
+        """Prepare a Runtime-specific model group when required."""
 
     @abstractmethod
     def _input_names(self, model: Any) -> tuple[str, ...]:

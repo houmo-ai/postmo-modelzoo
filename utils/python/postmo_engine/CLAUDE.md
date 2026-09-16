@@ -26,7 +26,8 @@ There is no `pyproject.toml`, `setup.py`, or `requirements.txt` in this copy. Ru
 Implemented today:
 
 - `core/` — `PostMoEngine`、`PostMoProcessor`、`PostMoModule` contracts and types
-- `backend/` — `PostMoBackend` contract + `TcimBackend`
+- `backend/` — `PostMoBackend` contract, the TCIM-style `RuntimeBackend`, and
+  the injectable HMONNX Runtime adapter
 - `perf/` — Houmo-style free-path tracker, report formatter, and PostMo YAML dumper
 - `sampling/` — greedy sampling primitives
 
@@ -75,7 +76,10 @@ Timed vs untimed (must stay this way):
 
 `ModelHandle` is bound to the creating backend via a private token; another backend cannot unwrap it. `load_model` accepts explicit `model_category` and `model_role` strings rather than a typed registry identity.
 
-`TcimBackend` is the only official backend. It lazy-imports `tcim_lite.runtime` unless a `runtime=` double is injected (tests do this). Host outputs are copied to a new NumPy array so later `run()` cannot overwrite caller data.
+`RuntimeBackend` is the official backend bridge. It lazy-imports
+`tcim_lite.runtime` by default and also accepts a compatible `runtime=`, such
+as `hmonnx_runtime`; `TcimBackend` remains an alias. Host outputs are copied to
+a new NumPy array so later `run()` cannot overwrite caller data.
 
 ## Perf
 

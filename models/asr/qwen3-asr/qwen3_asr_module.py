@@ -61,6 +61,10 @@ class Qwen3AsrModule(PostMoModule):
         if prefill.logits.shape != decode.logits.shape:
             raise ValueError("Prefill/Decode logits shapes differ")
         self.weight_manager = weight_manager if weight_manager is not None else backend.create_weight_manager(0)
+        backend.prepare_model_group(
+            self.weight_manager,
+            model_paths=(prefill_path, decode_path),
+        )
         self.encode_model = backend.load_model(
             encode_path, model_category="asr", model_role="encode", weight_manager=self.weight_manager,
         )
