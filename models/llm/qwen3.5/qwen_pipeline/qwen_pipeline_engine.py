@@ -29,8 +29,6 @@ from typing import Any
 
 from postmo_engine.backend import TcimBackend
 from postmo_engine.core import (
-    CapabilityAccess,
-    EngineCapabilities,
     EngineRequest,
     OutputChunk,
     PostMoEngine,
@@ -38,7 +36,7 @@ from postmo_engine.core import (
     StopReason,
 )
 from postmo_engine.perf import PerfTracker
-from postmo_engine.sampling import GreedySampler, GreedySamplingParams
+from postmo_engine.sampling import SamplingContext, SamplingParams
 
 from qwen_pipeline_module import QwenPipelineModule
 from qwen_pipeline_process import QwenPipelineProcess
@@ -58,10 +56,10 @@ class QwenPipelineEngineRequest:
 
 
 class QwenPipelineEngine(PostMoEngine):
-    def __init__(self, process, module, *, sampler=None, perf=None):
+    def __init__(self, process, module, *, sampling_params=None, perf=None):
         self.process = process
         self.module = module
-        self.sampler = sampler or GreedySampler()
+        self.sampling_params = sampling_params or SamplingParams()
         self.perf = perf if perf is not None else module.perf
         self.last_result = None
 
@@ -80,7 +78,7 @@ class QwenPipelineEngine(PostMoEngine):
         patch_size: int = 16,
         ndevice: int = 2,
         batch: int = 1,
-        sampling_params: GreedySamplingParams | None = None,
+        sampling_params: SamplingParams | None = None,
         perf: bool = False,
     ) -> "QwenPipelineEngine":
         if ndevice != 2:
@@ -111,23 +109,8 @@ class QwenPipelineEngine(PostMoEngine):
         return cls(
             process,
             module,
-            sampler=GreedySampler(sampling_params),
+            sampling_params=sampling_params,
             perf=tracker,
-        )
-
-    @property
-    def capabilities(self) -> EngineCapabilities:
-        return EngineCapabilities(
-            features={
-                "text": CapabilityAccess.AVAILABLE,
-                "chunked_prefill": CapabilityAccess.AVAILABLE,
-                "greedy_sampling": CapabilityAccess.AVAILABLE,
-                "vision": CapabilityAccess.AVAILABLE,
-                "keep_history": CapabilityAccess.BLOCKED,
-            },
-            reasons={
-                "keep_history": "each request resets both pipeline stages",
-            },
         )
 
     def clear_session(self) -> None:
@@ -154,6 +137,8 @@ class QwenPipelineEngine(PostMoEngine):
             image_after = False
         else:
             raise TypeError("request must be an EngineRequest or QwenPipelineEngineRequest")
+        if images and not self.module.vision_paths:
+            raise ValueError("no Qwen3.5 Vision graphs are loaded")
         if system_prompt is None:
             system_prompt = "介绍一下这些图片" if images else "You are a helpful assistant."
         self.perf.start(_LLM_E2E_SCOPE)
@@ -161,6 +146,7 @@ class QwenPipelineEngine(PostMoEngine):
         e2e_open = True
         ttft_open = True
         completed = False
+        sampling = SamplingContext.create(self.sampling_params)
         try:
             self.clear_session()
             prepared = self.process.preprocess(
@@ -189,8 +175,9 @@ class QwenPipelineEngine(PostMoEngine):
             prefill_inputs = self.process.build_prefill_inputs(prepared)
             with self.perf.scope("llm.prefill"):
                 prefill_outputs = self.module.prefill(prefill_inputs)
-            token = self.sampler.sample(
-                self.process.process_prefill_outputs(prefill_outputs)
+            token = self.process.sample_prefill_outputs(
+                prefill_outputs,
+                sampling,
             ).token_id
             sampled = [token]
             visible = []
@@ -227,9 +214,9 @@ class QwenPipelineEngine(PostMoEngine):
                         )
                     )
                     decode_count += 1
-                    token = self.sampler.sample(
-                        self.process.process_decode_outputs(outputs),
-                        previous_tokens=sampled,
+                    token = self.process.sample_decode_outputs(
+                        outputs,
+                        sampling.with_previous_tokens(sampled),
                     ).token_id
                 sampled.append(token)
             remainder = self.process.decode_text(tuple(visible), emitted, final=True)

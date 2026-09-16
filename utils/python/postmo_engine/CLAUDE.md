@@ -35,7 +35,7 @@ Do not create empty VLM/ASR/TTS/LALM layers or a product `FakeBackend` in this p
 
 Authoritative docs:
 
-- `DESIGN.md` — target layering and capability matrix
+- `DESIGN.md` — target layering and historical product scope
 - `DESIGN_REVISION.md` — semantic corrections before implementation
 - `FIRST_VERSION_PLAN.md` — phased v1 plan and suggested tree
 - `PERF_PLAN.md` — perf scope and timing boundaries
@@ -52,14 +52,16 @@ PostMoEngine  ->  Processor  ->  PostMoModule  ->  PostMoBackend  ->  TCIM Lite
 
 Layer rules that later code must keep:
 
-- **Engine**: e2e orchestration, decode outer loop, stop reasons, streaming. Must not see Prefill chunks, TCIM models, or tensors.
-- **Processor**: preprocess / construct model inputs / sample / parse outputs. Must not own real cache length.
+- **Engine**: e2e orchestration, sampling timing/context, decode outer loop, stop reasons, streaming. Must not see Prefill chunks, logits layout, TCIM models, or tensors.
+- **Processor**: preprocess / construct model inputs / normalize outputs / invoke the stateless Sampler / parse outputs. Must not own real cache length, generated-token history, RNG, or mutable request sampling state.
 - **Module**: chunked prefill inner loop, single-step decode, device state. **Only Module may write `context_length`.**
 - **Backend**: load / bind / run+sync / read. Must not know Token, EOS, sampling, Prefill/Decode, or `context_length`.
 
-v1 product scope: Qwen3.5 text-only, TCIM Lite, single device, batch 1, one request, session reset per request, greedy sampling, sync streaming text. Unsupported features (vision, MTP, prefix cache, continuous batching, PagedAttention, PP/TP/DP/EP, multi-LoRA, multi-turn, random sampling) must surface in the capability matrix with a layer-specific reason — never silently drop or downgrade.
-
-Effective capability is the intersection of PostMo model, Backend, Engine, and Deployment capabilities. Engine access states are `AVAILABLE` / `PLANNED` / `BLOCKED`; `PLANNED` is not callable.
+Unsupported request options must fail through direct validation at the owning
+layer; never silently drop or downgrade them. Resource-dependent features such
+as Vision must be checked by Engine preflight before request state changes and
+again by Module as an internal invariant. Product capability documentation is
+kept separate from the runtime Engine contract.
 
 ## Backend
 

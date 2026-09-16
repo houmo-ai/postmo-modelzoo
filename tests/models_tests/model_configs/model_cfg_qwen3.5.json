@@ -186,7 +186,8 @@
                 "cached_results/hmm_xh2_3.6_35b_a3b_256k"
             ],
             "ndevice": ["1", "1"],
-            "patch_size": [null, null]
+            "patch_size": [null, null],
+            "do-argmax": ["false", "false"]
         }
     },
     "perf_params": "demo"

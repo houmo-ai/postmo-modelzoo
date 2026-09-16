@@ -25,14 +25,12 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from postmo_engine.core import (
-    CapabilityAccess,
-    EngineCapabilities,
     OutputChunk,
     RequestResult,
     StopReason,
 )
 from postmo_engine.perf import PerfTracker
-from postmo_engine.sampling import GreedySampler, GreedySamplingParams
+from postmo_engine.sampling import SamplingContext
 
 from qwen_engine import Qwen35Engine
 from qwen_types import Qwen35Request
@@ -60,22 +58,6 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
         engine = super().from_model_dir(*args, **kwargs)
         engine.enable_prefix_cache = bool(enable_prefix_cache)
         return engine
-
-    @property
-    def capabilities(self) -> EngineCapabilities:
-        base = super().capabilities
-        features = dict(base.features)
-        reasons = dict(base.reasons)
-        features["prefix_cache"] = (
-            CapabilityAccess.AVAILABLE
-            if self.enable_prefix_cache
-            else CapabilityAccess.BLOCKED
-        )
-        if self.enable_prefix_cache:
-            reasons.pop("prefix_cache", None)
-        else:
-            reasons["prefix_cache"] = "Prefix Cache is disabled for this engine"
-        return EngineCapabilities(features=features, reasons=reasons)
 
     @staticmethod
     def _common_prefix(left: tuple[int, ...], right: tuple[int, ...]) -> int:
@@ -128,6 +110,8 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
     def generate(self, request: Qwen35Request) -> Iterator[OutputChunk]:
         if not isinstance(request, Qwen35Request):
             raise TypeError("request must be a Qwen35Request")
+        if request.images and not self.module.vision_models:
+            raise ValueError("no Qwen3.5 Vision graphs are loaded")
         self.last_result = None
         self.perf.start(_E2E_SCOPE)
         self.perf.start(_TTFT_SCOPE)
@@ -140,12 +124,8 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
         decode_count = 0
         stop_reason = StopReason.MAX_NEW_TOKENS
         max_new_tokens = request.max_new_tokens or self.module.context_max_length
+        sampling = SamplingContext.create(self.sampling_params)
         try:
-            self.capabilities.require("text")
-            if request.images:
-                self.capabilities.require("vision")
-            if request.keep_history:
-                self.capabilities.require("keep_history")
             if not request.keep_history:
                 self.clear_session()
             image_key = tuple(str(value) for value in request.images)
@@ -190,9 +170,9 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
             if self.enable_prefix_cache:
                 self._cached_input_ids = input_ids
                 self._cached_images = image_key
-            token = self.sampler.sample(
-                self.process.process_prefill_outputs(outputs),
-                previous_tokens=sampled,
+            token = self.process.sample_prefill_outputs(
+                outputs,
+                sampling.with_previous_tokens(sampled),
             ).token_id
             sampled.append(token)
             self.perf.end(_TTFT_SCOPE)
@@ -223,16 +203,14 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
                     stop_reason = StopReason.CONTEXT_CAPACITY
                     break
                 with self.perf.scope(_DECODE_SCOPE):
-                    token = self.sampler.sample(
-                        self.process.process_decode_outputs(
-                            self.module.decode(
-                                self.process.build_decode_inputs(
-                                    token,
-                                    position=self.module.context_length + rope_delta,
-                                )
+                    token = self.process.sample_decode_outputs(
+                        self.module.decode(
+                            self.process.build_decode_inputs(
+                                token,
+                                position=self.module.context_length + rope_delta,
                             )
                         ),
-                        previous_tokens=sampled,
+                        sampling.with_previous_tokens(sampled),
                     ).token_id
                 decode_count += 1
                 sampled.append(token)

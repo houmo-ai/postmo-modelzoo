@@ -26,31 +26,36 @@ from collections.abc import Iterator
 
 from postmo_engine.backend import PostMoBackend, TcimBackend
 from postmo_engine.core import (
-    CapabilityAccess,
-    EngineCapabilities,
     OutputChunk,
     PostMoEngine,
     RequestResult,
     StopReason,
 )
 from postmo_engine.perf import PerfTracker
-from postmo_engine.sampling import GreedySampler, GreedySamplingParams
+from postmo_engine.sampling import SamplingContext, SamplingParams
 from qwen3_asr_module import Qwen3AsrModule
 from qwen3_asr_process import Qwen3AsrProcess
 from qwen3_asr_types import Qwen3AsrRequest
 
 
 class Qwen3AsrEngine(PostMoEngine):
-    """Own request loops; Process samples and Module owns device context."""
+    """Own request loops and sampling; Module owns device context."""
 
-    def __init__(self, process: Qwen3AsrProcess, module: Qwen3AsrModule, *, perf=None):
+    def __init__(
+        self,
+        process: Qwen3AsrProcess,
+        module: Qwen3AsrModule,
+        *,
+        sampling_params: SamplingParams | None = None,
+        perf=None,
+    ):
         self.process = process
         self.module = module
         self.perf = perf if perf is not None else getattr(module, "perf", None)
         if self.perf is None:
             self.perf = PerfTracker.create(enabled=False)
         self.last_result: RequestResult | None = None
-        self.sampler = GreedySampler(process.sampling_params)
+        self.sampling_params = sampling_params or SamplingParams()
         self._active = False
 
     @classmethod
@@ -64,7 +69,7 @@ class Qwen3AsrEngine(PostMoEngine):
         *,
         ndevice: int = 1,
         batch: int = 1,
-        sampling_params: GreedySamplingParams | None = None,
+        sampling_params: SamplingParams | None = None,
         perf: bool | PerfTracker = False,
         backend: PostMoBackend | None = None,
     ) -> Qwen3AsrEngine:
@@ -97,28 +102,13 @@ class Qwen3AsrEngine(PostMoEngine):
                 embedding_path,
                 module.embedding_size,
                 module.encode_feature_length,
-                sampling_params=sampling_params,
                 perf=tracker,
             )
-        return cls(process, module, perf=tracker)
-
-    @property
-    def capabilities(self) -> EngineCapabilities:
-        return EngineCapabilities(
-            features={
-                "asr": CapabilityAccess.AVAILABLE,
-                "audio_chunking": CapabilityAccess.AVAILABLE,
-                "chunked_prefill": CapabilityAccess.AVAILABLE,
-                "greedy_sampling": CapabilityAccess.AVAILABLE,
-                "incremental_audio": CapabilityAccess.BLOCKED,
-                "keep_history": CapabilityAccess.BLOCKED,
-                "continuous_batching": CapabilityAccess.BLOCKED,
-            },
-            reasons={
-                "incremental_audio": "only complete offline audio requests are supported",
-                "keep_history": "audio chunks use independent model sessions",
-                "continuous_batching": "only batch-1 sequential requests are supported",
-            },
+        return cls(
+            process,
+            module,
+            sampling_params=sampling_params,
+            perf=tracker,
         )
 
     @property
@@ -128,15 +118,14 @@ class Qwen3AsrEngine(PostMoEngine):
     def clear_session(self) -> None:
         self.module.clear_session()
 
-    def set_sampling_params(self, params: GreedySamplingParams) -> None:
+    def set_sampling_params(self, params: SamplingParams) -> None:
         if self._active:
             raise RuntimeError("cannot change sampling during an active request")
-        self.sampler = GreedySampler(params)
+        self.sampling_params = params
 
     def generate(self, request: Qwen3AsrRequest) -> Iterator[OutputChunk]:
         if self._active:
             raise RuntimeError("Qwen3AsrEngine already has an active request")
-        self.capabilities.require("asr")
         self._active = True
         self.last_result = None
         completed = False
@@ -145,6 +134,7 @@ class Qwen3AsrEngine(PostMoEngine):
         input_tokens = prefill_tokens = output_tokens = decode_tokens = 0
         visible_count = chunk_count = sequence_no = 0
         stop_reason = StopReason.ERROR
+        sampling = SamplingContext.create(self.sampling_params)
         try:
             self.clear_session()
             self.perf.reset(
@@ -188,8 +178,10 @@ class Qwen3AsrEngine(PostMoEngine):
                 with self.perf.scope("asr.prefill"):
                     outputs = self.module.prefill(prefill_inputs)
                     prefill_tokens += prefill_inputs.input_length
-                    logits = self.process.process_prefill_outputs(outputs)
-                    token = self.sampler.sample(logits).token_id
+                    token = self.process.sample_prefill_outputs(
+                        outputs,
+                        sampling,
+                    ).token_id
                 if ttft_open and not ttft_paused:
                     self.perf.pause(ttft_span)
                     ttft_paused = True
@@ -221,8 +213,10 @@ class Qwen3AsrEngine(PostMoEngine):
                     with self.perf.scope("asr.decode"):
                         outputs = self.module.decode(self.process.build_decode_inputs(token))
                         decode_tokens += 1
-                        logits = self.process.process_decode_outputs(outputs)
-                        token = self.sampler.sample(logits, previous_tokens=tuple(sampled)).token_id
+                        token = self.process.sample_decode_outputs(
+                            outputs,
+                            sampling.with_previous_tokens(sampled),
+                        ).token_id
                 delta = self.process.decode_text(tuple(visible), emitted_text, final=True)
                 pending_tokens = tuple(visible[emitted_count:])
                 if delta or pending_tokens:

@@ -63,7 +63,8 @@
                 "cached_results/hmm_xh2_9b_256k"
             ],
             "ndevice": ["1"],
-            "patch_size": [null]
+            "patch_size": [null],
+            "do-argmax": ["false"]
         }
     }
 }

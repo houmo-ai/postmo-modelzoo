@@ -30,6 +30,7 @@ Usage: test.sh [options]
   --prefill_length        Prefill length used by build.py.
   --quant_type            Quantization type used to download the HMM.
   --skip_download         Reuse locally prepared model files.
+  --do-argmax             Pass --do-argmax through to demo.py. Default sampling is unchanged.
   -h, --help              Show this help message.
 EOF
 }
@@ -124,5 +125,5 @@ if should_run_step "demo"; then
     fi
 
     echo "Execute multi-batch demo with ${REQUEST_COUNT} requests."
-    python3 demo.py --request "${REQUEST_COUNT}"
+    python3 demo.py --request "${REQUEST_COUNT}" "${DO_ARGMAX_ARGS[@]}"
 fi

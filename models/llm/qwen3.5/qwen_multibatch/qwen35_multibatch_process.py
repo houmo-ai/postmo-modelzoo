@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 
 from postmo_engine.core import DecodeInputs, DecodeOutputs, PostMoProcessor, PrefillInputs, PrefillOutputs
+from postmo_engine.sampling import SamplingContext, TokenSampler
 from qwen35_multibatch_types import Qwen35PreparedRequest
 
 _REFERENCE_MODEL_DIR = Path(__file__).resolve().parents[1]
@@ -60,7 +61,14 @@ def _load_embedding(path: str | Path) -> np.ndarray:
 
 
 class Qwen35MultiBatchProcess(PostMoProcessor):
-    def __init__(self, tokenizer_path: str | Path, embedding_path: str | Path, embedding_size: int) -> None:
+    def __init__(
+        self,
+        tokenizer_path: str | Path,
+        embedding_path: str | Path,
+        embedding_size: int,
+        *,
+        sampler: TokenSampler | None = None,
+    ) -> None:
         from transformers import AutoTokenizer
         tokenizer = AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=True)
         weight = _load_embedding(embedding_path)
@@ -71,6 +79,7 @@ class Qwen35MultiBatchProcess(PostMoProcessor):
         self.tokenizer = tokenizer
         self.tokenizer_path = Path(tokenizer_path)
         self.embedding_weight = np.ascontiguousarray(weight)
+        self.sampler = sampler or TokenSampler()
         eos = tokenizer.eos_token_id
         self.eos_token_ids = frozenset(int(x) for x in (eos if isinstance(eos, (list, tuple)) else (eos,)))
         self._vision_process = None
@@ -156,16 +165,29 @@ class Qwen35MultiBatchProcess(PostMoProcessor):
             raise ValueError("token_ids contain an ID outside the embedding vocabulary")
         return DecodeInputs(np.ascontiguousarray(self.embedding_weight[ids, None, :]))
 
-    def process_prefill_outputs(self, outputs: PrefillOutputs) -> np.ndarray:
-        return np.asarray(outputs.logits)
+    def sample_prefill_outputs(
+        self,
+        outputs: PrefillOutputs,
+        context: SamplingContext,
+    ):
+        return self.sampler.sample(np.asarray(outputs.logits), context)
 
-    def process_decode_outputs(self, outputs: DecodeOutputs) -> np.ndarray:
+    def sample_decode_outputs(
+        self,
+        outputs: DecodeOutputs,
+        contexts: tuple[SamplingContext, ...],
+    ):
         values = np.asarray(outputs.logits)
         if values.ndim == 3:
-            return values[:, -1, :]
-        if values.ndim == 2:
-            return values
-        raise ValueError(f"unexpected decode logits shape: {values.shape}")
+            values = values[:, -1, :]
+        elif values.ndim != 2:
+            raise ValueError(f"unexpected decode logits shape: {values.shape}")
+        if values.shape[0] != len(contexts):
+            raise ValueError("decode logits batch does not match sampling contexts")
+        return tuple(
+            self.sampler.sample(row, context)
+            for row, context in zip(values, contexts)
+        )
 
     def decode_text(self, token_ids: tuple[int, ...], emitted_text: str, *, final: bool = False) -> str:
         text = self.tokenizer.decode(

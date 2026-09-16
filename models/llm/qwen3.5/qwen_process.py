@@ -33,6 +33,7 @@ from postmo_engine.core import (
     PrefillInputs,
     PrefillOutputs,
 )
+from postmo_engine.sampling import SamplingContext, TokenSampler
 
 _DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 
@@ -121,6 +122,7 @@ class Qwen35Process(PostMoProcessor):
         vision_min_pixels: int = 65536,
         vision_max_pixels: int = 1536 * 32 * 32,
         patch_size: int = 16,
+        sampler: TokenSampler | None = None,
     ) -> None:
         if tokenizer is None:
             if tokenizer_path is None:
@@ -156,6 +158,7 @@ class Qwen35Process(PostMoProcessor):
         self.vision_min_pixels = int(vision_min_pixels)
         self.vision_max_pixels = int(vision_max_pixels)
         self.patch_size = int(patch_size)
+        self.sampler = sampler or TokenSampler()
         self._vision_processor = None
         eos = tokenizer.eos_token_id
         eos_values = eos if isinstance(eos, (list, tuple, set)) else (eos,)
@@ -368,15 +371,23 @@ class Qwen35Process(PostMoProcessor):
             position=position,
         )
 
-    def process_prefill_outputs(self, outputs: PrefillOutputs) -> np.ndarray:
+    def sample_prefill_outputs(
+        self,
+        outputs: PrefillOutputs,
+        context: SamplingContext,
+    ):
         if not isinstance(outputs, PrefillOutputs):
             raise TypeError("outputs must be PrefillOutputs")
-        return np.asarray(outputs.logits)
+        return self.sampler.sample(np.asarray(outputs.logits), context)
 
-    def process_decode_outputs(self, outputs: DecodeOutputs) -> np.ndarray:
+    def sample_decode_outputs(
+        self,
+        outputs: DecodeOutputs,
+        context: SamplingContext,
+    ):
         if not isinstance(outputs, DecodeOutputs):
             raise TypeError("outputs must be DecodeOutputs")
-        return np.asarray(outputs.logits)
+        return self.sampler.sample(np.asarray(outputs.logits), context)
 
     def decode_text(
         self,

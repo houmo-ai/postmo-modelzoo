@@ -36,6 +36,17 @@ sys.path.insert(0, str(MODEL_DIR))
 
 DEFAULT_MODEL_DIR = MODEL_DIR / "output" / os.environ.get("HOUMO_TARGET", "xh2")
 DEFAULT_IMAGE_PATH = IMODELZOO_ROOT / "data" / "pic" / "beach.jpeg"
+def _parse_bool(value: str | bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    normalized = value.lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(f"expected a boolean value, got {value!r}")
+
+
 DEFAULT_PROMPTS = (
     "描述这些图片",
     "你好，介绍下你自己。",
@@ -89,6 +100,13 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-new-tokens", dest="max_new_tokens", type=int, default=1024, help="maximum generated tokens per request"
     )
+    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
+    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
+    parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
+    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
+    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="top-p filtering")
+    parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0, help="presence penalty")
+    parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty")
     parser.add_argument("--perf", dest="perf", type=bool, default=True, help="print PostMo performance summary")
     parser.add_argument(
         "--no-refresh",
@@ -115,6 +133,7 @@ def main() -> None:
     prompts = prompts[: args.request_count]
     from qwen35_multibatch_engine import Qwen35MultiBatchEngine
     from qwen35_multibatch_types import Qwen35BatchRequest
+    from postmo_engine.sampling import SamplingParams
 
     vision_paths = None
     if args.vision_paths:
@@ -136,6 +155,15 @@ def main() -> None:
         tokenizer_path=args.tokenizer_path,
         embedding_path=args.embedding_path,
         vision_paths=vision_paths,
+        sampling_params=SamplingParams(
+            do_argmax=args.do_argmax,
+            temperature=args.temperature,
+            top_k=args.top_k,
+            top_p=args.top_p,
+            presence_penalty=args.presence_penalty,
+            repetition_penalty=args.repetition_penalty,
+            seed=args.seed,
+        ),
         perf=args.perf,
     )
     requests = [

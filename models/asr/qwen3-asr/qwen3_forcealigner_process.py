@@ -290,12 +290,12 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
     def build_decode_inputs(self, token_id: int):
         raise UnsupportedFeatureError("Qwen3 ForceAligner does not support decode")
 
-    def process_prefill_outputs(self, outputs: Qwen3ForceAlignPrefillOutputs):
+    def sample_prefill_outputs(self, outputs: Qwen3ForceAlignPrefillOutputs, context):
         raise UnsupportedFeatureError(
             "use postprocess(prepared, outputs) for Qwen3 ForceAligner"
         )
 
-    def process_decode_outputs(self, outputs):
+    def sample_decode_outputs(self, outputs, context):
         raise UnsupportedFeatureError("Qwen3 ForceAligner does not support decode")
 
     def decode_text(

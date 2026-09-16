@@ -17,7 +17,8 @@ postmo_perf
       -> models/<task>/<model>/<model>_process.py
       -> models/<task>/<model>/<model>_module.py
           -> PostMoBackend
-              -> TCIM Lite
+              -> RuntimeBackend
+                  -> TCIM Lite or HMONNX Runtime adapter
 ```
 
 Qwen3.5 fixed-length Perf currently loads:
@@ -64,7 +65,8 @@ utils/python/postmo_engine/core/types.py
 utils/python/postmo_engine/core/processor.py
 utils/python/postmo_engine/core/module.py
 utils/python/postmo_engine/backend/base.py
-utils/python/postmo_engine/backend/tcim_backend.py
+utils/python/postmo_engine/backend/runtime_backend.py
+utils/python/postmo_engine/backend/hmonnx_runtime.py
 utils/python/postmo_engine/perf/tracker.py
 utils/python/postmo_engine/perf/dumper.py
 ```
@@ -177,6 +179,7 @@ The model Process owns CPU-side logical input and output preparation:
 - logical Decode input construction;
 - logical positions and masks;
 - output/logit normalization;
+- invocation of a stateless Sampler when Engine semantics are in scope;
 - detokenization only when Engine support is in scope.
 
 The Process must not own:
@@ -188,7 +191,7 @@ The Process must not own:
 - `context_length`;
 - Runtime API calls;
 - complete generation loops;
-- Sampling, EOS, or StopReason.
+- request sampling state/history/RNG, EOS, or StopReason.
 
 For fixed-length Perf, define an explicit model adapter contract equivalent to:
 
@@ -267,7 +270,7 @@ The Module must not own:
 
 ### Backend
 
-Reuse `TcimBackend` when the model artifacts use the existing TCIM Lite API and tensor behavior.
+Reuse `RuntimeBackend` when the selected Runtime follows the existing TCIM-style model and tensor API. The default Runtime is `tcim_lite.runtime`; HMONNX uses the injectable `hmonnx_runtime`. `TcimBackend` is only a compatibility alias for `RuntimeBackend`.
 
 Only modify or extend Backend when the Runtime contract genuinely differs, such as:
 
@@ -279,6 +282,14 @@ Only modify or extend Backend when the Runtime contract genuinely differs, such 
 - output copying.
 
 Keep Backend model-semantic agnostic. Do not move Token, EOS, Sampling, Prefill/Decode business semantics, or `context_length` into Backend.
+
+When one Runtime needs related artifacts declared before load, use the generic
+`prepare_model_group(weight_manager, model_paths=(...))` contract. The Module
+chooses which artifacts are related; the Backend forwards only opaque paths,
+and the Runtime adapter owns any loader-specific interpretation. Keep actual
+loader/session creation inside the measured model-load operation. Artifact
+discovery must use the selected Backend's `model_suffixes` instead of assuming
+all Runtimes consume `.hmm`/`.hmms`.
 
 ## Implement the Model Adapter
 
@@ -446,6 +457,10 @@ For fixed-length device Perf:
 - record that `output_tokens` means fixed Decode steps, not necessarily visible generated tokens.
 
 Do not call real Sampling or EOS logic unless the benchmark scope explicitly includes Engine semantics.
+When Engine semantics are included, Process invokes the stateless Sampler while
+Engine/sequence state owns `SamplingContext`. Sampling is the default;
+deterministic regression runs must opt into `do_argmax=True`/`--do-argmax`.
+Do not infer generated-token correctness from fixed Decode IDs.
 
 ## Module Tests and State Gates
 
@@ -539,7 +554,7 @@ Do not weaken existing common tests to make a model pass.
 
 Only after offline tests pass:
 
-1. Confirm `tcim_lite` import and device availability.
+1. Confirm the selected Runtime (`tcim_lite` or HMONNX/XHQuant) and device availability.
 2. Load graph metadata without executing inference.
 3. Validate all required port names, Shapes, and Dtypes.
 4. Create Backend and WeightManager.
@@ -614,7 +629,7 @@ Compute `ceil(input_tokens / prefill_length)` before rendering the first progres
 
 ### Offline tests pass but the device fails
 
-Fake Runtime tests do not prove real TCIM tensor lifetime, cache binding, synchronization, or output alignment. Run the real-device smoke sequence.
+Fake Runtime tests do not prove real Runtime tensor lifetime, cache binding, synchronization, or output alignment. Run the selected TCIM Lite or HMONNX Runtime on the real device.
 
 ### Fixed Decode steps are mistaken for generated output Tokens
 

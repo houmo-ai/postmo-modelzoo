@@ -26,8 +26,6 @@ from collections.abc import Iterator
 
 from postmo_engine.backend import PostMoBackend, TcimBackend
 from postmo_engine.core import (
-    CapabilityAccess,
-    EngineCapabilities,
     OutputChunk,
     PostMoEngine,
     StopReason,
@@ -103,25 +101,12 @@ class Qwen3ForceAlignerEngine(PostMoEngine):
             )
         return cls(process, module, perf=tracker)
 
-    @property
-    def capabilities(self) -> EngineCapabilities:
-        return EngineCapabilities(
-            features={
-                "forced_alignment": CapabilityAccess.AVAILABLE,
-                "continuous_batching": CapabilityAccess.BLOCKED,
-            },
-            reasons={
-                "continuous_batching": "only batch-1 sequential requests are supported",
-            },
-        )
-
     def clear_session(self) -> None:
         self.module.clear_session()
 
     def generate(self, request: Qwen3ForceAlignRequest) -> Iterator[OutputChunk]:
         if self._active:
             raise RuntimeError("Qwen3ForceAlignerEngine already has an active request")
-        self.capabilities.require("forced_alignment")
         self._active = True
         e2e_open = False
         completed = False

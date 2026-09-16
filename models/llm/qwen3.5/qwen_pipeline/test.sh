@@ -84,5 +84,5 @@ if should_run_step "demo"; then
     fi
 
     echo "Execute Qwen3.8 Pipeline demo with ${NDEVICE} devices."
-    python3 demo.py --ndevice "${NDEVICE}"
+    python3 demo.py --ndevice "${NDEVICE}" "${DO_ARGMAX_ARGS[@]}"
 fi

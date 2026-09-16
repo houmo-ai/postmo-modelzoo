@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from postmo_engine.core import StopReason
+from postmo_engine.sampling import SamplingContext
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class Qwen35SequenceState:
     prepared: Qwen35PreparedRequest
     max_new_tokens: int
     slot_id: int
+    sampling: SamplingContext
     sampled_tokens: list[int] = field(default_factory=list)
     visible_tokens: list[int] = field(default_factory=list)
     emitted_text: str = ""

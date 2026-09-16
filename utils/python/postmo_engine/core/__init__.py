@@ -20,7 +20,6 @@
 
 """Minimal public contracts for the PostMo Text-only implementation."""
 
-from .capabilities import CapabilityAccess, EngineCapabilities
 from .engine import PostMoEngine
 from .errors import InvalidSessionError, PostMoError, UnsupportedFeatureError
 from .module import ModuleSessionState, PostMoModule
@@ -39,10 +38,8 @@ from .types import (
 )
 
 __all__ = [
-    "CapabilityAccess",
     "DecodeInputs",
     "DecodeOutputs",
-    "EngineCapabilities",
     "EngineRequest",
     "InvalidSessionError",
     "ModuleSessionState",

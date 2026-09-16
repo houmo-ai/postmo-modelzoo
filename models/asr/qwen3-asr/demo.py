@@ -75,6 +75,8 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--perf", dest="perf", type=_parse_bool, default=True, nargs="?", const=True, help="enable performance reporting")
     parser.add_argument("--system_prompt", dest="system_prompt", type=str, default=None, help="ASR system prompt")
     parser.add_argument("--max-new-tokens", dest="max_new_tokens", type=int, default=None, help="ASR maximum generated tokens per audio chunk")
+    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
+    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="ASR sampling temperature")
     parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="ASR top-k logits filtering")
     parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="ASR top-p probability filtering")
@@ -125,16 +127,18 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
 
 
 def _run_asr(args: argparse.Namespace) -> None:
-    from postmo_engine.sampling import GreedySamplingParams
+    from postmo_engine.sampling import SamplingParams
     from qwen3_asr_engine import Qwen3AsrEngine
     from qwen3_asr_types import Qwen3AsrRequest
 
-    sampling = GreedySamplingParams(
+    sampling = SamplingParams(
+        do_argmax=args.do_argmax,
         temperature=args.temperature,
         top_k=args.top_k,
         top_p=args.top_p,
         presence_penalty=args.presence_penalty,
         repetition_penalty=args.repetition_penalty,
+        seed=args.seed,
     )
     engine = Qwen3AsrEngine.from_paths(
         encode_path=args.encode_path,

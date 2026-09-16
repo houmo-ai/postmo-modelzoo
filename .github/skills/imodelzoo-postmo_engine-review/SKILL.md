@@ -45,7 +45,8 @@ Qwen3-ASR：
 
 ```text
 models/asr/qwen3-asr/demo.py
- -> Qwen3AsrEngine -> Qwen3AsrProcess -> Qwen3AsrModule -> TcimBackend -> TCIM Lite
+ -> Qwen3AsrEngine -> Qwen3AsrProcess -> Qwen3AsrModule
+ -> PostMoBackend -> RuntimeBackend -> TCIM Lite or HMONNX Runtime adapter
 ```
 
 同一 Demo 的 ForcedAligner 分支为：
@@ -56,18 +57,29 @@ models/asr/qwen3-asr/demo.py
 
 ### Engine
 
-必须负责请求/能力校验、每请求 session reset、阶段编排、Decode token 外循环、Sampling、
+必须负责直接请求/资源校验、每请求 session reset、阶段编排、Decode token 外循环、
+SamplingContext/调用时机、
 EOS/停止、最大长度、流式结果和请求级 E2E/TTFT。Engine 禁止调用 Backend/Runtime，接触
 HMM/Tensor handle/图端口，写 Module 的 `context_length`，或切分、padding、构造 Runtime
 `valid_length/current_length`。
+Engine 不应直接解析模型 logits 或持有共享 Process 的 Sampler；应调用 Process 的采样后处理
+接口。默认 Sampling 必须由 `SamplingParams` 的 `do_argmax=False` 表达，只有显式
+`do_argmax=True` 才使用 Argmax；需要基线对齐的回归入口应显式传 `--do-argmax`。
+不要求也不允许恢复已删除的运行时 `capabilities`、`CapabilityAccess` 或
+`EngineCapabilities` 合同；不支持的选项必须由所属层直接拒绝。Vision 等资源依赖功能应在
+Engine 改变请求/session/perf 状态前预检，Module 同时保留内部不变量检查。
 
 ### Process
 
 必须负责 raw input、Tokenizer/Processor、chat template、音频/视觉 CPU 前处理、CPU
-embedding、逻辑输入、request-relative position/mask、输出解析和增量文本。ASR 的音频
+embedding、逻辑输入、request-relative position/mask、输出布局解析、调用无状态 Sampler 和
+增量文本。ASR 的音频
 加载/重采样、feature 准备及 ForcedAligner 词级时间戳解析属于 Process。Process 禁止调用
-Backend/Runtime、绑定或清零设备 cache、持有真实 `context_length`、Sampling、EOS 或完整
-生成循环。
+Backend/Runtime、绑定或清零设备 cache、持有真实 `context_length`、生成历史、RNG、可变
+请求采样状态、EOS 或完整生成循环。
+Process 的 Sampler 必须是无状态策略对象；模型输出布局、有效 logits 位置和 MTP
+proposal/target 分布由 Process 解析。MTP 的 Draft/Verify 接受与 Cache commit 仍由 Engine
+调度，随机模式不得退化为普通 Argmax 的 Token 相等比较。
 
 ### Module
 
@@ -81,6 +93,10 @@ Module 禁止 tokenizer、业务音频/图片处理、Sampling、EOS、流式输
 只负责 model load、host input、run+required sync、output copy/read 及 opaque Tensor/cache
 原语。Backend 禁止知道 Token、EOS、Sampling、Prefill/Decode 语义、请求调度、文本后处理
 或 `context_length`。Module 决定 cache 生命周期和绑定对象，Backend 只提供 Runtime 原语。
+`RuntimeBackend` 可把通用模型路径组转交给 Runtime adapter，但不得按 `model_role` 推导或
+硬编码 Prefill/Decode 业务策略；HMONNX 的共享 loader、设备配置和 artifact metadata 属于
+Runtime adapter。模型目录发现必须服从 Backend 的 artifact suffix contract，不得注入
+HMONNX 后仍固定搜索 `.hmm/.hmms`。
 
 ## 循环和状态
 

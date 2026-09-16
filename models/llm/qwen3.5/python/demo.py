@@ -152,7 +152,7 @@ class HmQwen35:
 
     def __init__(self, *, args: argparse.Namespace):
         from qwen_engine import Qwen35Engine
-        from postmo_engine.sampling import GreedySamplingParams
+        from postmo_engine.sampling import SamplingParams
 
         self.engine = Qwen35Engine.from_model_dir(
             args.model_dir,
@@ -170,12 +170,14 @@ class HmQwen35:
             visual_rope_cache_length=args.visual_rope_cache_length,
             patch_size=args.patch_size,
             lora_path=args.lora_path,
-            sampling_params=GreedySamplingParams(
+            sampling_params=SamplingParams(
+                do_argmax=args.do_argmax,
                 temperature=args.temperature,
                 top_k=args.top_k,
                 top_p=args.top_p,
                 presence_penalty=args.presence_penalty,
                 repetition_penalty=args.repetition_penalty,
+                seed=args.seed,
             ),
             perf=args.perf,
             aggregate_parents=False,
@@ -229,6 +231,8 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--visual_rope_cache_length", dest="visual_rope_cache_length", type=int, default=3072, help="visual RoPE cache length")
     parser.add_argument("--patch_size", dest="patch_size", type=int, default=16, help="vision patch size")
     parser.add_argument("--max-new-tokens", dest="max_new_tokens", type=int, default=None, help="maximum generated tokens")
+    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
+    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
     parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
     parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="top-p filtering")

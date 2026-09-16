@@ -132,7 +132,7 @@ def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
 
 class HmQwen35PrefixCaching:
     def __init__(self, *, args: argparse.Namespace):
-        from postmo_engine.sampling import GreedySamplingParams
+        from postmo_engine.sampling import SamplingParams
         from qwen_prefix_engine import Qwen35PrefixCachingEngine
 
         self.engine = Qwen35PrefixCachingEngine.from_model_dir(
@@ -150,12 +150,14 @@ class HmQwen35PrefixCaching:
             num_position_embeddings=args.num_position_embeddings,
             visual_rope_cache_length=args.visual_rope_cache_length,
             patch_size=args.patch_size,
-            sampling_params=GreedySamplingParams(
+            sampling_params=SamplingParams(
+                do_argmax=args.do_argmax,
                 temperature=args.temperature,
                 top_k=args.top_k,
                 top_p=args.top_p,
                 presence_penalty=args.presence_penalty,
                 repetition_penalty=args.repetition_penalty,
+                seed=args.seed,
             ),
             enable_prefix_cache=args.enable_prefix_cache,
             perf=args.perf,
@@ -198,6 +200,8 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--visual_rope_cache_length", dest="visual_rope_cache_length", type=int, default=3072)
     parser.add_argument("--patch_size", dest="patch_size", type=int, default=16)
     parser.add_argument("--max-new-tokens", dest="max_new_tokens", type=int, default=None)
+    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True)
+    parser.add_argument("--seed", dest="seed", type=int, default=None)
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0)
     parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None)
     parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0)

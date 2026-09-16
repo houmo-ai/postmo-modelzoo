@@ -8,17 +8,17 @@
 
 | Layer | Current responsibility | Hard prohibition |
 |---|---|---|
-| `Qwen35Engine` | 请求编排、一次逻辑 Prefill、Decode 外循环、采样、停止和流式输出 | Chunk loop、Runtime API、写 `context_length`、接触 TCIM/Tensor |
-| `Qwen35Process` | Chat Template、Tokenize、CPU Embedding、逻辑 Position/Mask、输出解析、文本增量 | 真实 Cache 长度、Runtime Chunk、Cache binding、Runtime execution |
+| `Qwen35Engine` | 请求编排、一次逻辑 Prefill、Decode 外循环、SamplingContext、停止和流式输出 | Chunk loop、Runtime API、写 `context_length`、接触 logits 布局/TCIM/Tensor |
+| `Qwen35Process` | Chat Template、Tokenize、CPU Embedding、逻辑 Position/Mask、输出布局解析、调用无状态 Sampler、文本增量 | 生成历史/RNG/可变请求采样状态、真实 Cache 长度、Runtime Chunk、Cache binding、Runtime execution |
 | `Qwen35Module` | 图加载、Cache/session、Prefill Chunk Loop、Padding/Mask/Length、单步 Decode、`context_length` | EOS/max token/streaming/完整 Decode loop |
-| `TcimBackend` | Load、Host input、Run+Sync、Output，以及 Tensor/Cache Runtime primitives | Token、EOS、Sampling、Prefill/Decode 语义、请求调度、`context_length` |
+| `RuntimeBackend` (`TcimBackend` compatibility alias) | Load、Host input、Run+Sync、Output，以及 Tensor/Cache Runtime primitives；转发通用 artifact group | Token、EOS、Sampling、Prefill/Decode 业务语义、请求调度、`context_length` |
 
 Qwen3-ASR 的模型本地实现补充以下职责：
 
 | Layer | Current responsibility | Hard prohibition |
 |---|---|---|
-| `Qwen3AsrEngine` | 音频 feature chunk 编排、每 chunk session reset、Encode/Prefill/Decode 阶段、采样、EOS、流式输出和 ASR 指标 | Runtime chunk loop、Backend API、写 Module `context_length` |
-| `Qwen3AsrProcess` | 音频加载/重采样、特征切分、CPU embedding、Encode/Prefill/Decode 输入输出和增量文本 | Runtime cache、Backend、设备真实 context、完整生成循环 |
+| `Qwen3AsrEngine` | 音频 feature chunk 编排、每 chunk session reset、Encode/Prefill/Decode 阶段、SamplingContext、EOS、流式输出和 ASR 指标 | logits 布局、Runtime chunk loop、Backend API、写 Module `context_length` |
+| `Qwen3AsrProcess` | 音频加载/重采样、特征切分、CPU embedding、Encode/Prefill/Decode 输入输出、调用无状态 Sampler 和增量文本 | 生成历史/RNG/可变请求采样状态、Runtime cache、Backend、设备真实 context、完整生成循环 |
 | `Qwen3AsrModule` | Encode 图、语言模型 Prefill/Decode、Runtime padding/length、KV cache 和 session state | Token sampling、EOS、流式输出、音频业务处理 |
 | `Qwen3ForceAlignerEngine` | 一次 Encode + Prefill 编排、词级结果交付和请求级计时 | 把一次性对齐伪装成 Token Decode 循环、Backend API |
 
@@ -37,7 +37,7 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 - Module 的 Prefill Chunk Loop：`models/llm/qwen3.5/qwen_module.py` 中根据 `prefill_length` 计算和遍历 Chunk 的代码。
 - Module 的状态提交：Prefill 成功后和 Decode 成功后的 `context_length` 写入。
 - Processor 的完整逻辑输入：`models/llm/qwen3.5/qwen_process.py` 中不包含 Chunk/runtime context 的 Prefill 构造。
-- Backend 的 Runtime boundary：`backend/base.py` 和 `backend/tcim_backend.py` 中 load/set/run+sync/get 的计时与调用顺序。
+- Backend 的 Runtime boundary：`backend/base.py` 和 `backend/runtime_backend.py` 中 load/set/run+sync/get 的计时与调用顺序；HMONNX 变更还需检查 `backend/hmonnx_runtime.py`。
 - 当前 Text-only LLM 参考入口：`models/llm/qwen3.5/python/demo.py`。
 - 当前 ASR 参考入口：`models/asr/qwen3-asr/demo.py`，包含 ASR 和 ForcedAligner 两个
   生产调用分支。
@@ -52,7 +52,14 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 | Process 维护真实上下文 | Process 写入 `context_length`、Cache length 或 Session offset | Processor 与设备 Cache 状态形成第二真值 |
 | Module 控制完整 Decode | Module 内出现 EOS/max-token/token sampling 外循环 | Module 不能回到 Process 构造下一轮 Embedding，层职责反转 |
 | Engine 写 Module 状态 | Engine 对 `context_length` 或设备 session state 赋值/递增 | 请求状态与设备状态失配 |
+| 恢复运行时 capability map | 重新引入 `capabilities`/`CapabilityAccess`/`EngineCapabilities`，用恒真 `require()` 代替直接校验 | 公共接口膨胀，资源检查可能晚于状态改变且能力声明与真实资源漂移 |
 | Backend 承担模型语义 | Backend 判断 EOS、Token、Prefill/Decode 或 Sampling | Runtime adapter 与模型/任务语义耦合 |
+| Sampling 所有权越界 | Process 保存共享请求历史/RNG，或 Engine 直接解析模型 logits 并绕过 Process 采样后处理 | 多请求/MTP/MultiBatch 状态串扰，模型输出布局泄漏到流程层 |
+| Sampling 默认值漂移 | `SamplingParams` 默认 Argmax，或回归入口未显式声明 `--do-argmax` | 默认行为违反 Sampling contract，回归结果无法稳定对齐历史基线 |
+| MTP 随机算法错误 | 随机 MTP 仍用 Draft/Verify 的 Argmax Token 相等比较，而非 proposal/target acceptance | 输出分布错误，speculative decoding 结果不正确 |
+| 输出过滤掩盖差异 | 未定位 Prompt、Tokenizer、首 Token 或远程基线前，直接过滤模型生成的角色标记/控制文本 | 真实模型行为被篡改，回归问题被隐藏 |
+| Runtime 选择与 artifact 漂移 | 注入 HMONNX Runtime 后仍固定发现 `.hmm/.hmms`，或忽略 Backend `model_suffixes` | 选择了正确 Backend 但加载错误格式或找不到模型 |
+| Model group 越过 load 计时 | `prepare_model_group` 提前创建真实 loader/session，实际模型加载工作落在 load scope 外 | 初始化耗时和 Runtime load 指标失真 |
 | Runtime scope 越界 | Scope 把 CPU prep/normalize 算入，或 `run` 漏掉 sync | 指标口径错误，Perf 数据不可比较 |
 | Scope 名称不合约 | 使用未定义 root、动态路径或不稳定 synonym | 下游报告无法稳定分类 |
 | Timing 配对错误 | 非连续生命周期使用 path string 配对、异常路径泄漏 open span | E2E/TTFT 样本错误或状态污染 |
@@ -64,7 +71,11 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 ## 允许的层间关系
 
 - Module 可以调用 Backend 的 Tensor bind/zero/copy/clone 原语；这是 Runtime primitive，不等于 Backend 拥有 Cache 语义。
+- Module 可以声明通用 `model_paths` group；只有 Runtime adapter 可以解释其 loader/session 关系。Backend 不得根据 `model_role` 猜测分组。
 - Engine 可以读取 `module.remaining_context` 或 `module.context_length` 做停止判断；只能读，不能写。
+- Engine/sequence state 持有 `SamplingContext`（参数、历史、RNG）并决定调用时机；Process 持有无状态 Sampler、解析模型输出布局并返回 `SampleResult`。Process 不得把请求采样状态保存为实例字段。
+- `SamplingParams.do_argmax` 默认必须为 `False`；`TokenSampler.sample()` 默认执行概率 Sampling，`argmax()` 或显式 `do_argmax=True` 才执行 Argmax。回归脚本应显式传递 Argmax 开关。
+- Engine 应对请求选项和已加载资源做直接 preflight；Module 对设备资源保留第二道内部不变量检查。产品能力矩阵属于文档，不属于运行时 Engine contract。
 - Process 可以生成 request-relative positions；Module 负责叠加当前真实 `context_length` 并生成 Runtime-specific position/length。
 - Engine 可以使用 `PerfTracker` 记录请求级 E2E/TTFT；Backend public API 负责 Runtime operation timing。
 - 离线测试可以使用 Fake Process/Module/Backend 验证调用次数和 contract；这不改变生产链路的职责归属。不要把模型专属测试写回公共 `postmo_engine`。

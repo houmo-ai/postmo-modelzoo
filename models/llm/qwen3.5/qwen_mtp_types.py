@@ -23,6 +23,7 @@
 from dataclasses import dataclass, field
 
 import numpy as np
+from postmo_engine.sampling import SamplingContext
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class QwenMtpPrefillInputs:
 
 @dataclass
 class QwenMtpGenerationState:
+    sampling: SamplingContext = field(default_factory=SamplingContext.create)
     generated_ids: list[int] = field(default_factory=list)
     emitted_text: str = ""
     pending_token: int | None = None
@@ -55,6 +57,12 @@ class MtpPrefillResult:
 class MtpStepResult:
     logits: np.ndarray
     hidden: np.ndarray
+
+
+@dataclass(frozen=True)
+class DraftResult:
+    tokens: tuple[int, ...]
+    probabilities: tuple[np.ndarray, ...]
 
 
 @dataclass(frozen=True)

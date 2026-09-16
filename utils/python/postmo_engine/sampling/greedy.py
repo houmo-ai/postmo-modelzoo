@@ -2,7 +2,7 @@
 #
 # File: greedy.py
 # Description:
-#   Greedy token sampling with the Houmo logits-processing semantics.
+#   Stateless token selection supporting deterministic argmax and random sampling.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,14 +18,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Deterministic token selection with optional logits processing.
+"""Stateless token selection with a shared argmax/random-sampling pipeline."""
 
-The sampler preserves the existing Houmo greedy pipeline: repetition penalty,
-presence penalty, top-k, temperature, top-p, and final argmax. These options
-remain deterministic; they do not enable random sampling.
-"""
-
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -34,17 +29,21 @@ from postmo_engine.core import SampleResult
 
 
 @dataclass(frozen=True)
-class GreedySamplingParams:
-    """Configuration for deterministic argmax token selection."""
+class SamplingParams:
+    """Request-level token-selection configuration."""
 
+    do_argmax: bool = False
     temperature: float = 1.0
     top_k: int | None = None
     top_p: float = 1.0
     presence_penalty: float = 0.0
     repetition_penalty: float = 1.0
     min_tokens_to_keep: int = 1
+    seed: int | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.do_argmax, bool):
+            raise TypeError("do_argmax must be a boolean")
         if self.temperature <= 0.0:
             raise ValueError("temperature must be greater than 0")
         if self.top_k is not None and self.top_k <= 0:
@@ -55,74 +54,110 @@ class GreedySamplingParams:
             raise ValueError("repetition_penalty must be greater than 0")
         if self.min_tokens_to_keep <= 0:
             raise ValueError("min_tokens_to_keep must be greater than 0")
+        if self.seed is not None and (
+            isinstance(self.seed, bool) or not isinstance(self.seed, int)
+        ):
+            raise TypeError("seed must be an integer or None")
 
 
-class GreedySampler:
-    """Apply optional processing and deterministically select with argmax."""
+@dataclass
+class SamplingContext:
+    """Per-request sampling state owned by an Engine or sequence state."""
 
-    def __init__(self, params: GreedySamplingParams | None = None) -> None:
-        self.params = params or GreedySamplingParams()
+    params: SamplingParams = field(default_factory=SamplingParams)
+    previous_tokens: tuple[int, ...] = ()
+    rng: np.random.Generator = field(default_factory=np.random.default_rng)
 
-    def sample(
-        self,
-        logits: Any,
-        previous_tokens: Any | None = None,
-    ) -> SampleResult:
-        values = self._last_vocabulary(logits)
-        if values.size == 0:
-            raise ValueError("logits must not be empty")
-        if not np.isfinite(values).any():
-            raise ValueError("logits must contain at least one finite value")
-        previous_tokens = [] if previous_tokens is None else list(previous_tokens)
-        if self.params.top_k == 1:
-            processed = values.copy()
-            self._apply_penalties(processed, previous_tokens)
-            return SampleResult(token_id=int(np.argmax(processed)))
-        return SampleResult(token_id=int(np.argmax(self.processed_probs(values, previous_tokens))))
+    @classmethod
+    def create(
+        cls,
+        params: SamplingParams | None = None,
+        *,
+        stream_id: int = 0,
+    ) -> "SamplingContext":
+        selected = params or SamplingParams()
+        if isinstance(stream_id, bool) or not isinstance(stream_id, int) or stream_id < 0:
+            raise ValueError("stream_id must be a non-negative integer")
+        seed = (
+            None
+            if selected.seed is None
+            else np.random.SeedSequence([selected.seed, stream_id])
+        )
+        return cls(params=selected, rng=np.random.default_rng(seed))
+
+    def with_previous_tokens(self, tokens: Any) -> "SamplingContext":
+        return replace(
+            self,
+            previous_tokens=tuple(int(token) for token in tokens),
+        )
+
+
+class TokenSampler:
+    """Apply logits processing and select with argmax or RNG sampling."""
+
+    def argmax(self, logits: Any, context: SamplingContext) -> SampleResult:
+        probabilities = self.processed_probs(logits, context)
+        return SampleResult(token_id=int(np.argmax(probabilities)))
+
+    def sample(self, logits: Any, context: SamplingContext) -> SampleResult:
+        """Sample by default, or select argmax when explicitly requested."""
+        if context.params.do_argmax:
+            return self.argmax(logits, context)
+        probabilities = self.processed_probs(logits, context)
+        token_id = int(context.rng.choice(probabilities.size, p=probabilities))
+        return SampleResult(token_id=token_id)
 
     def processed_probs(
         self,
         logits: Any,
-        previous_tokens: Any | None = None,
+        context: SamplingContext,
     ) -> np.ndarray:
-        """Return normalized probabilities used by the final argmax."""
         processed = self._last_vocabulary(logits).copy()
         if processed.size == 0:
             raise ValueError("logits must not be empty")
         if not np.isfinite(processed).any():
             raise ValueError("logits must contain at least one finite value")
-        previous_tokens = [] if previous_tokens is None else list(previous_tokens)
-        self._apply_penalties(processed, previous_tokens)
-        self._apply_top_k(processed)
-        self._apply_temperature(processed)
+        self._apply_penalties(
+            processed,
+            context.previous_tokens,
+            context.params,
+        )
+        self._apply_top_k(processed, context.params)
+        self._apply_temperature(processed, context.params)
         probabilities = self._softmax(processed)
-        self._apply_top_p(probabilities)
+        self._apply_top_p(probabilities, context.params)
         return probabilities
 
-    def _apply_penalties(self, logits: np.ndarray, previous_tokens) -> None:
+    @staticmethod
+    def _apply_penalties(
+        logits: np.ndarray,
+        previous_tokens: tuple[int, ...],
+        params: SamplingParams,
+    ) -> None:
         if not previous_tokens:
             return
-        apply_repetition = self.params.repetition_penalty != 1.0
-        apply_presence = self.params.presence_penalty != 0.0
+        apply_repetition = params.repetition_penalty != 1.0
+        apply_presence = params.presence_penalty != 0.0
         if not apply_repetition and not apply_presence:
             return
         vocabulary_size = logits.shape[0]
-        for token_id in {int(token) for token in previous_tokens}:
+        for token_id in set(previous_tokens):
             if not 0 <= token_id < vocabulary_size:
                 continue
             value = logits[token_id]
             if apply_repetition:
                 value = (
-                    value * self.params.repetition_penalty
+                    value * params.repetition_penalty
                     if value < 0
-                    else value / self.params.repetition_penalty
+                    else value / params.repetition_penalty
                 )
             if apply_presence:
-                value -= self.params.presence_penalty
+                value -= params.presence_penalty
             logits[token_id] = value
 
-    def _apply_top_k(self, logits: np.ndarray) -> None:
-        top_k = self.params.top_k
+    @staticmethod
+    def _apply_top_k(logits: np.ndarray, params: SamplingParams) -> None:
+        top_k = params.top_k
         vocabulary_size = logits.shape[0]
         if top_k is None or top_k >= vocabulary_size:
             return
@@ -133,9 +168,10 @@ class GreedySampler:
         remove[keep_indices] = False
         logits[remove] = -np.inf
 
-    def _apply_temperature(self, logits: np.ndarray) -> None:
-        if self.params.temperature != 1.0:
-            logits /= self.params.temperature
+    @staticmethod
+    def _apply_temperature(logits: np.ndarray, params: SamplingParams) -> None:
+        if params.temperature != 1.0:
+            logits /= params.temperature
 
     @staticmethod
     def _softmax(logits: np.ndarray) -> np.ndarray:
@@ -147,13 +183,17 @@ class GreedySampler:
         probabilities /= total
         return probabilities
 
-    def _apply_top_p(self, probabilities: np.ndarray) -> None:
-        if self.params.top_p >= 1.0:
+    @staticmethod
+    def _apply_top_p(
+        probabilities: np.ndarray,
+        params: SamplingParams,
+    ) -> None:
+        if params.top_p >= 1.0:
             return
         descending = np.argsort(-probabilities)
         cumulative = np.cumsum(probabilities[descending])
-        cutoff = int(np.searchsorted(cumulative, self.params.top_p, side="left"))
-        cutoff = max(cutoff, self.params.min_tokens_to_keep - 1)
+        cutoff = int(np.searchsorted(cumulative, params.top_p, side="left"))
+        cutoff = max(cutoff, params.min_tokens_to_keep - 1)
         cutoff = min(cutoff, probabilities.size - 1)
         keep = np.zeros(probabilities.shape[0], dtype=bool)
         keep[descending[: cutoff + 1]] = True
@@ -166,3 +206,45 @@ class GreedySampler:
         if values.ndim == 0:
             raise ValueError("logits must have a vocabulary dimension")
         return values.reshape(-1, values.shape[-1])[-1]
+
+
+GreedySamplingParams = SamplingParams
+
+
+class GreedySampler:
+    """Compatibility wrapper for the former stateful sampling API."""
+
+    def __init__(self, params: SamplingParams | None = None) -> None:
+        self.params = params or SamplingParams()
+        self._context = SamplingContext.create(self.params)
+        self._sampler = TokenSampler()
+
+    def sample(
+        self,
+        logits: Any,
+        previous_tokens: Any | None = None,
+    ) -> SampleResult:
+        context = self._context.with_previous_tokens(
+            () if previous_tokens is None else previous_tokens
+        )
+        return self._sampler.sample(logits, context)
+
+    def argmax(
+        self,
+        logits: Any,
+        previous_tokens: Any | None = None,
+    ) -> SampleResult:
+        context = self._context.with_previous_tokens(
+            () if previous_tokens is None else previous_tokens
+        )
+        return self._sampler.argmax(logits, context)
+
+    def processed_probs(
+        self,
+        logits: Any,
+        previous_tokens: Any | None = None,
+    ) -> np.ndarray:
+        context = self._context.with_previous_tokens(
+            () if previous_tokens is None else previous_tokens
+        )
+        return self._sampler.processed_probs(logits, context)

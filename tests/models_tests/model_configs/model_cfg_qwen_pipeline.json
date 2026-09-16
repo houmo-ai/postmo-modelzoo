@@ -34,7 +34,8 @@
             "tokenizer_dir": ["cached_models/Qwen3.8-27B"],
             "embedding_path": ["cached_models/hmm_xh2_qwen_pipeline_27b_128k/hmquant/quant_embedding.pt"],
             "ndevice": ["2"],
-            "batch": ["1"]
+            "batch": ["1"],
+            "do-argmax": ["false"]
         }
     },
     "test_sh_params": [

@@ -27,9 +27,9 @@ from pathlib import Path
 import re
 
 from postmo_engine.backend import TcimBackend
-from postmo_engine.core import CapabilityAccess, EngineCapabilities, EngineRequest, OutputChunk, PostMoEngine, RequestResult, StopReason
+from postmo_engine.core import EngineRequest, OutputChunk, PostMoEngine, RequestResult, StopReason
 from postmo_engine.perf import PerfTracker
-from postmo_engine.sampling import GreedySampler, GreedySamplingParams
+from postmo_engine.sampling import SamplingContext, SamplingParams
 from qwen35_multibatch_module import Qwen35MultiBatchModule
 from qwen35_multibatch_process import Qwen35MultiBatchProcess
 from qwen35_multibatch_types import Qwen35BatchRequest, Qwen35SequenceState
@@ -39,12 +39,13 @@ _LLM_TTFT_SCOPE = "llm.ttft"
 
 
 class Qwen35MultiBatchEngine(PostMoEngine):
-    def __init__(self, process, module, *, sampler=None, perf=None):
+    def __init__(self, process, module, *, sampling_params=None, perf=None):
         self.process = process
         self.module = module
-        self.sampler = sampler or GreedySampler()
+        self.sampling_params = sampling_params or SamplingParams()
         self.perf = perf if perf is not None else module.perf
         self.last_results: dict[str, RequestResult] = {}
+        self._sampling_stream = 0
 
     @classmethod
     def from_model_dir(cls, model_dir: str | Path, *, batch: int = 4, ndevice: int = 1, device: int = 0, prefill_path=None, decode_path=None, tokenizer_path=None, embedding_path=None, vision_paths=None, perf=False, sampling_params=None):
@@ -63,12 +64,7 @@ class Qwen35MultiBatchEngine(PostMoEngine):
         backend = TcimBackend(perf=tracker)
         module = Qwen35MultiBatchModule(backend, prefill_path, decode_path, batch=batch, ndevice=ndevice, device=device, perf=tracker, vision_paths=vision_paths)
         process = Qwen35MultiBatchProcess(tokenizer_path, embedding_path, module.prefill_signature.embeddings.shape[-1])
-        return cls(process, module, sampler=GreedySampler(sampling_params), perf=tracker)
-
-    @property
-    def capabilities(self) -> EngineCapabilities:
-        vision = bool(self.module.vision_models)
-        return EngineCapabilities(features={"text": CapabilityAccess.AVAILABLE, "vision": CapabilityAccess.AVAILABLE if vision else CapabilityAccess.BLOCKED, "continuous_batching": CapabilityAccess.AVAILABLE, "greedy_sampling": CapabilityAccess.AVAILABLE}, reasons={"vision": "no Qwen3.5 dynamic Vision graphs are loaded"})
+        return cls(process, module, sampling_params=sampling_params, perf=tracker)
 
     def clear_session(self) -> None:
         self.module.clear_session()
@@ -80,7 +76,6 @@ class Qwen35MultiBatchEngine(PostMoEngine):
             image_after=getattr(request, "image_after", False),
         )
         if prepared.uses_vision:
-            self.capabilities.require("vision")
             vision_output = self.module.run_vision(
                 prepared.vision_values,
                 prepared.image_grid_thw,
@@ -101,9 +96,20 @@ class Qwen35MultiBatchEngine(PostMoEngine):
                 slot,
                 self.process.build_prefill_inputs(prepared),
             )
-        state = Qwen35SequenceState(request.request_id, prepared, request.max_new_tokens, slot)
+        sampling = SamplingContext.create(
+            self.sampling_params,
+            stream_id=self._sampling_stream,
+        )
+        self._sampling_stream += 1
+        state = Qwen35SequenceState(
+            request.request_id,
+            prepared,
+            request.max_new_tokens,
+            slot,
+            sampling,
+        )
         state.sampled_tokens.append(
-            self.sampler.sample(self.process.process_prefill_outputs(outputs)).token_id
+            self.process.sample_prefill_outputs(outputs, state.sampling).token_id
         )
         if state.sampled_tokens[0] in self.process.eos_token_ids:
             state.finished, state.stop_reason = True, StopReason.EOS
@@ -166,6 +172,10 @@ class Qwen35MultiBatchEngine(PostMoEngine):
             raise ValueError("request count must be greater than zero")
         if any(not isinstance(request, (EngineRequest, Qwen35BatchRequest)) for request in requests):
             raise TypeError("all requests must be EngineRequest or Qwen35BatchRequest instances")
+        if not self.module.vision_models and any(
+            getattr(request, "images", ()) for request in requests
+        ):
+            raise ValueError("no Qwen3.5 dynamic Vision graphs are loaded")
         if len({request.request_id for request in requests}) != len(requests):
             raise ValueError("request_id values must be unique")
 
@@ -215,10 +225,17 @@ class Qwen35MultiBatchEngine(PostMoEngine):
                 slots,
                 self.process.build_decode_inputs(token_ids),
             )
-            logits = self.process.process_decode_outputs(decode_outputs)
+            states = tuple(active[slot] for slot in slots)
+            samples = self.process.sample_decode_outputs(
+                decode_outputs,
+                tuple(
+                    state.sampling.with_previous_tokens(state.sampled_tokens)
+                    for state in states
+                ),
+            )
 
-        for state, row in zip((active[slot] for slot in slots), logits):
-            token = self.sampler.sample(row, previous_tokens=state.sampled_tokens).token_id
+        for state, sample in zip(states, samples):
+            token = sample.token_id
             state.sampled_tokens.append(token)
             if token in self.process.eos_token_ids:
                 state.finished, state.stop_reason = True, StopReason.EOS
@@ -243,6 +260,7 @@ class Qwen35MultiBatchEngine(PostMoEngine):
     def generate(self, requests: Sequence[EngineRequest | Qwen35BatchRequest]) -> Iterator[OutputChunk]:
         self._validate_requests(requests)
         self.last_results = {}
+        self._sampling_stream = 0
         states: list[Qwen35SequenceState] = []
         active: dict[int, Qwen35SequenceState] = {}
         pending = iter(requests)

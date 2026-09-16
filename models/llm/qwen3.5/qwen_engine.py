@@ -27,8 +27,6 @@ from pathlib import Path
 
 from postmo_engine.backend import PostMoBackend, TcimBackend
 from postmo_engine.core import (
-    CapabilityAccess,
-    EngineCapabilities,
     EngineRequest,
     OutputChunk,
     PostMoEngine,
@@ -39,7 +37,7 @@ from qwen_module import Qwen35Module
 from postmo_engine.perf import PerfTracker
 from qwen_process import Qwen35Process
 from qwen_types import Qwen35Request
-from postmo_engine.sampling import GreedySampler, GreedySamplingParams
+from postmo_engine.sampling import SamplingContext, SamplingParams
 
 _LLM_E2E_SCOPE = "llm.e2e"
 _LLM_TTFT_SCOPE = "llm.ttft"
@@ -54,8 +52,7 @@ class Qwen35Engine(PostMoEngine):
         process: Qwen35Process,
         module: Qwen35Module,
         *,
-        sampler: GreedySampler | None = None,
-        sampling_params: GreedySamplingParams | None = None,
+        sampling_params: SamplingParams | None = None,
         vision_min_pixels: int = 65536,
         num_position_embeddings: int = 2304,
         visual_rope_cache_length: int = 3072,
@@ -74,7 +71,7 @@ class Qwen35Engine(PostMoEngine):
         )
         self._lora_path = lora_path
         self._ndevice = ndevice
-        self.sampler = sampler or GreedySampler(sampling_params)
+        self.sampling_params = sampling_params or SamplingParams()
         if perf is not None:
             self.perf = perf
         elif getattr(module, "perf", None) is not None:
@@ -92,7 +89,7 @@ class Qwen35Engine(PostMoEngine):
         model_size: str | None = None,
         ndevice: int = 1,
         batch: int = 1,
-        sampling_params: GreedySamplingParams | None = None,
+        sampling_params: SamplingParams | None = None,
         vision_paths: dict[int, str] | None = None,
         vision_min_pixels: int = 65536,
         num_position_embeddings: int = 2304,
@@ -195,34 +192,6 @@ class Qwen35Engine(PostMoEngine):
             perf=tracker,
         )
 
-    @property
-    def capabilities(self) -> EngineCapabilities:
-        vision = bool(getattr(self.module, "vision_models", ()))
-        return EngineCapabilities(
-            features={
-                "text": CapabilityAccess.AVAILABLE,
-                "chunked_prefill": CapabilityAccess.AVAILABLE,
-                "greedy_sampling": CapabilityAccess.AVAILABLE,
-                "vision": (
-                    CapabilityAccess.AVAILABLE
-                    if vision
-                    else CapabilityAccess.BLOCKED
-                ),
-                "prefix_cache": CapabilityAccess.BLOCKED,
-                "keep_history": CapabilityAccess.AVAILABLE,
-                "random_sampling": CapabilityAccess.PLANNED,
-                "continuous_batching": CapabilityAccess.PLANNED,
-                "paged_attention": CapabilityAccess.BLOCKED,
-            },
-            reasons={
-                "vision": "no Qwen3.5 Vision graphs are loaded",
-                "prefix_cache": "use Qwen35PrefixCachingEngine for Prefix Cache",
-                "random_sampling": "only greedy sampling is supported",
-                "continuous_batching": "only batch-1 sequential requests are supported",
-                "paged_attention": "PagedAttention is not supported by the compiled graph",
-            },
-        )
-
     def clear_session(self) -> None:
         self.module.clear_session()
 
@@ -249,11 +218,8 @@ class Qwen35Engine(PostMoEngine):
             image_after = False
         else:
             raise TypeError("request must be an EngineRequest or Qwen35Request")
-        self.capabilities.require("text")
-        if images:
-            self.capabilities.require("vision")
-        if keep_history:
-            self.capabilities.require("keep_history")
+        if images and not self.module.vision_models:
+            raise ValueError("no Qwen3.5 Vision graphs are loaded")
         self.last_result = None
         if system_prompt is None:
             system_prompt = "介绍一下这些图片" if images else "You are a helpful assistant."
@@ -269,6 +235,7 @@ class Qwen35Engine(PostMoEngine):
         ttft_open = True
         e2e_open = True
         completed = False
+        sampling = SamplingContext.create(self.sampling_params)
 
         try:
             if not keep_history:
@@ -300,8 +267,10 @@ class Qwen35Engine(PostMoEngine):
             prefill_inputs = self.process.build_prefill_inputs(prepared)
             with self.perf.scope(_LLM_PREFILL_SCOPE):
                 prefill_outputs = self.module.prefill(prefill_inputs)
-            logits = self.process.process_prefill_outputs(prefill_outputs)
-            token = self.sampler.sample(logits).token_id
+            token = self.process.sample_prefill_outputs(
+                prefill_outputs,
+                sampling,
+            ).token_id
             sampled_tokens.append(token)
             self.perf.end(_LLM_TTFT_SCOPE)
             ttft_open = False
@@ -337,10 +306,9 @@ class Qwen35Engine(PostMoEngine):
                         )
                         decode_outputs = self.module.decode(decode_inputs)
                         submitted_decode_tokens += 1
-                        logits = self.process.process_decode_outputs(decode_outputs)
-                        token = self.sampler.sample(
-                            logits,
-                            previous_tokens=sampled_tokens,
+                        token = self.process.sample_decode_outputs(
+                            decode_outputs,
+                            sampling.with_previous_tokens(sampled_tokens),
                         ).token_id
                     sampled_tokens.append(token)
                     if token in self.process.eos_token_ids:

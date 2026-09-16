@@ -33,7 +33,7 @@ ENGINE_SRC = HOUMO_EXAMPLES_PATH / "utils" / "python"
 sys.path.insert(0, str(MODEL_DIR))
 sys.path.insert(0, str(ENGINE_SRC))
 
-from postmo_engine.sampling import GreedySamplingParams
+from postmo_engine.sampling import SamplingParams
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET", "xh2")
 DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
@@ -54,16 +54,24 @@ class HmQwen36Mtp:
         tokenizer_path,
         ndevice: int = 1,
         batch: int = 1,
-        sampling_params: GreedySamplingParams | None = None,
+        sampling_params: SamplingParams | None = None,
         perf: bool = False,
         debug: bool = False,
     ):
         from qwen_mtp_engine import Qwen36MtpEngine
 
         self.engine = Qwen36MtpEngine(
-            prefill_path, prefill_mtp_path, decode_mtp_path, decode_verify_path,
-            embedding_path, tokenizer_path, ndevice=ndevice, batch=batch,
-            sampling_params=sampling_params, perf=perf, debug=debug,
+            prefill_path,
+            prefill_mtp_path,
+            decode_mtp_path,
+            decode_verify_path,
+            embedding_path,
+            tokenizer_path,
+            ndevice=ndevice,
+            batch=batch,
+            sampling_params=sampling_params,
+            perf=perf,
+            debug=debug,
         )
 
     def generate(
@@ -74,9 +82,9 @@ class HmQwen36Mtp:
         keep_history: bool = False,
         system_prompt: str | None = None,
     ):
-        yield from self.engine.generate(prompt, max_new_tokens=max_new_tokens,
-                                        keep_history=keep_history,
-                                        system_prompt=system_prompt)
+        yield from self.engine.generate(
+            prompt, max_new_tokens=max_new_tokens, keep_history=keep_history, system_prompt=system_prompt
+        )
 
     def print_perf(self) -> None:
         self.engine.perf.print_summary()
@@ -194,6 +202,22 @@ def get_args() -> argparse.ArgumentParser:
         help="maximum generated tokens including the prefill token",
     )
     parser.add_argument(
+        "--do-argmax",
+        dest="do_argmax",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="use deterministic argmax instead of speculative sampling",
+    )
+    parser.add_argument(
+        "--seed",
+        dest="seed",
+        type=int,
+        default=None,
+        help="random sampling seed",
+    )
+    parser.add_argument(
         "--temperature",
         dest="temperature",
         type=float,
@@ -301,12 +325,14 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
 
 def main():
     args = _resolve_args(get_args().parse_args())
-    sampling = GreedySamplingParams(
+    sampling = SamplingParams(
+        do_argmax=args.do_argmax,
         temperature=args.temperature,
         top_k=args.top_k,
         top_p=args.top_p,
         presence_penalty=args.presence_penalty,
         repetition_penalty=args.repetition_penalty,
+        seed=args.seed,
     )
     model = HmQwen36Mtp(
         prefill_path=args.prefill_path,

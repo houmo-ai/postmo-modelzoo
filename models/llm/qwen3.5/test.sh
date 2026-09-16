@@ -17,7 +17,29 @@ NDEVICE=1
 MTP="false"
 LOAD_MODE=""
 
+MODEL_NAME_EXPLICIT="false"
+MODEL_SIZE_EXPLICIT="false"
+for arg in "$@"; do
+    case "${arg}" in
+        -name|--model_name)
+            MODEL_NAME_EXPLICIT="true"
+            ;;
+        -size|--model_size)
+            MODEL_SIZE_EXPLICIT="true"
+            ;;
+    esac
+done
+
 parse_args "$@"
+
+if [ "${MTP}" = "true" ]; then
+    if [ "${MODEL_NAME_EXPLICIT}" = "false" ]; then
+        MODEL_NAME="qwen3.8"
+    fi
+    if [ "${MODEL_SIZE_EXPLICIT}" = "false" ]; then
+        MODEL_SIZE="27b"
+    fi
+fi
 
 if [ "${LORA}" = "true" ] && { [ "${MODEL_NAME}" != "qwen3.6" ] || [ "${MODEL_SIZE}" != "35b-a3b" ]; }; then
     echo "Error: LoRA mode is only provided for qwen3.6-35b-a3b." >&2
@@ -125,18 +147,18 @@ if should_run_step "demo"; then
     demo_args=(--model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}")
     if [ "${MTP}" = "true" ]; then
 
-        demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
+        demo_args+=("${SYSTEM_PROMPT_ARGS[@]}" "${DO_ARGMAX_ARGS[@]}")
         python3 python/demo_mtp.py "${demo_args[@]}"
     else
         if [ "${LORA}" = "true" ]; then
             demo_args+=(--lora)
         fi
-        demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
+        demo_args+=("${SYSTEM_PROMPT_ARGS[@]}" "${DO_ARGMAX_ARGS[@]}")
         python3 python/demo.py "${demo_args[@]}"
         if [ "${LORA}" = "true" ]; then
             echo "Skip prefix caching, cpp demo, and llm_perf in LoRA mode."
         else
-            python3 python/demo_prefix_caching.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}"
+            python3 python/demo_prefix_caching.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}" "${DO_ARGMAX_ARGS[@]}"
 
             python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
             echo "Execute cpp demo."

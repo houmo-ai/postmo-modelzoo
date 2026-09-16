@@ -95,6 +95,7 @@ if should_run_step "demo"; then
     if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
     fi
+    demo_args+=("${DO_ARGMAX_ARGS[@]}")
     python3 demo.py "${demo_args[@]}"
     if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
         python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"

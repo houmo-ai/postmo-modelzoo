@@ -27,6 +27,7 @@ show_help() {
     echo "  --backend               Demo backend. Model-specific meaning."
     echo "  --skip_download         If specified, all dependencies must have been fully downloaded previously without this flag. Already downloaded dependencies won't be re-downloaded regardless of this parameter."
     echo "  --system_prompt         System prompt passed through to demos that support it."
+    echo "  --do-argmax             Pass --do-argmax through to demos that support it. Default sampling is unchanged."
     echo "  -h, --help              Show this help message."
     exit 0
 }
@@ -53,6 +54,7 @@ parse_args() {
     DEMO_MODE="${DEMO_MODE:-}"
     BACKEND="${BACKEND:-}"
     SYSTEM_PROMPT_ARGS=()
+    DO_ARGMAX_ARGS=()
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -141,6 +143,10 @@ parse_args() {
                 fi
                 SYSTEM_PROMPT_ARGS=(--system_prompt "$2")
                 shift 2
+                ;;
+            --do-argmax)
+                DO_ARGMAX_ARGS=(--do-argmax)
+                shift
                 ;;
             -size|--model_size)
                 if [[ $# -lt 2 ]]; then

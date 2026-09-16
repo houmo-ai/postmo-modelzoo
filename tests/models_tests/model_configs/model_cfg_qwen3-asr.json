@@ -108,7 +108,8 @@
                 "cached_results/hmm_xh2_asr_0.6b/hmquant/quant_embedding.pt",
                 "cached_results/hmm_xh2_asr_1.7b/hmquant/quant_embedding.pt"
             ],
-            "audio": [null, null]
+            "audio": [null, null],
+            "do-argmax": ["false", "false"]
         }
     },
     "perf_params": "demo"

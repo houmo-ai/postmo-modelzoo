@@ -52,14 +52,15 @@ models/<task>/<model>/
 这些规则来自职责边界硬合同，不得弱化。
 
 1. 原始 Demo 是行为真值源；第一阶段只做等价分层，原入口默认保留。
-2. Engine 负责请求/能力校验、session reset、阶段编排、一次逻辑 Prefill、Decode 外循环、
-   Sampling、EOS/停止、最大长度、流式 yield 和请求级 E2E/TTFT。Engine 可以读取
+2. Engine 负责直接请求/资源校验、session reset、阶段编排、一次逻辑 Prefill、Decode 外循环、
+   SamplingContext/调用时机、EOS/停止、最大长度、流式 yield 和请求级 E2E/TTFT。Engine 可以读取
    `context_length`，但不能写入。
 3. Engine 不调用 Backend/Runtime，不接触 HMM/Tensor handle/图端口，不切分或 padding
    语言模型 Runtime Prefill chunk，不构造 Runtime `valid_length/current_length`。
 4. Process 负责 raw input、Tokenizer/Processor、chat template、音频/视觉 CPU 前处理、
-   CPU embedding、完整逻辑 Prefill/Decode 输入、输出解析和文本增量；不调用 Backend，
-   不绑定设备 cache，不持有真实 `context_length`，不实现 Sampling/EOS/完整生成循环。
+   CPU embedding、完整逻辑 Prefill/Decode 输入、模型输出布局解析、调用无状态 Sampler 和文本
+   增量；不调用 Backend，不绑定设备 cache，不持有真实 `context_length`、生成历史、RNG 或
+   可变请求采样状态，不实现 EOS/完整生成循环。
 5. Module 独占模型加载、Runtime signature、输入输出适配、设备 tensor、cache/session
    state、Prefill Runtime chunk loop 和单步 Decode；只有 Module 能写真实
    `context_length`，且只在对应执行成功后提交。`clear_session()` 必须同时清设备和逻辑状态。
@@ -71,8 +72,17 @@ models/<task>/<model>/
 9. Demo 只组合一个 Engine，对外统一使用 `generate()`；不创建 Runner，不直接调用
    Process、Module 或 Runtime。
 10. Engine、Process、Module/Backend 共享同一个 `PerfTracker`；scope 使用稳定的
-    `<model_type>.<stage>` 或 `<model_type>.<stage>.<operation>`，Runtime scope 不包含 CPU
-    准备、normalize 或 NumPy copy。
+     `<model_type>.<stage>` 或 `<model_type>.<stage>.<operation>`，Runtime scope 不包含 CPU
+     准备、normalize 或 NumPy copy。
+11. 不恢复运行时 `capabilities`/`CapabilityAccess`/`EngineCapabilities` 接口。不支持的请求
+    选项在所属层直接拒绝；Vision 等资源依赖功能由 Engine 在状态改变前预检，并由 Module
+    保留内部不变量检查。产品能力列表放在文档中，不作为 Engine 抽象方法。
+12. Process 持有无状态 Sampler 并负责模型输出布局解析和采样；Engine/sequence state 持有
+    `SamplingContext`（Sampling 参数、生成历史和 RNG），只决定采样时机、停止和调度。不得
+    让 Process 保存共享的 `previous_tokens`、RNG 或可变请求采样状态。
+13. `SamplingParams` 默认使用概率 Sampling；只有显式 `do_argmax=True` 或 `--do-argmax`
+    才使用确定性 Argmax。需要与历史 Demo/远程基线做结果回归的 `test.sh` 必须显式传入
+    `--do-argmax`，不能依赖默认值。
 
 ## ASR 专属规则
 
@@ -114,7 +124,7 @@ tensor、真实 cache 不放入 Engine CPU state。
 ### `<model>_process.py`
 
 放置 tokenizer/processor、chat template、音频/视觉 CPU 前处理、CPU embedding、逻辑输入、
-输出解析、detokenization 和稳定增量。应可在无 NPU 环境做纯 CPU 验证，不得导入
+输出解析、无状态 Sampler 调用、detokenization 和稳定增量。应可在无 NPU 环境做纯 CPU 验证，不得导入
 `tcim_lite` 或调用 Backend。
 
 ### `<model>_module.py`
@@ -125,8 +135,14 @@ chunk loop；`decode(inputs)` 一次只执行一个逻辑 Decode step。
 
 ### `<model>_engine.py`
 
-放置能力/请求校验、session 时机、阶段顺序、Decode 外循环、Sampling、停止、流式结果和
+放置请求校验、session 时机、阶段顺序、Decode 外循环、SamplingContext 管理、停止、流式结果和
 请求级性能。普通阶段显式执行 Process prepare -> Module set/run/get。
+
+Engine 不应直接解析模型 logits 或持有共享 Process 的 Sampler；应调用 Process 的
+`sample_prefill_outputs()` / `sample_decode_outputs()` 等模型专属后处理接口。MTP 的
+Draft/Verify 接受逻辑仍属于 Engine 调度，但 logits 位置解析和 proposal/target 分布处理
+属于 Process。MTP 随机模式必须使用正确的 speculative acceptance sampling，不能用普通
+Argmax 的 Token 相等比较替代。
 
 ### `demo.py`
 

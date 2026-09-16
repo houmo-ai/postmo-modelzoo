@@ -31,7 +31,8 @@
         "xh2": {
             "model-dir": ["cached_models/hmm_xh2_qwen_multibatch_9b_256k_b4"],
             "ndevice": [1],
-            "request": [8]
+            "request": [8],
+            "do-argmax": ["false"]
         }
     },
     "test_sh_params": [

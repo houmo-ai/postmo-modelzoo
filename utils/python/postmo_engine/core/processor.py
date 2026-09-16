@@ -42,12 +42,12 @@ class PostMoProcessor(ABC):
         """Build one logical decode input."""
 
     @abstractmethod
-    def process_prefill_outputs(self, outputs: PrefillOutputs) -> Any:
-        """Convert Prefill output into the next sampling input."""
+    def sample_prefill_outputs(self, outputs: PrefillOutputs, context: Any) -> Any:
+        """Convert Prefill output into one sampled task result."""
 
     @abstractmethod
-    def process_decode_outputs(self, outputs: DecodeOutputs) -> Any:
-        """Convert Decode output into the next sampling input."""
+    def sample_decode_outputs(self, outputs: DecodeOutputs, context: Any) -> Any:
+        """Convert Decode output into one sampled task result."""
 
     @abstractmethod
     def decode_text(

@@ -23,17 +23,11 @@
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 
-from .capabilities import EngineCapabilities
 from .types import EngineRequest, OutputChunk
 
 
 class PostMoEngine(ABC):
     """Own request orchestration, stopping, sampling, and streaming."""
-
-    @property
-    @abstractmethod
-    def capabilities(self) -> EngineCapabilities:
-        """Return capabilities that are callable by this Engine."""
 
     @abstractmethod
     def generate(self, request: EngineRequest) -> Iterator[OutputChunk]:

@@ -2,7 +2,7 @@
 #
 # File: qwen3_asr_process.py
 # Description:
-#   CPU-side Qwen3-ASR audio preparation, sampling, and text processing.
+#   CPU-side Qwen3-ASR audio preparation and text processing.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,7 +18,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""CPU-side Qwen3-ASR audio preparation, sampling, and text processing."""
+"""CPU-side Qwen3-ASR audio preparation and text processing."""
 
 from pathlib import Path
 import re
@@ -32,7 +32,7 @@ from postmo_engine.core import (
     PrefillInputs,
     PrefillOutputs,
 )
-from postmo_engine.sampling import GreedySamplingParams
+from postmo_engine.sampling import SamplingContext, TokenSampler
 from qwen3_asr_types import (
     Qwen3AsrEncodeInputs,
     Qwen3AsrEncodeOutputs,
@@ -92,8 +92,8 @@ class Qwen3AsrProcess(PostMoProcessor):
         embedding_size: int,
         encode_feature_length: int,
         *,
-        sampling_params: GreedySamplingParams | None = None,
         perf=None,
+        sampler: TokenSampler | None = None,
     ):
         if embedding_size <= 0 or encode_feature_length <= 0:
             raise ValueError("embedding_size and encode_feature_length must be positive")
@@ -127,7 +127,7 @@ class Qwen3AsrProcess(PostMoProcessor):
         self.embedding_size = embedding_size
         self.encode_feature_length = encode_feature_length
         self.perf = perf
-        self.sampling_params = sampling_params or GreedySamplingParams()
+        self.sampler = sampler or TokenSampler()
         vocab = self.tokenizer.get_vocab()
         self.audio_pad_id = (
             self.tokenizer.convert_tokens_to_ids(AUDIO_PAD_TOKEN)
@@ -266,15 +266,19 @@ class Qwen3AsrProcess(PostMoProcessor):
             raise ValueError("token_id is outside the embedding vocabulary")
         return DecodeInputs(self.embedding_weight[token_id:token_id + 1].reshape(1, 1, -1))
 
-    def process_prefill_outputs(
-        self, outputs: PrefillOutputs, previous_tokens=()
+    def sample_prefill_outputs(
+        self,
+        outputs: PrefillOutputs,
+        context: SamplingContext,
     ):
-        return outputs.logits
+        return self.sampler.sample(outputs.logits, context)
 
-    def process_decode_outputs(
-        self, outputs: DecodeOutputs, previous_tokens=()
+    def sample_decode_outputs(
+        self,
+        outputs: DecodeOutputs,
+        context: SamplingContext,
     ):
-        return outputs.logits
+        return self.sampler.sample(outputs.logits, context)
 
     def decode_text(
         self, token_ids: tuple[int, ...], emitted_text: str, final: bool = False

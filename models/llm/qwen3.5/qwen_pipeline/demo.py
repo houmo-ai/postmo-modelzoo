@@ -61,7 +61,7 @@ def _vision_paths(model_path: str, model_prefix: str) -> dict[int, str]:
 
 class HmQwenPipeline:
     def __init__(self, args: argparse.Namespace):
-        from postmo_engine.sampling import GreedySamplingParams
+        from postmo_engine.sampling import SamplingParams
         from qwen_pipeline_engine import QwenPipelineEngine
 
         self.engine = QwenPipelineEngine.from_model_dir(
@@ -76,11 +76,13 @@ class HmQwenPipeline:
             patch_size=args.patch_size,
             ndevice=args.ndevice,
             batch=args.batch,
-            sampling_params=GreedySamplingParams(
+            sampling_params=SamplingParams(
+                do_argmax=args.do_argmax,
                 temperature=args.temperature,
                 top_k=args.topk,
                 top_p=args.topp,
                 repetition_penalty=args.repetition_penalty,
+                seed=args.seed,
             ),
             perf=args.perf,
         )
@@ -181,6 +183,8 @@ def get_args() -> argparse.ArgumentParser:
         default=None,
         help="maximum generated tokens; defaults to no limit before EOS or context capacity",
     )
+    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
+    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
     parser.add_argument("--topk", dest="topk", type=int, default=None, help="top-k filtering")
     parser.add_argument("--topp", dest="topp", type=float, default=1.0, help="top-p filtering")
