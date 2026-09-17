@@ -127,8 +127,31 @@ python3 demo.py --it true --history true
 - `--it`：启用交互模式。
 - `--history`：交互模式下保留后续轮次的会话历史。
 - `--perf`：是否输出性能报告，默认开启。
+- `--checkpoint-preprocess-dir`：将每次请求的完整 Prompt 和 Tokenizer 结果导出到指定目录。默认关闭。
 - `--temperature`、`--topk`、`--topp`：确定性 sampling 的 logits 处理参数，最终仍使用 argmax 选取 token。
 - `--presence-penalty`、`--repetition-penalty`：生成 token 的惩罚参数。
+
+### 3.4 Prompt 和 Tokenizer 数据导出
+
+普通 `demo.py` 可以在正常生成过程中导出 Chat Template 后的完整 Prompt 和 Tokenizer 结果：
+
+```bash
+python3 demo.py \
+  --model_name qwen3.6 \
+  --model_size 35b-a3b \
+  --question "介绍一下量子计算" \
+  --checkpoint-preprocess-dir ./checkpoint_data
+```
+
+每次请求保存到 `<checkpoint-preprocess-dir>/<request-id>/`，包含：
+
+- `prompt.txt`：实际送入 Tokenizer 的完整 Prompt。
+- `request.json`：原始 Prompt 和结构化 messages。
+- `tokenizer/input_ids.npy`：Token IDs，保留原始 Shape 和 DType。
+- `tokenizer/attention_mask.npy`：模型使用的 Attention Mask。
+- `tokenizer/metadata.json` 和 `manifest.json`：Tokenizer、Token 数及文件元数据。
+
+导出功能只接入普通 `demo.py`，不适用于 MTP、Prefix Caching、MultiBatch 或 Pipeline。当前版本不导出模型输入输出、Cache 或最终结果，也不提供 Replay。目标请求目录已存在时程序会明确失败，不覆盖已有数据。
 
 ## 4 MTP 推测生成示例
 

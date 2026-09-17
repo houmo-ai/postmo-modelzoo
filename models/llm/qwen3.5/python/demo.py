@@ -30,7 +30,6 @@ import re
 from pathlib import Path
 import sys
 
-
 MODEL_DIR = Path(__file__).resolve().parents[1]
 IMODELZOO_ROOT = MODEL_DIR.parents[2]
 HOUMO_EXAMPLES_PATH = Path(os.environ.get("HOUMO_EXAMPLES_PATH", str(IMODELZOO_ROOT)))
@@ -77,7 +76,8 @@ def _discover_vision_paths(model_prefix: str) -> dict[int, str]:
     if paths:
         return paths
     static = sorted(
-        path for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_visual_*.hmm")
+        path
+        for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_visual_*.hmm")
         if _infer_vision_gear(str(path)) is None
     )
     if len(static) == 1:
@@ -100,30 +100,22 @@ def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
         elif Path(spec).is_dir():
             directory_paths = [
                 (_infer_vision_gear(str(path)), str(path))
-                for path in sorted(
-                    Path(spec).rglob(f"{model_prefix}_visual_m*.hmm")
-                )
+                for path in sorted(Path(spec).rglob(f"{model_prefix}_visual_m*.hmm"))
             ]
             if not directory_paths:
                 static_paths = [
                     path
-                    for path in sorted(
-                        Path(spec).rglob(f"{model_prefix}_visual_*.hmm")
-                    )
+                    for path in sorted(Path(spec).rglob(f"{model_prefix}_visual_*.hmm"))
                     if _infer_vision_gear(str(path)) is None
                 ]
                 if not static_paths:
-                    static_paths = sorted(
-                        Path(spec).rglob(f"{model_prefix}_visual.hmm")
-                    )
+                    static_paths = sorted(Path(spec).rglob(f"{model_prefix}_visual.hmm"))
                 directory_paths = [(VISION_GEARS[-1], str(path)) for path in static_paths]
             expanded.extend(directory_paths)
         else:
             expanded.append((_infer_vision_gear(spec), spec))
     if not expanded:
-        raise FileNotFoundError(
-            f"no vision HMM found for {model_prefix} under {specs}"
-        )
+        raise FileNotFoundError(f"no vision HMM found for {model_prefix} under {specs}")
     if any(gear is None for gear, _ in expanded):
         raise ValueError("cannot infer vision gear; use <gear>=<path>")
     result: dict[int, str] = {}
@@ -154,6 +146,7 @@ class HmQwen35:
         from qwen_engine import Qwen35Engine
         from postmo_engine.sampling import SamplingParams
 
+        self._request_sequence = 0
         self.engine = Qwen35Engine.from_model_dir(
             args.model_dir,
             model_name=args.model_name,
@@ -181,16 +174,29 @@ class HmQwen35:
             ),
             perf=args.perf,
             aggregate_parents=False,
+            checkpoint_dir=args.checkpoint_preprocess_dir,
         )
 
     def generate(
-        self, prompt: str, *, images, max_new_tokens, keep_history, system_prompt,
-        user_content=None, enable_thinking=False, image_after=False,
+        self,
+        prompt: str,
+        *,
+        images,
+        max_new_tokens,
+        keep_history,
+        system_prompt,
+        user_content=None,
+        enable_thinking=False,
+        image_after=False,
     ):
         from qwen_types import Qwen35Request
 
+        request_id = "qwen3.5-demo"
+        if self.engine.checkpoint_writer is not None:
+            request_id = f"{request_id}-{self._request_sequence:06d}"
+            self._request_sequence += 1
         request = Qwen35Request(
-            request_id="qwen3.5-demo",
+            request_id=request_id,
             prompt=prompt,
             max_new_tokens=max_new_tokens,
             images=tuple(images or ()),
@@ -213,7 +219,9 @@ class HmQwen35:
 
 def get_args() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", dest="config_path", type=str, default=str(DEFAULT_CONFIG_PATH), help="path to config.yaml")
+    parser.add_argument(
+        "--config", dest="config_path", type=str, default=str(DEFAULT_CONFIG_PATH), help="path to config.yaml"
+    )
     parser.add_argument("--model_name", dest="model_name", type=str, default=None, help="model name")
     parser.add_argument("--model_size", dest="model_size", type=str, default=None, help="model size")
     parser.add_argument("--question", dest="question", type=str, default="描述这些图片", help="question or instruction")
@@ -221,27 +229,80 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--prefill_path", dest="prefill_path", type=str, default=None, help="prefill HMM path")
     parser.add_argument("--decode_path", dest="decode_path", type=str, default=None, help="decode HMM path")
     parser.add_argument("--embedding_path", dest="embedding_path", type=str, default=None, help="embedding path")
-    parser.add_argument("--vision_path", dest="vision_path", nargs="+", action="append", default=None, help="vision HMM paths")
+    parser.add_argument(
+        "--vision_path", dest="vision_path", nargs="+", action="append", default=None, help="vision HMM paths"
+    )
     parser.add_argument("--tokenizer_dir", dest="tokenizer_dir", type=str, default=None, help="tokenizer directory")
     parser.add_argument("--image_path", dest="image_path", nargs="+", action="extend", default=None, help="image paths")
     parser.add_argument("--ndevice", dest="ndevice", type=int, default=None, help="number of devices")
     parser.add_argument("--batch", dest="batch", type=int, default=1, help="inference batch size")
-    parser.add_argument("--vision_min_pixels", dest="vision_min_pixels", type=int, default=65536, help="minimum image pixels")
-    parser.add_argument("--num_position_embeddings", dest="num_position_embeddings", type=int, default=2304, help="visual position embeddings")
-    parser.add_argument("--visual_rope_cache_length", dest="visual_rope_cache_length", type=int, default=3072, help="visual RoPE cache length")
+    parser.add_argument(
+        "--vision_min_pixels", dest="vision_min_pixels", type=int, default=65536, help="minimum image pixels"
+    )
+    parser.add_argument(
+        "--num_position_embeddings",
+        dest="num_position_embeddings",
+        type=int,
+        default=2304,
+        help="visual position embeddings",
+    )
+    parser.add_argument(
+        "--visual_rope_cache_length",
+        dest="visual_rope_cache_length",
+        type=int,
+        default=3072,
+        help="visual RoPE cache length",
+    )
     parser.add_argument("--patch_size", dest="patch_size", type=int, default=16, help="vision patch size")
-    parser.add_argument("--max-new-tokens", dest="max_new_tokens", type=int, default=None, help="maximum generated tokens")
-    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
-    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
+    parser.add_argument(
+        "--max-new-tokens", dest="max_new_tokens", type=int, default=None, help="maximum generated tokens"
+    )
+    parser.add_argument(
+        "--do-argmax",
+        dest="do_argmax",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="use deterministic argmax instead of sampling",
+    )
+    parser.add_argument("--seed", dest="seed", type=int, default=42, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
     parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
     parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="top-p filtering")
     parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0, help="presence penalty")
-    parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty")
+    parser.add_argument(
+        "--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty"
+    )
     parser.add_argument("--lora", dest="lora", action="store_true", default=False, help="enable LoRA")
-    parser.add_argument("--perf", dest="perf", type=_parse_bool, default=True, nargs="?", const=True, help="enable performance reporting")
-    parser.add_argument("--it", dest="it", type=_parse_bool, default=False, nargs="?", const=True, help="interactive mode")
-    parser.add_argument("--history", dest="history", type=_parse_bool, default=False, nargs="?", const=True, help="retain history in interactive mode")
+    parser.add_argument(
+        "--perf",
+        dest="perf",
+        type=_parse_bool,
+        default=True,
+        nargs="?",
+        const=True,
+        help="enable performance reporting",
+    )
+    parser.add_argument(
+        "--it", dest="it", type=_parse_bool, default=False, nargs="?", const=True, help="interactive mode"
+    )
+    parser.add_argument(
+        "--history",
+        dest="history",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="retain history in interactive mode",
+    )
+    parser.add_argument(
+        "--checkpoint-preprocess-dir",
+        dest="checkpoint_preprocess_dir",
+        type=str,
+        default=None,
+        help="export the rendered prompt and tokenizer outputs under this directory",
+    )
     return parser
 
 

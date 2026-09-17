@@ -98,22 +98,16 @@ def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
         elif Path(spec).is_dir():
             candidates = [
                 (_infer_vision_gear(str(path)), str(path))
-                for path in sorted(
-                    Path(spec).rglob(f"{model_prefix}_visual_m*.hmm")
-                )
+                for path in sorted(Path(spec).rglob(f"{model_prefix}_visual_m*.hmm"))
             ]
             if not candidates:
                 static = [
                     path
-                    for path in sorted(
-                        Path(spec).rglob(f"{model_prefix}_visual_*.hmm")
-                    )
+                    for path in sorted(Path(spec).rglob(f"{model_prefix}_visual_*.hmm"))
                     if _infer_vision_gear(str(path)) is None
                 ]
                 if not static:
-                    static = sorted(
-                        Path(spec).rglob(f"{model_prefix}_visual.hmm")
-                    )
+                    static = sorted(Path(spec).rglob(f"{model_prefix}_visual.hmm"))
                 candidates = [(VISION_GEARS[-1], str(path)) for path in static]
         else:
             candidates = [(_infer_vision_gear(spec), spec)]
@@ -124,9 +118,7 @@ def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
                 raise ValueError(f"duplicate vision gear m{gear}")
             result[gear] = path
     if not result:
-        raise FileNotFoundError(
-            f"no vision HMM found for {model_prefix} under {specs}"
-        )
+        raise FileNotFoundError(f"no vision HMM found for {model_prefix} under {specs}")
     return dict(sorted(result.items()))
 
 
@@ -201,13 +193,15 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--patch_size", dest="patch_size", type=int, default=16)
     parser.add_argument("--max-new-tokens", dest="max_new_tokens", type=int, default=None)
     parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True)
-    parser.add_argument("--seed", dest="seed", type=int, default=None)
+    parser.add_argument("--seed", dest="seed", type=int, default=42)
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0)
     parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None)
     parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0)
     parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=1.5)
     parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=1.0)
-    parser.add_argument("--prefix-cache", dest="enable_prefix_cache", type=_parse_bool, default=True, nargs="?", const=True)
+    parser.add_argument(
+        "--prefix-cache", dest="enable_prefix_cache", type=_parse_bool, default=True, nargs="?", const=True
+    )
     parser.add_argument("--perf", dest="perf", type=_parse_bool, default=True, nargs="?", const=True)
     return parser
 

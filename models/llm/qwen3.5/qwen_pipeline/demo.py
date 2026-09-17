@@ -95,11 +95,7 @@ class HmQwenPipeline:
         request = QwenPipelineEngineRequest(
             "qwen3.8-pipeline-demo",
             prompt,
-            (
-                self.engine.module.context_max_length
-                if max_new_tokens is None
-                else max_new_tokens
-            ),
+            (self.engine.module.context_max_length if max_new_tokens is None else max_new_tokens),
             images=tuple(images or ()),
             system_prompt=system_prompt,
             image_after=image_after,
@@ -167,14 +163,26 @@ def get_args() -> argparse.ArgumentParser:
         "--ndevice", dest="ndevice", type=int, choices=[2], default=2, help="pipeline devices, fixed to 2"
     )
     parser.add_argument("--batch", dest="batch", type=int, choices=[1], default=1, help="batch size, fixed to 1")
-    parser.add_argument(
-        "--question", dest="question", type=str, default="描述这些图片", help="question"
-    )
+    parser.add_argument("--question", dest="question", type=str, default="描述这些图片", help="question")
     parser.add_argument("--system_prompt", dest="system_prompt", type=str, default=None, help="system prompt")
     parser.add_argument("--image_path", dest="image_path", nargs="+", action="extend", default=None, help="image paths")
-    parser.add_argument("--vision_min_pixels", dest="vision_min_pixels", type=int, default=65536, help="minimum image pixels")
-    parser.add_argument("--num_position_embeddings", dest="num_position_embeddings", type=int, default=2304, help="visual position embeddings")
-    parser.add_argument("--visual_rope_cache_length", dest="visual_rope_cache_length", type=int, default=3072, help="visual RoPE cache length")
+    parser.add_argument(
+        "--vision_min_pixels", dest="vision_min_pixels", type=int, default=65536, help="minimum image pixels"
+    )
+    parser.add_argument(
+        "--num_position_embeddings",
+        dest="num_position_embeddings",
+        type=int,
+        default=2304,
+        help="visual position embeddings",
+    )
+    parser.add_argument(
+        "--visual_rope_cache_length",
+        dest="visual_rope_cache_length",
+        type=int,
+        default=3072,
+        help="visual RoPE cache length",
+    )
     parser.add_argument("--patch_size", dest="patch_size", type=int, default=16, help="vision patch size")
     parser.add_argument(
         "--max-new-tokens",
@@ -183,8 +191,16 @@ def get_args() -> argparse.ArgumentParser:
         default=None,
         help="maximum generated tokens; defaults to no limit before EOS or context capacity",
     )
-    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
-    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
+    parser.add_argument(
+        "--do-argmax",
+        dest="do_argmax",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="use deterministic argmax instead of sampling",
+    )
+    parser.add_argument("--seed", dest="seed", type=int, default=42, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
     parser.add_argument("--topk", dest="topk", type=int, default=None, help="top-k filtering")
     parser.add_argument("--topp", dest="topp", type=float, default=1.0, help="top-p filtering")

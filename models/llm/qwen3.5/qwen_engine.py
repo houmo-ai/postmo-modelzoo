@@ -26,6 +26,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from postmo_engine.backend import PostMoBackend, TcimBackend
+from postmo_engine.checkpoint import PreprocessCheckpoint, PreprocessCheckpointWriter
 from postmo_engine.core import (
     EngineRequest,
     OutputChunk,
@@ -60,6 +61,7 @@ class Qwen35Engine(PostMoEngine):
         lora_path: str | Path | None = None,
         ndevice: int = 1,
         perf: PerfTracker | None = None,
+        checkpoint_dir: str | Path | None = None,
     ) -> None:
         self.process = process
         self.module = module
@@ -79,6 +81,11 @@ class Qwen35Engine(PostMoEngine):
         else:
             self.perf = PerfTracker.create(enabled=False)
         self.last_result: RequestResult | None = None
+        self.checkpoint_writer = (
+            None
+            if checkpoint_dir is None
+            else PreprocessCheckpointWriter(checkpoint_dir)
+        )
 
     @classmethod
     def from_model_dir(
@@ -103,6 +110,7 @@ class Qwen35Engine(PostMoEngine):
         perf: bool | PerfTracker = False,
         aggregate_parents: bool = False,
         backend: PostMoBackend | None = None,
+        checkpoint_dir: str | Path | None = None,
     ) -> "Qwen35Engine":
         root = Path(model_dir)
         uses_model_dir = any(
@@ -190,6 +198,7 @@ class Qwen35Engine(PostMoEngine):
             lora_path=lora_path,
             ndevice=ndevice,
             perf=tracker,
+            checkpoint_dir=checkpoint_dir,
         )
 
     def clear_session(self) -> None:
@@ -248,6 +257,27 @@ class Qwen35Engine(PostMoEngine):
                 enable_thinking=enable_thinking,
                 image_after=image_after,
             )
+            if self.checkpoint_writer is not None:
+                self.checkpoint_writer.write(
+                    PreprocessCheckpoint(
+                        request_id=request_id,
+                        raw_prompt=prompt,
+                        rendered_prompt=prepared.rendered_prompt,
+                        messages=prepared.messages,
+                        input_ids=prepared.input_ids,
+                        attention_mask=prepared.attention_mask,
+                        metadata={
+                            "tokenizer": None
+                            if self.process.tokenizer_path is None
+                            else str(self.process.tokenizer_path),
+                            "token_count": prepared.input_length,
+                            "system_prompt": system_prompt,
+                            "enable_thinking": enable_thinking,
+                            "image_after": image_after,
+                            "uses_vision": prepared.uses_vision,
+                        },
+                    )
+                )
             rope_delta = 0
             if prepared.uses_vision:
                 vision_output = self.module.run_vision(
@@ -263,6 +293,8 @@ class Qwen35Engine(PostMoEngine):
                     attention_mask=prepared.attention_mask,
                     vision_values=prepared.vision_values,
                     image_grid_thw=prepared.image_grid_thw,
+                    rendered_prompt=prepared.rendered_prompt,
+                    messages=prepared.messages,
                 )
             prefill_inputs = self.process.build_prefill_inputs(prepared)
             with self.perf.scope(_LLM_PREFILL_SCOPE):

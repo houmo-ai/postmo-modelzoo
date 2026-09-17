@@ -214,7 +214,7 @@ def get_args() -> argparse.ArgumentParser:
         "--seed",
         dest="seed",
         type=int,
-        default=None,
+        default=42,
         help="random sampling seed",
     )
     parser.add_argument(

@@ -36,6 +36,8 @@ sys.path.insert(0, str(MODEL_DIR))
 
 DEFAULT_MODEL_DIR = MODEL_DIR / "output" / os.environ.get("HOUMO_TARGET", "xh2")
 DEFAULT_IMAGE_PATH = IMODELZOO_ROOT / "data" / "pic" / "beach.jpeg"
+
+
 def _parse_bool(value: str | bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -100,13 +102,23 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-new-tokens", dest="max_new_tokens", type=int, default=1024, help="maximum generated tokens per request"
     )
-    parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True, help="use deterministic argmax instead of sampling")
-    parser.add_argument("--seed", dest="seed", type=int, default=None, help="random sampling seed")
+    parser.add_argument(
+        "--do-argmax",
+        dest="do_argmax",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="use deterministic argmax instead of sampling",
+    )
+    parser.add_argument("--seed", dest="seed", type=int, default=42, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
     parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
     parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="top-p filtering")
     parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0, help="presence penalty")
-    parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty")
+    parser.add_argument(
+        "--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty"
+    )
     parser.add_argument("--perf", dest="perf", type=bool, default=True, help="print PostMo performance summary")
     parser.add_argument(
         "--no-refresh",
@@ -127,8 +139,7 @@ def main() -> None:
     prompts = list(args.prompts or DEFAULT_PROMPTS[: args.request_count])
     if len(prompts) < args.request_count:
         prompts.extend(
-            DEFAULT_PROMPTS[index % len(DEFAULT_PROMPTS)]
-            for index in range(len(prompts), args.request_count)
+            DEFAULT_PROMPTS[index % len(DEFAULT_PROMPTS)] for index in range(len(prompts), args.request_count)
         )
     prompts = prompts[: args.request_count]
     from qwen35_multibatch_engine import Qwen35MultiBatchEngine

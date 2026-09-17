@@ -48,6 +48,8 @@ class Qwen35PreparedRequest:
     attention_mask: np.ndarray
     vision_values: Any | None = None
     image_grid_thw: Any | None = None
+    rendered_prompt: str = ""
+    messages: tuple[dict[str, Any], ...] = ()
 
     @property
     def input_length(self) -> int:
@@ -273,6 +275,8 @@ class Qwen35Process(PostMoProcessor):
             attention_mask=np.ascontiguousarray(logical_attention_mask),
             vision_values=vision_values,
             image_grid_thw=image_grid_thw,
+            rendered_prompt=text,
+            messages=tuple(messages),
         )
 
     def merge_vision(self, prepared: Qwen35PreparedRequest, vision_embeddings: Any) -> Qwen35PreparedRequest:
