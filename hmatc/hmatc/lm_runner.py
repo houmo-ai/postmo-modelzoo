@@ -25,6 +25,7 @@ import os
 import shutil
 import sys
 import yaml
+import psutil
 from dataclasses import dataclass
 from .utils import logger
 
@@ -177,7 +178,10 @@ BUILD_DEFAULTS = {
     "device_kernel_split": 1,
     "prefill_chunk_length": 256,
     "context_length": 2048,
+    # None means unset; resolve to half of physical CPU cores at compile time.
+    "parallel_jobs": None,
 }
+
 
 BUILD_COMPONENT_FIELDS = set(BUILD_DEFAULTS) | {"type", "enable_build"}
 BUILD_COMPONENT_TYPES = {"hmonnx", "prefill", "decode"}
@@ -195,6 +199,13 @@ BUILD_POSITIVE_INTEGER_FIELDS = {
     "device_kernel_split",
     "prefill_chunk_length",
 }
+
+
+def default_build_parallel_jobs():
+    physical_cores = psutil.cpu_count(logical=False)
+    if physical_cores is None or physical_cores < 1:
+        physical_cores = 1
+    return max(1, physical_cores // 2)
 
 
 class XH2LmRunner(object):
@@ -231,9 +242,7 @@ class XH2LmRunner(object):
 
         quant_input_dir = os.environ.get("HMATC_QUANT_INPUT_DIR")
         self.model_dir = quant_input_dir or self.model_cfg.get("model_dir")
-        self.model_type = (
-            None if quant_input_dir else self.model_cfg.get("model_type")
-        )
+        self.model_type = None if quant_input_dir else self.model_cfg.get("model_type")
         self.quant_cfg = cfg.get("quant")
         self.build_cfg = cfg.get("build")
         self.build_components_cfg = {}
@@ -958,6 +967,8 @@ class XH2LmRunner(object):
                 resolved[field] = self.build_cfg[field]
             if field in component_cfg:
                 resolved[field] = component_cfg[field]
+        if resolved["parallel_jobs"] is None:
+            resolved["parallel_jobs"] = default_build_parallel_jobs()
         explicit_type = component_cfg.get("type")
         if explicit_type is None:
             if inferred_type is None:
@@ -1046,6 +1057,14 @@ class XH2LmRunner(object):
                     f"build component {component_name!r} field context_length "
                     "must be null or a positive integer"
                 )
+        parallel_jobs = config["parallel_jobs"]
+        if parallel_jobs is not None and (
+            type(parallel_jobs) is not int or parallel_jobs <= 0
+        ):
+            logger.fatal(
+                f"build component {component_name!r} field parallel_jobs "
+                "must be null or a positive integer"
+            )
         if config["ndevice"] not in (1, 2, 4):
             logger.fatal(
                 f"build component {component_name!r} ndevice must be " "one of: 1, 2, 4"
@@ -1165,6 +1184,7 @@ class XH2LmRunner(object):
                     "flash_attn": config["flash_attention"],
                 }
             )
+        build_kwargs["parallel_jobs"] = config["parallel_jobs"]
         return build_kwargs
 
     @staticmethod
@@ -1186,6 +1206,7 @@ class XH2LmRunner(object):
             "cpp_backend": config["cpp_backend"],
             "batch": config["batch"],
             "device_kernel_split": config["device_kernel_split"],
+            "parallel_jobs": config["parallel_jobs"],
         }
         if config["type"] in ("prefill", "decode"):
             effective.update(

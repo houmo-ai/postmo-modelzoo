@@ -195,6 +195,7 @@ build:
   device_kernel_split: 1  # 可选，默认1
   prefill_chunk_length: 320  # 可选，默认256；仅对prefill生效，具体取值约束由编译器校验
   context_length: null  # 可选，默认2048；仅对prefill和decode生效；null表示不修改原图context length
+  parallel_jobs: 4  # 可选，默认CPU物理核心数的一半；可在组件级覆盖
 
   # HMATC会扫描hmquant/下包含HMONNX的直接子目录，默认编译所有发现的组件
   # components只配置需要局部覆盖或跳过编译的组件；组件名必须与hmquant/的直接子目录名一致
