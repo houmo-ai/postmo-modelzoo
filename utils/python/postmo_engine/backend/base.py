@@ -283,6 +283,10 @@ class PostMoBackend(ABC):
         cloned = self._clone_tensor(raw_tensor)
         return self._wrap_tensor(cloned, name=self.tensor_info(tensor).name)
 
+    def tensor_to_host(self, tensor: Any) -> Any:
+        """Synchronously copy one Runtime tensor into independent Host data."""
+        return self._tensor_to_host(self._unwrap_tensor(tensor))
+
     @staticmethod
     def _normalize_integer_sequence(values: Sequence[int], *, name: str) -> tuple[int, ...]:
         try:
@@ -462,6 +466,10 @@ class PostMoBackend(ABC):
     @abstractmethod
     def _clone_tensor(self, tensor: Any) -> Any:
         """Allocate an independent Runtime tensor with copied data."""
+
+    def _tensor_to_host(self, tensor: Any) -> Any:
+        """Copy a Runtime tensor to Host without assigning model semantics."""
+        raise NotImplementedError("tensor-to-host copy is not supported by this backend")
 
     def _copy_tensor_roi(
         self,

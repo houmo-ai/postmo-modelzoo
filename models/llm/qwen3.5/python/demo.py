@@ -301,7 +301,7 @@ def get_args() -> argparse.ArgumentParser:
         dest="checkpoint_preprocess_dir",
         type=str,
         default=None,
-        help="export the rendered prompt and tokenizer outputs under this directory",
+        help="export request, preprocess, and Prefill Runtime data under this directory",
     )
     return parser
 

@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from postmo_engine.backend import PostMoBackend, TcimBackend
-from postmo_engine.checkpoint import PreprocessCheckpoint, PreprocessCheckpointWriter
+from postmo_engine.checkpoint import PrefillDumpWriter
 from postmo_engine.core import (
     EngineRequest,
     OutputChunk,
@@ -44,6 +44,30 @@ _LLM_E2E_SCOPE = "llm.e2e"
 _LLM_TTFT_SCOPE = "llm.ttft"
 _LLM_PREFILL_SCOPE = "llm.prefill"
 _LLM_DECODE_SCOPE = "llm.decode"
+
+
+def _local_dump_images(images: tuple[object, ...]) -> tuple[Path, ...]:
+    paths = []
+    for image in images:
+        if not isinstance(image, (str, Path)):
+            raise TypeError(
+                "Qwen3.5 Prefill dump only supports local image paths; "
+                f"got {type(image).__name__}"
+            )
+        value = str(image)
+        if value.startswith("file://"):
+            value = value[7:]
+        elif "://" in value:
+            raise ValueError(
+                "Qwen3.5 Prefill dump only supports local image paths; "
+                f"got URI {value!r}"
+            )
+        path = Path(value).expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"dump image does not exist: {path}")
+        paths.append(path)
+    return tuple(paths)
+
 
 class Qwen35Engine(PostMoEngine):
     """Orchestrate one Qwen3.5 text request without owning Runtime tensors."""
@@ -84,7 +108,7 @@ class Qwen35Engine(PostMoEngine):
         self.checkpoint_writer = (
             None
             if checkpoint_dir is None
-            else PreprocessCheckpointWriter(checkpoint_dir)
+            else PrefillDumpWriter(checkpoint_dir)
         )
 
     @classmethod
@@ -244,11 +268,21 @@ class Qwen35Engine(PostMoEngine):
         ttft_open = True
         e2e_open = True
         completed = False
+        dump_session = None
         sampling = SamplingContext.create(self.sampling_params)
 
         try:
             if not keep_history:
                 self.clear_session()
+            if self.checkpoint_writer is not None:
+                dump_session = self.checkpoint_writer.begin(request_id)
+                dump_session.write_request(
+                    prompt=prompt,
+                    system_prompt=system_prompt,
+                    images=_local_dump_images(tuple(images)),
+                    enable_thinking=enable_thinking,
+                    image_after=image_after,
+                )
             prepared = self.process.preprocess(
                 prompt,
                 images=images,
@@ -257,26 +291,13 @@ class Qwen35Engine(PostMoEngine):
                 enable_thinking=enable_thinking,
                 image_after=image_after,
             )
-            if self.checkpoint_writer is not None:
-                self.checkpoint_writer.write(
-                    PreprocessCheckpoint(
-                        request_id=request_id,
-                        raw_prompt=prompt,
-                        rendered_prompt=prepared.rendered_prompt,
-                        messages=prepared.messages,
-                        input_ids=prepared.input_ids,
-                        attention_mask=prepared.attention_mask,
-                        metadata={
-                            "tokenizer": None
-                            if self.process.tokenizer_path is None
-                            else str(self.process.tokenizer_path),
-                            "token_count": prepared.input_length,
-                            "system_prompt": system_prompt,
-                            "enable_thinking": enable_thinking,
-                            "image_after": image_after,
-                            "uses_vision": prepared.uses_vision,
-                        },
-                    )
+            if dump_session is not None:
+                dump_session.write_rendered_prompt(prepared.rendered_prompt)
+                dump_session.write_input_ids(
+                    prepared.input_ids,
+                    tokenizer=None
+                    if self.process.tokenizer_path is None
+                    else str(self.process.tokenizer_path),
                 )
             rope_delta = 0
             if prepared.uses_vision:
@@ -298,7 +319,16 @@ class Qwen35Engine(PostMoEngine):
                 )
             prefill_inputs = self.process.build_prefill_inputs(prepared)
             with self.perf.scope(_LLM_PREFILL_SCOPE):
-                prefill_outputs = self.module.prefill(prefill_inputs)
+                if dump_session is None:
+                    prefill_outputs = self.module.prefill(prefill_inputs)
+                else:
+                    prefill_outputs = self.module.prefill(
+                        prefill_inputs,
+                        dump_session=dump_session,
+                    )
+            if dump_session is not None:
+                dump_session.complete()
+                dump_session = None
             token = self.process.sample_prefill_outputs(
                 prefill_outputs,
                 sampling,
@@ -412,6 +442,8 @@ class Qwen35Engine(PostMoEngine):
                 stop_reason=stop_reason,
             )
         finally:
+            if dump_session is not None:
+                dump_session.abort()
             if ttft_open:
                 self.perf.end(_LLM_TTFT_SCOPE)
             if e2e_open:

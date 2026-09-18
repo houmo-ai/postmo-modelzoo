@@ -130,6 +130,9 @@ class RuntimeBackend(PostMoBackend):
             return tensor.clone(True)
         return np.array(self._to_host(tensor), copy=True)
 
+    def _tensor_to_host(self, tensor: Any) -> np.ndarray:
+        return self._to_host(tensor, copy=True)
+
     def _copy_tensor_roi(
         self,
         source: Any,

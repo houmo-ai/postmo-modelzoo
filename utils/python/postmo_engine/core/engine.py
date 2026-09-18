@@ -27,7 +27,12 @@ from .types import EngineRequest, OutputChunk
 
 
 class PostMoEngine(ABC):
-    """Own request orchestration, stopping, sampling, and streaming."""
+    """Own request orchestration, sampling state, stopping, and streaming.
+
+    An Engine owns per-request sampling state and orchestration. Model-specific
+    output normalization and invocation of a stateless sampler belong to the
+    Processor.
+    """
 
     @abstractmethod
     def generate(self, request: EngineRequest) -> Iterator[OutputChunk]:

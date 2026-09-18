@@ -2,7 +2,8 @@
 
 ## Current Status
 
-This package provides PostMo core contracts, Backend, Perf, and Sampling.
+This package provides PostMo core contracts, Backend, Perf, Sampling, and
+checkpoint primitives.
 Model-specific Engine, Process, and Module implementations live in the
 corresponding model directory. Do not reintroduce public `engine/`,
 `process/`, `module/`, or `examples/` implementations here.
@@ -11,15 +12,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Workspace
 
-This directory is a **standalone working copy** of `postmo_engine`. It is not the original tree under `imodelzoo`. Do not modify `/hmdd/imodelzoo` (or any other source checkout) from this workspace.
+This directory is the shared `postmo_engine` package under
+`imodelzoo/utils/python/`. Model-specific implementations and demos live under
+their corresponding `models/` directories.
 
 Imports assume the package name `postmo_engine`. Run tools with the **parent** of this directory on `PYTHONPATH`:
 
 ```bash
-export PYTHONPATH=/hmdd/lyz_codes/codes_tmp
+export PYTHONPATH=/hmdd/imodelzoo/utils/python
 ```
 
-There is no `pyproject.toml`, `setup.py`, or `requirements.txt` in this copy. Runtime/tests that are present need Python 3.10+ style typing, `pytest`, `numpy`, and `loguru`. YAML export (`perf.dumper`) additionally needs `PyYAML`. `TcimBackend` imports `tcim_lite` only when constructed without an injected `runtime`.
+Use the repository environment and dependency setup rather than treating this
+directory as a standalone package. `TcimBackend` imports `tcim_lite` only when
+constructed without an injected `runtime`.
 
 ## What exists
 
@@ -30,29 +35,25 @@ Implemented today:
   the injectable HMONNX Runtime adapter
 - `perf/` — Houmo-style free-path tracker, report formatter, and PostMo YAML dumper
 - `sampling/` — greedy sampling primitives
+- `checkpoint/` — model-independent preprocess checkpoint types and atomic writer
+
+Model-local implementations currently include Qwen3.5 text/VLM variants,
+Pipeline, MultiBatch, MTP, and Qwen3-ASR/ForceAligner. Their capabilities are
+not implied by the minimal contracts in this package.
 
 Do not create empty VLM/ASR/TTS/LALM layers or a product `FakeBackend` in this package.
 
-Authoritative docs:
-
-- `DESIGN.md` — target layering and historical product scope
-- `DESIGN_REVISION.md` — semantic corrections before implementation
-- `FIRST_VERSION_PLAN.md` — phased v1 plan and suggested tree
-- `PERF_PLAN.md` — perf scope and timing boundaries
-- `docs/postmo_engine设计doc.md` + `docs/*.mmd` — earlier product-level design (mentions HMM/HMONNX/ONNX). **v1 does not implement those backends.**
-- `docs/QWEN35_TEXT_PLAN.md` — current Qwen3.5 Text-only implementation plan and file naming
-
 ## Architecture
 
-Target call chain (not implemented yet beyond the Backend endpoint):
+Implemented call chain:
 
 ```text
 PostMoEngine  ->  Processor  ->  PostMoModule  ->  PostMoBackend  ->  TCIM Lite
 ```
 
-Layer rules that later code must keep:
+Layer rules that implementations must keep:
 
-- **Engine**: e2e orchestration, sampling timing/context, decode outer loop, stop reasons, streaming. Must not see Prefill chunks, logits layout, TCIM models, or tensors.
+- **Engine**: e2e orchestration, request-level `SamplingContext`, sampling orchestration, decode outer loop, stop reasons, and streaming. Must not see Prefill chunks, logits layout, TCIM models, or tensors.
 - **Processor**: preprocess / construct model inputs / normalize outputs / invoke the stateless Sampler / parse outputs. Must not own real cache length, generated-token history, RNG, or mutable request sampling state.
 - **Module**: chunked prefill inner loop, single-step decode, device state. **Only Module may write `context_length`.**
 - **Backend**: load / bind / run+sync / read. Must not know Token, EOS, sampling, Prefill/Decode, or `context_length`.
@@ -92,7 +93,10 @@ Perf currently has one free-path collector and a report model:
 
 Backend runtime scopes are `llm.<role>.load_model`, `set_input`, `run`, and `get_output`. Device bind/D2D/ROI/clone/zero and CPU pre/postprocess are not auto-timed. Business-level timings use arbitrary valid paths such as `engine.request.e2e`.
 
-Engine-level timings (`engine.e2e`, TTFT, …) can use `PerfTracker.scope|start|end` and are exported by the Dumper as custom timings; no Engine currently produces them. Perf reports retain arbitrary scopes and may derive metrics such as TTFT/TPOT/tokens-per-sec according to the Houmo rules.
+Model-local Engines record business-level scopes such as `llm.e2e`,
+`llm.ttft`, and `llm_mtp.e2e`. These are exported by the Dumper as custom
+timings. Perf reports retain arbitrary scopes and may derive metrics such as
+TTFT/TPOT/tokens-per-sec according to the Houmo rules.
 
 `dump_yaml` / `dumps_yaml` write schema_version 1, `time_unit: ms`, via PyYAML; file write is atomic (`os.replace` / `os.link`).
 

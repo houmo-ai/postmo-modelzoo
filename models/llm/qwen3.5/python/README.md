@@ -127,13 +127,13 @@ python3 demo.py --it true --history true
 - `--it`：启用交互模式。
 - `--history`：交互模式下保留后续轮次的会话历史。
 - `--perf`：是否输出性能报告，默认开启。
-- `--checkpoint-preprocess-dir`：将每次请求的完整 Prompt 和 Tokenizer 结果导出到指定目录。默认关闭。
+- `--checkpoint-preprocess-dir`：将每次请求的原始输入、Prompt、Tokenizer `input_ids` 和 Prefill Runtime 输入输出导出到指定目录。默认关闭。
 - `--temperature`、`--topk`、`--topp`：确定性 sampling 的 logits 处理参数，最终仍使用 argmax 选取 token。
 - `--presence-penalty`、`--repetition-penalty`：生成 token 的惩罚参数。
 
-### 3.4 Prompt 和 Tokenizer 数据导出
+### 3.4 Prompt、Tokenizer 和 Prefill 数据导出
 
-普通 `demo.py` 可以在正常生成过程中导出 Chat Template 后的完整 Prompt 和 Tokenizer 结果：
+普通 `demo.py` 可以在正常生成过程中导出原始请求、Chat Template 结果、Tokenizer `input_ids` 和 Prefill Runtime 输入输出：
 
 ```bash
 python3 demo.py \
@@ -145,13 +145,16 @@ python3 demo.py \
 
 每次请求保存到 `<checkpoint-preprocess-dir>/<request-id>/`，包含：
 
-- `prompt.txt`：实际送入 Tokenizer 的完整 Prompt。
-- `request.json`：原始 Prompt 和结构化 messages。
-- `tokenizer/input_ids.npy`：Token IDs，保留原始 Shape 和 DType。
-- `tokenizer/attention_mask.npy`：模型使用的 Attention Mask。
-- `tokenizer/metadata.json` 和 `manifest.json`：Tokenizer、Token 数及文件元数据。
+- `manifest.yaml`：请求级 Dump 索引和 Chunk 数量。
+- `request/prompt_raw.txt`、`request/request.yaml` 和 `request/images/`：原始文字、请求配置和按原始字节复制的图片。
+- `preprocess/prompt_rendered.txt`：实际送入 Tokenizer 的完整 Prompt。
+- `preprocess/input_ids.npy` 和 `preprocess/metadata.yaml`：Token IDs 及其 Shape、DType 和摘要。
+- `prefill/chunk_<index>/inputs/`：对应 Chunk 的 Runtime 输入；非最后 Chunk 排除 KV、Conv 和 Recurrent State 输入，最后 Chunk 保存全部输入。
+- 最后一个 `prefill/chunk_<index>/outputs/`：所有 Prefill Runtime 输出。
 
-导出功能只接入普通 `demo.py`，不适用于 MTP、Prefix Caching、MultiBatch 或 Pipeline。当前版本不导出模型输入输出、Cache 或最终结果，也不提供 Replay。目标请求目录已存在时程序会明确失败，不覆盖已有数据。
+结构化元数据使用 YAML，Tensor 每个端口保存为独立 NPY。导出功能只接入普通 `demo.py`，不适用于 MTP、Prefix Caching、MultiBatch 或 Pipeline，也不提供 Replay。目标请求目录已存在时程序会明确失败，不覆盖已有数据。未启用导出时不会增加 Tensor D2H 或文件 I/O。
+
+第一版导出仅支持本地图片路径（包括 `file://` URI），不支持 HTTP/HTTPS URL 或 PIL Image 等内存图片对象；未启用导出时不改变视觉处理链原有的输入能力。
 
 ## 4 MTP 推测生成示例
 

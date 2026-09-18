@@ -16,7 +16,9 @@
 
 """Checkpoint serialization helpers."""
 
-from .types import PreprocessCheckpoint
-from .writer import PreprocessCheckpointWriter
+from .writer import PrefillDumpSession, PrefillDumpWriter
 
-__all__ = ["PreprocessCheckpoint", "PreprocessCheckpointWriter"]
+__all__ = [
+    "PrefillDumpSession",
+    "PrefillDumpWriter",
+]

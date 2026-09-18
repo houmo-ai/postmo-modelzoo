@@ -67,9 +67,7 @@ def _merge_major(tensor: torch.Tensor, t: int, h: int, w: int) -> torch.Tensor:
     tensor = tensor.unsqueeze(-3).expand(*leading_shape, t, h, w)
     tensor = tensor.reshape(*leading_shape, t, h // 2, 2, w // 2, 2)
     base = len(leading_shape)
-    return tensor.permute(
-        *range(base), base, base + 1, base + 3, base + 2, base + 4
-    ).flatten(len(leading_shape))
+    return tensor.permute(*range(base), base, base + 1, base + 3, base + 2, base + 4).flatten(len(leading_shape))
 
 
 def _build_vision_inputs(
@@ -102,18 +100,22 @@ def _build_vision_inputs(
     h_ceil = (h_floor + 1).clamp(max=side - 1)
     w_ceil = (w_floor + 1).clamp(max=side - 1)
     dh, dw = h_coords - h_floor, w_coords - w_floor
-    ids = torch.stack((
-        h_floor[:, None] * side + w_floor[None, :],
-        h_floor[:, None] * side + w_ceil[None, :],
-        h_ceil[:, None] * side + w_floor[None, :],
-        h_ceil[:, None] * side + w_ceil[None, :],
-    ))
-    weights = torch.stack((
-        (1 - dh)[:, None] * (1 - dw)[None, :],
-        (1 - dh)[:, None] * dw[None, :],
-        dh[:, None] * (1 - dw)[None, :],
-        dh[:, None] * dw[None, :],
-    ))
+    ids = torch.stack(
+        (
+            h_floor[:, None] * side + w_floor[None, :],
+            h_floor[:, None] * side + w_ceil[None, :],
+            h_ceil[:, None] * side + w_floor[None, :],
+            h_ceil[:, None] * side + w_ceil[None, :],
+        )
+    )
+    weights = torch.stack(
+        (
+            (1 - dh)[:, None] * (1 - dw)[None, :],
+            (1 - dh)[:, None] * dw[None, :],
+            dh[:, None] * (1 - dw)[None, :],
+            dh[:, None] * dw[None, :],
+        )
+    )
     ids = _merge_major(ids, t, h, w).reshape(4, -1)
     weights = _merge_major(weights, t, h, w).reshape(4, -1)
     position_ids = torch.zeros((4, capacity), dtype=torch.int64)
@@ -263,9 +265,7 @@ class Qwen35Module(PostMoModule):
         grids = torch.as_tensor(image_grid_thw).reshape(-1, 3)
         if pixels.ndim == 3 and pixels.shape[0] == 1:
             pixels = pixels.squeeze(0)
-        if pixels.ndim != 2 or int(pixels.shape[0]) != sum(
-            int(torch.prod(grid).item()) for grid in grids
-        ):
+        if pixels.ndim != 2 or int(pixels.shape[0]) != sum(int(torch.prod(grid).item()) for grid in grids):
             raise ValueError("pixel_values and image_grid_thw are inconsistent")
         outputs = []
         offset = 0
@@ -371,14 +371,9 @@ class Qwen35Module(PostMoModule):
         Only local recurrent/conv state is copied here.
         """
         caches = {}
-        names = (
-            self.prefill_signature.conv_inputs
-            + self.prefill_signature.recurrent_inputs
-        )
+        names = self.prefill_signature.conv_inputs + self.prefill_signature.recurrent_inputs
         for name in names:
-            caches[name] = self.backend.clone_tensor(
-                self.backend.get_device_input(self.prefill_model, name)
-            )
+            caches[name] = self.backend.clone_tensor(self.backend.get_device_input(self.prefill_model, name))
         return {
             "context_length": self.context_length if context_length is None else context_length,
             "caches": caches,
@@ -441,6 +436,7 @@ class Qwen35Module(PostMoModule):
         *,
         progress_callback=None,
         snapshot_callback=None,
+        dump_session=None,
     ) -> PrefillOutputs:
         if not isinstance(inputs, PrefillInputs):
             raise TypeError("inputs must be PrefillInputs")
@@ -473,9 +469,13 @@ class Qwen35Module(PostMoModule):
         logits = None
         try:
             chunk_count = (input_length + self.prefill_length - 1) // self.prefill_length
-            for chunk_index, start in enumerate(
-                range(0, input_length, self.prefill_length), start=1
-            ):
+            state_input_names = set(
+                self.prefill_signature.kv_inputs
+                + self.prefill_signature.conv_inputs
+                + self.prefill_signature.recurrent_inputs
+            )
+            for chunk_index, start in enumerate(range(0, input_length, self.prefill_length)):
+                is_final = chunk_index == chunk_count - 1
                 current_length = min(self.prefill_length, input_length - start)
                 chunk_embeddings = embeddings[:, start : start + current_length]
                 if inputs.positions is None:
@@ -485,10 +485,7 @@ class Qwen35Module(PostMoModule):
                         dtype=self.prefill_signature.time_positions.dtype,
                     )
                 else:
-                    chunk_positions = (
-                        positions[..., start : start + current_length]
-                        + self.context_length
-                    )
+                    chunk_positions = positions[..., start : start + current_length] + self.context_length
                 chunk_mask = attention_mask[:, start : start + current_length]
                 values = self._chunk_values(
                     self.prefill_signature,
@@ -499,11 +496,27 @@ class Qwen35Module(PostMoModule):
                     current_length=current_length,
                 )
                 self._set_named_inputs(self.prefill_model, values)
+                if dump_session is not None:
+                    input_names = self.backend.input_names(self.prefill_model)
+                    if not is_final:
+                        input_names = tuple(name for name in input_names if name not in state_input_names)
+                    dump_session.write_prefill_inputs(
+                        chunk_index,
+                        {
+                            name: self.backend.tensor_to_host(self.backend.get_device_input(self.prefill_model, name))
+                            for name in input_names
+                        },
+                        is_final=is_final,
+                    )
                 self.backend.run(self.prefill_model)
-                logits = self.backend.get_output(
-                    self.prefill_model,
-                    self.prefill_signature.logits.name,
-                )
+                if is_final:
+                    outputs = {
+                        name: self.backend.get_output(self.prefill_model, name)
+                        for name in self.backend.output_names(self.prefill_model)
+                    }
+                    logits = outputs[self.prefill_signature.logits.name]
+                    if dump_session is not None:
+                        dump_session.write_prefill_outputs(chunk_index, outputs)
                 if snapshot_callback is not None:
                     committed_length = self.context_length + start + current_length
                     snapshot_callback(
@@ -511,7 +524,7 @@ class Qwen35Module(PostMoModule):
                         self.snapshot_prefix_state(committed_length),
                     )
                 if progress_callback is not None:
-                    progress_callback(chunk_index, chunk_count)
+                    progress_callback(chunk_index + 1, chunk_count)
             self.session_state.context_length += input_length
             self._mark_valid()
         except Exception:
