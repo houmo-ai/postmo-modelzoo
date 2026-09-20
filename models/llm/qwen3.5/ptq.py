@@ -117,13 +117,20 @@ def parse_args() -> argparse.Namespace:
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
 
     args.model_dir = os.path.abspath(first_not_none(args.model_dir, get_default_model_dir(model_config)))
+    args.lora_mtp_config_path = None
     if args.quant_config_path is None:
         workflow_config = model_config.get("workflow_config", "")
-        if args.lora and workflow_config:
+        configs_merak_dir = find_configs_merak_dir()
+        if args.mtp and args.lora and workflow_config:
+            args.lora_mtp_config_path = os.path.join(
+                configs_merak_dir, workflow_config.removesuffix("_full.yaml") + "_lora.yaml"
+            )
+            workflow_config = workflow_config.removesuffix(".yaml") + "_mtp.yaml"
+        elif args.lora and workflow_config:
             workflow_config = workflow_config.removesuffix("_full.yaml") + "_lora.yaml"
         elif args.mtp and workflow_config:
             workflow_config = workflow_config.removesuffix(".yaml") + "_mtp.yaml"
-        args.quant_config_path = os.path.join(find_configs_merak_dir(), workflow_config)
+        args.quant_config_path = os.path.join(configs_merak_dir, workflow_config)
     if not os.path.isfile(args.quant_config_path):
         raise FileNotFoundError(f"Workflow config not found: {args.quant_config_path}")
 
@@ -137,10 +144,25 @@ def main() -> None:
     # 初始化工作流
     from xhmodel_merak.xh_llm.workflows import AutoLLMWorkflow
 
+    lora_mtp_config = None
+    if args.lora_mtp_config_path is not None:
+        from xhmodel_merak.xh_llm.workflows.config import WorkflowConfig
+
+        lora_workflow_config = WorkflowConfig.from_file(args.lora_mtp_config_path)
+        lora_mtp_config = lora_workflow_config.export["model"].get("lora")
+        if not isinstance(lora_mtp_config, dict) or not lora_mtp_config:
+            raise ValueError(f"Missing non-empty export.model.lora in {args.lora_mtp_config_path}")
+
     workflow = AutoLLMWorkflow.from_config(
         model_dir=args.model_dir,
         config_path=args.quant_config_path,
     )
+    if lora_mtp_config is not None:
+        import yaml
+
+        workflow.workflow_config.export["model"]["lora"] = lora_mtp_config
+        print("Merged MTP + LoRA workflow config (in memory):")
+        print(yaml.safe_dump(workflow.workflow_config.data, allow_unicode=True, sort_keys=False))
 
     # quant
     quant_output_dir = f"{args.work_dir}/qwen3.5_quant"

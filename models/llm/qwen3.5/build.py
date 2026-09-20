@@ -267,8 +267,12 @@ def discover_lora_model_dirs(model_dir: str) -> ModelDirs:
         )
     lora_dir = lora_dirs[0]
     decode_dirs = sorted(
-        os.path.abspath(path) for path in glob.glob(os.path.join(lora_dir, DECODE_DIR_PATTERN)) if os.path.isdir(path)
+        os.path.abspath(path)
+        for path in glob.glob(os.path.join(lora_dir, DECODE_DIR_PATTERN))
+        if os.path.isdir(path) and not any(key in os.path.basename(path) for key in ["mtp", "draft"])
     )
+    if not decode_dirs:
+        raise FileNotFoundError(f'No non-MTP subdirectory containing "decode" found under: {lora_dir}')
     visual_dirs = discover_visual_dirs(model_dir)
     return ModelDirs(
         prefill=os.path.abspath(os.path.join(lora_dir, "prefill")),
@@ -458,7 +462,7 @@ if __name__ == "__main__":
             current_model_dirs = (
                 discover_lora_model_dirs(model_dir)
                 if args.lora
-                else discover_model_dirs(model_dir, include_mtp=args.mtp)
+                else discover_model_dirs(model_dir, include_mtp=False)
             )
             build_tasks = []
 
@@ -492,21 +496,26 @@ if __name__ == "__main__":
             if args.lora:
                 enable_lora_build_params(build_tasks)
 
-            if args.mtp and not args.lora:
-                append_mtp_build_tasks(
-                    build_tasks,
-                    current_model_dirs,
-                    model_name,
-                    model_size,
-                    llm_flash_attention,
-                    ndevice,
-                    args.context_length,
-                )
-
             for build_kwargs in build_tasks:
                 print(f'\n===> {build_kwargs["hmm_name"]} build start...')
                 Xh2Exec.build_from_hmonnx(output=output_dir, ncore=ncore, parallel_jobs=j, **build_kwargs)
             return current_model_dirs
+
+        def run_mtp_build() -> None:
+            draft_model_dirs = discover_model_dirs(model_dir, include_mtp=True)
+            draft_tasks = []
+            append_mtp_build_tasks(
+                draft_tasks,
+                draft_model_dirs,
+                model_name,
+                model_size,
+                llm_flash_attention,
+                ndevice,
+                args.context_length,
+            )
+            for build_kwargs in draft_tasks:
+                print(f'\n===> {build_kwargs["hmm_name"]} build start...')
+                Xh2Exec.build_from_hmonnx(output=output_dir, ncore=ncore, parallel_jobs=j, **build_kwargs)
 
         build_visual()
 
@@ -523,6 +532,9 @@ if __name__ == "__main__":
             )
         else:
             model_dirs = run_build()
+
+        if args.mtp:
+            run_mtp_build()
 
     if args.stage == "test" or args.stage == "all":
         if model_dirs is None:

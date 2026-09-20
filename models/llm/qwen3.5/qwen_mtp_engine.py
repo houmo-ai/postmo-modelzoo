@@ -47,6 +47,7 @@ class Qwen36MtpEngine:
         embedding_path,
         tokenizer_path,
         *,
+        lora_path=None,
         ndevice: int = 1,
         batch: int = 1,
         sampling_params: SamplingParams | None = None,
@@ -68,6 +69,7 @@ class Qwen36MtpEngine:
             ndevice=ndevice,
             perf=self.perf,
             debug=debug,
+            lora_path=lora_path,
         )
         self.process = QwenMtpProcess(tokenizer_path, embedding_path, self.module.embedding_size, perf=self.perf)
         self.state = QwenMtpGenerationState(

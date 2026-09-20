@@ -22,6 +22,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import logging
 import os
 import sys
 from pathlib import Path
@@ -34,6 +35,9 @@ sys.path.insert(0, str(MODEL_DIR))
 sys.path.insert(0, str(ENGINE_SRC))
 
 from postmo_engine.sampling import SamplingParams
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET", "xh2")
 DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
@@ -52,6 +56,9 @@ class HmQwen36Mtp:
         decode_verify_path,
         embedding_path,
         tokenizer_path,
+        lora: bool = False,
+        model_name: str | None = None,
+        model_size: str | None = None,
         ndevice: int = 1,
         batch: int = 1,
         sampling_params: SamplingParams | None = None,
@@ -60,6 +67,11 @@ class HmQwen36Mtp:
     ):
         from qwen_mtp_engine import Qwen36MtpEngine
 
+        lora_path = None
+        if lora:
+            lora_path = self._discover_lora_path(model_name, model_size)
+            if lora_path is None:
+                logger.warning("LoRA mode requested, but no LoRA input directory was found")
         self.engine = Qwen36MtpEngine(
             prefill_path,
             prefill_mtp_path,
@@ -67,12 +79,32 @@ class HmQwen36Mtp:
             decode_verify_path,
             embedding_path,
             tokenizer_path,
+            lora_path=lora_path,
             ndevice=ndevice,
             batch=batch,
             sampling_params=sampling_params,
             perf=perf,
             debug=debug,
         )
+
+    @staticmethod
+    def _discover_lora_path(model_name: str | None, model_size: str | None) -> Path | None:
+        if model_name is None or model_size is None:
+            return None
+        model_prefix = f"{model_name}-{model_size}"
+        candidates = sorted(
+            path for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_*_prefill_lora_input") if path.is_dir()
+        )
+        if not candidates:
+            candidates = sorted(
+                path for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_prefill_lora_input") if path.is_dir()
+            )
+        logger.info("Found %d LoRA input directories for %s", len(candidates), model_prefix)
+        if not candidates:
+            return None
+        lora_path = candidates[0].resolve()
+        logger.info("Selected LoRA input directory: %s", lora_path)
+        return lora_path
 
     def generate(
         self,
@@ -88,6 +120,39 @@ class HmQwen36Mtp:
 
     def print_perf(self) -> None:
         self.engine.perf.print_summary()
+
+
+def _read_question():
+    try:
+        return input("Input your instruction here: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+
+
+def _switch_lora(model: HmQwen36Mtp) -> None:
+    if not model.engine.module.lora_input_names:
+        logger.warning("This model does not support LoRA import")
+        return
+    while True:
+        try:
+            lora_path = input("Please input LoRA path (or 'base'): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if not lora_path:
+            return
+        if lora_path.lower() == "base":
+            model.engine.module.reset_lora(None)
+            logger.info("Successfully switched LoRA: base")
+            return
+        lora_path = Path(lora_path).expanduser().resolve()
+        if not lora_path.is_dir():
+            logger.warning("LoRA path does not exist, please input again: %s", lora_path)
+            continue
+        model.engine.module.reset_lora(lora_path)
+        logger.info("Successfully switched LoRA: %s", lora_path)
+        return
 
 
 def _parse_bool(value: str | bool) -> bool:
@@ -181,6 +246,13 @@ def get_args() -> argparse.ArgumentParser:
         help="path to the tokenizer configuration",
     )
     parser.add_argument(
+        "--lora",
+        dest="lora",
+        action="store_true",
+        default=False,
+        help="enable LoRA mode and auto-discover LoRA weights",
+    )
+    parser.add_argument(
         "--ndevice",
         dest="ndevice",
         type=int,
@@ -207,8 +279,8 @@ def get_args() -> argparse.ArgumentParser:
         type=_parse_bool,
         default=False,
         nargs="?",
-        const=True,
-        help="use deterministic argmax instead of speculative sampling",
+        const=False,
+        help="use deterministic argmax instead of speculative sampling (default: true)",
     )
     parser.add_argument(
         "--seed",
@@ -272,6 +344,14 @@ def get_args() -> argparse.ArgumentParser:
         nargs="?",
         const=True,
     )
+    parser.add_argument(
+        "--it",
+        type=_parse_bool,
+        default=False,
+        help="enable interactive mode",
+        nargs="?",
+        const=True,
+    )
     return parser
 
 
@@ -323,6 +403,31 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
     return args
 
 
+def _run_once(model: HmQwen36Mtp, args: argparse.Namespace, question: str) -> None:
+    print(f"\033[1;95m\nQ: {question}\nA: ", end="", flush=True)
+    for chunk in model.generate(
+        question,
+        max_new_tokens=args.max_new_tokens,
+        keep_history=False,
+        system_prompt=args.system_prompt,
+    ):
+        print(f"\033[1;95m{chunk}", end="", flush=True)
+    print()
+    if args.perf:
+        model.print_perf()
+
+
+def _run_interactive(model: HmQwen36Mtp, args: argparse.Namespace) -> None:
+    while True:
+        question = _read_question()
+        if question is None or question.lower() in {"", "stop", "exit", "quit"}:
+            break
+        if question.lower() == "switch lora":
+            _switch_lora(model)
+            continue
+        _run_once(model, args, question)
+
+
 def main():
     args = _resolve_args(get_args().parse_args())
     sampling = SamplingParams(
@@ -341,6 +446,9 @@ def main():
         decode_verify_path=args.decode_verify_path,
         embedding_path=args.embedding_path,
         tokenizer_path=args.tokenizer_dir,
+        lora=args.lora,
+        model_name=args.model_name,
+        model_size=args.model_size,
         ndevice=args.ndevice,
         batch=args.batch,
         sampling_params=sampling,
@@ -348,17 +456,10 @@ def main():
         debug=args.debug,
     )
 
-    print(f"\033[1;95m\nQ: {args.question}\nA: ", end="", flush=True)
-    for chunk in model.generate(
-        args.question,
-        max_new_tokens=args.max_new_tokens,
-        keep_history=False,
-        system_prompt=args.system_prompt,
-    ):
-        print(f"\033[1;95m{chunk}", end="", flush=True)
-    print()
-    if args.perf:
-        model.print_perf()
+    if args.it:
+        _run_interactive(model, args)
+    else:
+        _run_once(model, args, args.question)
 
 
 if __name__ == "__main__":

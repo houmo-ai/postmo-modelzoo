@@ -32,7 +32,7 @@ done
 
 parse_args "$@"
 
-if [ "${MTP}" = "true" ]; then
+if [ "${MTP}" = "true" ] && [ "${LORA}" != "true" ]; then
     if [ "${MODEL_NAME_EXPLICIT}" = "false" ]; then
         MODEL_NAME="qwen3.8"
     fi
@@ -146,6 +146,10 @@ if should_run_step "demo"; then
     echo "Execute demo."
     demo_args=(--model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}")
     if [ "${MTP}" = "true" ]; then
+
+        if [ "${LORA}" = "true" ]; then
+            demo_args+=(--lora)
+        fi
 
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}" "${DO_ARGMAX_ARGS[@]}")
         python3 python/demo_mtp.py "${demo_args[@]}"

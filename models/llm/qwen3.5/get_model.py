@@ -156,7 +156,7 @@ def _move_lora_dataset_to_work_dirs(download_dir: str) -> None:
 
 def _get_resource_model_size(model_size: str, args: argparse.Namespace) -> str:
     if args.mtp and args.lora:
-        raise ValueError("--mtp and --lora cannot be enabled at the same time")
+        return f"{model_size}-mtp-lora"
     if args.mtp:
         return f"{model_size}-mtp"
     if args.lora:

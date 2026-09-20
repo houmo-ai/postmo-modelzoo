@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -69,6 +70,7 @@ class Qwen36MtpModule:
         decode_mtp_path,
         decode_verify_path,
         *,
+        lora_path: str | Path | None = None,
         ndevice: int = 1,
         perf: PerfTracker | None = None,
         debug: bool = False,
@@ -76,20 +78,55 @@ class Qwen36MtpModule:
         self.backend = backend
         self.perf = perf if perf is not None else backend.perf
         self.debug = debug
+        self.context_length = 0
+        self.mtp_context_length = 0
+        self._draft_context_length = 0
         manager = backend.create_weight_manager(
             0 if ndevice == 1 else 0,
             device_ids=None if ndevice == 1 else tuple(range(ndevice)),
         )
         self.prefill_model = backend.load_model(prefill_path, model_category="llm_mtp", model_role="prefill", weight_manager=manager)
         self.mtp_prefill_model = backend.load_model(prefill_mtp_path, model_category="llm_mtp", model_role="mtp_prefill", weight_manager=manager)
-        verify_dummy = tuple(name for name in backend.input_names(self.prefill_model) if "model_layers" in name)
+        verify_dummy = tuple(
+            name for name in backend.input_names(self.prefill_model)
+            if "model_layers" in name and not self._is_lora_input(name)
+        )
         self.verify_model = backend.load_model(decode_verify_path, model_category="llm_mtp", model_role="verify", weight_manager=manager, dummy_inputs=verify_dummy)
         self.draft_model = backend.load_model(decode_mtp_path, model_category="llm_mtp", model_role="draft", weight_manager=manager)
         self._describe_graphs()
         self._bind_caches()
-        self.context_length = 0
-        self.mtp_context_length = 0
-        self._draft_context_length = 0
+        self._load_lora(lora_path)
+        self.clear_session()
+
+    @staticmethod
+    def _is_lora_input(name: str) -> bool:
+        return "lora_bundle_piplined_te" in name or "lora_bundle_pipelined_te" in name
+
+    def _load_lora(self, lora_path: str | Path | None) -> None:
+        self.lora_input_names = tuple(
+            name for name in self.prefill_inputs if self._is_lora_input(name)
+        )
+        verify_inputs = set(self.verify_inputs)
+        for name in self.lora_input_names:
+            if name not in verify_inputs:
+                raise RuntimeError(f"Verify model is missing LoRA input {name!r}")
+        self.reset_lora(lora_path)
+
+    def reset_lora(self, lora_path: str | Path | None) -> None:
+        self.lora_path = None if lora_path is None else Path(lora_path).expanduser().resolve()
+        for name in self.lora_input_names:
+            info = self.backend.input_info(self.prefill_model, name)
+            if self.lora_path is None:
+                value = np.zeros(tuple(info.shape), dtype=info.dtype)
+            else:
+                value = np.load(self.lora_path / f"{name}.npy")
+                if value.shape != tuple(info.shape) or value.dtype != info.dtype:
+                    raise RuntimeError(
+                        f"LoRA input {name!r} expects {tuple(info.shape)} with dtype {info.dtype}, "
+                        f"got {value.shape} with dtype {value.dtype}"
+                    )
+            self.backend.initialize_host_input(self.prefill_model, name, value)
+            self.backend.initialize_host_input(self.verify_model, name, value)
         self.clear_session()
 
     def _describe_graphs(self) -> None:
@@ -135,7 +172,7 @@ class Qwen36MtpModule:
         self.mtp_positions = tuple(name for name in self.mtp_inputs if "position" in name)
         self.verify_positions = tuple(name for name in self.verify_inputs if "position" in name)
         self.draft_positions = tuple(name for name in self.draft_inputs if "position" in name)
-        kv = tuple(name for name in self.prefill_inputs if "model_layers" in name)
+        kv = tuple(name for name in self.prefill_inputs if "model_layers" in name and not self._is_lora_input(name))
         self.context_max_length = int(b.input_info(self.prefill_model, kv[0]).shape[2])
         self.prefill_logits = _pick_output(self.prefill_outputs, "logits")
         self.prefill_hidden_out = _pick_output(
@@ -170,7 +207,7 @@ class Qwen36MtpModule:
         self.draft_value = _pick(self.draft_inputs, "past_value_cache")
 
     def _bind_caches(self) -> None:
-        for name in tuple(name for name in self.prefill_inputs if "model_layers" in name):
+        for name in tuple(name for name in self.prefill_inputs if "model_layers" in name and not self._is_lora_input(name)):
             verify_name = name if name in self.verify_inputs else _pick(self.verify_inputs, name)
             self.backend.bind_device_input(self.verify_model, verify_name, self.backend.get_device_input(self.prefill_model, name))
         self.backend.bind_device_input(self.draft_model, self.draft_key, self.backend.get_device_input(self.mtp_prefill_model, self.mtp_key))
@@ -215,6 +252,8 @@ class Qwen36MtpModule:
             (self.mtp_prefill_model, self.mtp_inputs),
         ):
             for name in names:
+                if self._is_lora_input(name):
+                    continue
                 if "cache" in name or "model_layers" in name or "recurrent_state" in name:
                     self.backend.zero_tensor(self.backend.get_device_input(model, name))
         self._restore_verify_cache_bindings()
@@ -356,7 +395,16 @@ class Qwen36MtpModule:
             prefix = input_name.replace("past_conv_cache_", "conv_cache_out_").replace(
                 "past_recurrent_state_", "recurrent_state_out_"
             )
-            candidates = sorted(name for name in outputs if name == prefix or name.startswith(f"{prefix}_"))
+            candidates = [
+                name
+                for name in outputs
+                if name == prefix or name.startswith(f"{prefix}_")
+            ]
+            candidates.sort(
+                key=lambda name: int(name.rsplit("_", maxsplit=1)[-1])
+                if name != prefix
+                else -1
+            )
             if not candidates:
                 continue
             selected = candidates[min(accepted_position, len(candidates) - 1)]
