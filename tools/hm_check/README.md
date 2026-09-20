@@ -108,8 +108,8 @@
   Version Consistency            [WARN]   Mismatch              Maybe cause unknown problems.
   Device0 Cur IPU Freq           [PASS]   1400.00 MHz           
   Device1 Cur IPU Freq           [PASS]   1400.00 MHz           
-  Device0 Measured Compute       [PASS]   81.15 TOPS            
-  Device1 Measured Compute       [PASS]   81.13 TOPS            
+  Device0 Measured Compute       [PASS]   81.15 TFLOPS@bFP16
+  Device1 Measured Compute       [PASS]   81.13 TFLOPS@bFP16
   Device0 Measured DDR Read      [PASS]   125.41 GB/s           
   Device1 Measured DDR Read      [PASS]   126.25 GB/s           
   Device0 Measured DDR Write     [PASS]   121.70 GB/s           

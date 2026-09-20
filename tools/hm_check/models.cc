@@ -21,14 +21,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "models.h"
-#include <cstring>
 #if defined(_MSC_VER)
 #include <windows.h>
 #endif
 
 typedef struct ModelProfile {
     const char *name;
-    float num_ops;
+    float compute_tflops_per_run;
     size_t read_data_size;
     size_t write_data_size;
 } modelProfile_t;
@@ -41,36 +40,40 @@ static const ModelProfile g_profiles[] = {
 
 static void fill_model_profile(EmbeddedModel &m) {
     for (const auto &p : g_profiles) {
-        if (std::strcmp(m.name, p.name) == 0) {
-            m.num_ops = p.num_ops;
+        if (m.name == p.name) {
+            m.compute_tflops_per_run = p.compute_tflops_per_run;
             m.read_data_size = p.read_data_size;
             m.write_data_size = p.write_data_size;
             return;
         }
     }
-    m.num_ops = 0;
+    m.compute_tflops_per_run = 0;
     m.read_data_size = 0;
     m.write_data_size = 0;
 }
 
 #if defined(_MSC_VER)
-const EmbeddedModel *get_model(const std::string &name) {
+std::optional<EmbeddedModel> get_model(const std::string &name) {
     HMODULE hModule = GetModuleHandle(nullptr);
     HRSRC hRes = FindResourceA(hModule, name.c_str(), RT_RCDATA);
     if (!hRes)
-        return nullptr;
+        return std::nullopt;
 
     DWORD size = SizeofResource(hModule, hRes);
     HGLOBAL hData = LoadResource(hModule, hRes);
+    if (size == 0 || !hData)
+        return std::nullopt;
     const void *ptr = LockResource(hData);
+    if (!ptr)
+        return std::nullopt;
 
-    static EmbeddedModel model;
-    model.name = name.c_str();
+    EmbeddedModel model;
+    model.name = name;
     model.data = ptr;
     model.size = static_cast<size_t>(size);
 
     fill_model_profile(model);
-    return &model;
+    return model;
 }
 #else
 extern const unsigned char _binary_xh2_compute_hmm_start[];
@@ -98,18 +101,18 @@ static const BinSym g_bins[] = {
      _binary_xh2_bandwidth_write_hmm_end},
 };
 
-const EmbeddedModel *get_model(const std::string &name) {
+std::optional<EmbeddedModel> get_model(const std::string &name) {
     for (const auto &b : g_bins) {
         if (name == b.name) {
-            static EmbeddedModel model;
+            EmbeddedModel model;
             model.name = b.name;
             model.data = b.begin;
             model.size = size_t(b.end - b.begin);
 
             fill_model_profile(model);
-            return &model;
+            return model;
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 #endif

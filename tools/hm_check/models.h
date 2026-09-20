@@ -22,15 +22,31 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #pragma once
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 
-typedef struct EmbeddedModel {
-    const char *name;  // "model1"
-    const void *data;  // address of binary data
+/** Embedded model binary and the performance metadata used by hm-check. */
+struct EmbeddedModel {
+    /** Model identifier. */
+    std::string name;
+    /** Address of the embedded model binary. */
+    const void *data;
+    /** Size of the embedded model binary in bytes. */
     size_t size;
-    float num_ops{0};            // in TOPs
-    int64_t read_data_size{0};   // in bytes
-    int64_t write_data_size{0};  // in bytes
-} embeddedModel_t;
+    /** Floating-point operations per model invocation, in TFLOP. */
+    float compute_tflops_per_run{0};
+    /** Bytes read by one model invocation. */
+    int64_t read_data_size{0};
+    /** Bytes written by one model invocation. */
+    int64_t write_data_size{0};
+};
 
-const EmbeddedModel *get_model(const std::string &name);
+/**
+ * Find an embedded model by name.
+ *
+ * @param name Model identifier.
+ * @return Model metadata and binary, or std::nullopt when it is not found.
+ */
+std::optional<EmbeddedModel> get_model(const std::string &name);
