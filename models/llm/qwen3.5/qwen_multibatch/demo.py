@@ -113,8 +113,8 @@ def get_args() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", dest="seed", type=int, default=42, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
-    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
-    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="top-p filtering")
+    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=20, help="top-k filtering")
+    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=0.95, help="top-p filtering")
     parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0, help="presence penalty")
     parser.add_argument(
         "--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty"

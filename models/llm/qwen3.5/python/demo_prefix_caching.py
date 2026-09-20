@@ -127,6 +127,7 @@ class HmQwen35PrefixCaching:
         from postmo_engine.sampling import SamplingParams
         from qwen_prefix_engine import Qwen35PrefixCachingEngine
 
+        self._request_sequence = 0
         self.engine = Qwen35PrefixCachingEngine.from_model_dir(
             args.model_dir,
             model_name=args.model_name,
@@ -153,14 +154,19 @@ class HmQwen35PrefixCaching:
             ),
             enable_prefix_cache=args.enable_prefix_cache,
             perf=args.perf,
+            checkpoint_dir=args.checkpoint_preprocess_dir,
         )
 
     def generate(self, prompt: str, *, images, max_new_tokens: int | None):
         from qwen_types import Qwen35Request
 
+        request_id = "qwen3.5-prefix-demo"
+        if self.engine.checkpoint_writer is not None:
+            request_id = f"{request_id}-{self._request_sequence:06d}"
+            self._request_sequence += 1
         yield from self.engine.generate(
             Qwen35Request(
-                request_id="qwen3.5-prefix-demo",
+                request_id=request_id,
                 prompt=prompt,
                 max_new_tokens=max_new_tokens,
                 images=tuple(images or ()),
@@ -195,14 +201,21 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--do-argmax", dest="do_argmax", type=_parse_bool, default=False, nargs="?", const=True)
     parser.add_argument("--seed", dest="seed", type=int, default=42)
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0)
-    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None)
-    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0)
-    parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=1.5)
+    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=20)
+    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=0.95)
+    parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0)
     parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=1.0)
     parser.add_argument(
         "--prefix-cache", dest="enable_prefix_cache", type=_parse_bool, default=True, nargs="?", const=True
     )
     parser.add_argument("--perf", dest="perf", type=_parse_bool, default=True, nargs="?", const=True)
+    parser.add_argument(
+        "--checkpoint-preprocess-dir",
+        dest="checkpoint_preprocess_dir",
+        type=str,
+        default=None,
+        help="export request, preprocess, Prefix Cache, and Prefill Runtime data",
+    )
     return parser
 
 

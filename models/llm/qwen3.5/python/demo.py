@@ -226,6 +226,15 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--model_size", dest="model_size", type=str, default=None, help="model size")
     parser.add_argument("--question", dest="question", type=str, default="描述这些图片", help="question or instruction")
     parser.add_argument("--system_prompt", dest="system_prompt", type=str, default=None, help="system prompt")
+    parser.add_argument(
+        "--enable-thinking",
+        dest="enable_thinking",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="enable thinking mode",
+    )
     parser.add_argument("--prefill_path", dest="prefill_path", type=str, default=None, help="prefill HMM path")
     parser.add_argument("--decode_path", dest="decode_path", type=str, default=None, help="decode HMM path")
     parser.add_argument("--embedding_path", dest="embedding_path", type=str, default=None, help="embedding path")
@@ -255,7 +264,11 @@ def get_args() -> argparse.ArgumentParser:
     )
     parser.add_argument("--patch_size", dest="patch_size", type=int, default=16, help="vision patch size")
     parser.add_argument(
-        "--max-new-tokens", dest="max_new_tokens", type=int, default=None, help="maximum generated tokens"
+        "--max-new-tokens",
+        dest="max_new_tokens",
+        type=int,
+        default=None,
+        help="maximum generated tokens; omit to generate until EOS or context capacity",
     )
     parser.add_argument(
         "--do-argmax",
@@ -268,8 +281,8 @@ def get_args() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", dest="seed", type=int, default=42, help="random sampling seed")
     parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
-    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
-    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=1.0, help="top-p filtering")
+    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=20, help="top-k filtering")
+    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=0.95, help="top-p filtering")
     parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0, help="presence penalty")
     parser.add_argument(
         "--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty"
@@ -336,8 +349,6 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
     if args.lora and not (args.model_name == "qwen3.6" and args.model_size == "35b-a3b"):
         raise ValueError("LoRA mode is only provided for qwen3.6-35b-a3b")
     args.lora_path = _discover_lora_path(args.model_name, args.model_size) if args.lora else None
-    if args.max_new_tokens is None:
-        args.max_new_tokens = 512
     return args
 
 
@@ -391,6 +402,7 @@ def _run_once(model: HmQwen35, args: argparse.Namespace, question: str, *, image
         max_new_tokens=args.max_new_tokens,
         keep_history=keep_history,
         system_prompt=args.system_prompt,
+        enable_thinking=args.enable_thinking,
     ):
         print(f"\033[1;95m{chunk}", end="", flush=True)
     print("\033[0m")

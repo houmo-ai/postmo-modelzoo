@@ -9,6 +9,27 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
+show_help() {
+    echo "Usage: $0 [options]"
+    echo "Options:"
+    echo "  -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all."
+    echo "                          Supports comma-separated values or repeated flags."
+    echo "  -name, --model_name     Model name. Choices: qwen3.5, qwen3.6, qwen3.8."
+    echo "  -size, --model_size     Model size supported by the selected model name."
+    echo "  --mtp                   Enable MTP mode; defaults to qwen3.8-27b when model is omitted."
+    echo "  --lora                  Enable LoRA mode; only supports qwen3.6-35b-a3b."
+    echo "  --ndevice               Number of devices. Default: 1."
+    echo "  --context_length        Context length, such as 128k, 256k, or an integer token count."
+    echo "                          Default: MTP 128k; otherwise config.yaml for the selected model."
+    echo "  --quant_type            Quantization type passed to model download."
+    echo "  --skip_download         Skip model download."
+    echo "  --system_prompt         System prompt passed to the Python demo."
+    echo "  --do-argmax             Use Argmax in the standard and prefix-caching demos."
+    echo "                          MTP postprocessing always uses Argmax."
+    echo "  -h, --help              Show this help message."
+    exit 0
+}
+
 STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="qwen3.6"
@@ -32,12 +53,41 @@ done
 
 parse_args "$@"
 
+if [ -z "${CONTEXT_LENGTH}" ] && [ "${MTP}" = "true" ]; then
+    CONTEXT_LENGTH="128k"
+fi
+
 if [ "${MTP}" = "true" ] && [ "${LORA}" != "true" ]; then
     if [ "${MODEL_NAME_EXPLICIT}" = "false" ]; then
         MODEL_NAME="qwen3.8"
     fi
     if [ "${MODEL_SIZE_EXPLICIT}" = "false" ]; then
         MODEL_SIZE="27b"
+    fi
+fi
+
+context_length_tokens() {
+    local value="${1,,}"
+    if [[ "${value}" =~ ^[0-9]+$ ]]; then
+        echo "${value}"
+        return 0
+    fi
+    if [[ "${value}" =~ ^([0-9]+)k$ ]]; then
+        echo $((10#${BASH_REMATCH[1]} * 1024))
+        return 0
+    fi
+    echo "Error: Unsupported context length '${1}'; use values such as 128k, 256k, or an integer token count." >&2
+    return 1
+}
+
+CONTEXT_LENGTH_TOKENS=""
+CONTEXT_LENGTH_DOWNLOAD=""
+if [ -n "${CONTEXT_LENGTH}" ]; then
+    CONTEXT_LENGTH_TOKENS="$(context_length_tokens "${CONTEXT_LENGTH}")"
+    if (( CONTEXT_LENGTH_TOKENS % 1024 == 0 )); then
+        CONTEXT_LENGTH_DOWNLOAD="$((CONTEXT_LENGTH_TOKENS / 1024))k"
+    else
+        CONTEXT_LENGTH_DOWNLOAD="${CONTEXT_LENGTH_TOKENS}"
     fi
 fi
 
@@ -99,6 +149,9 @@ if should_run_step "quant"; then
         if [ -n "${QUANT_TYPE}" ]; then
             GET_MODEL_ARGS+=(--quant_type "${QUANT_TYPE}")
         fi
+        if [ -n "${CONTEXT_LENGTH}" ]; then
+            GET_MODEL_ARGS+=(--context_length "${CONTEXT_LENGTH_DOWNLOAD}")
+        fi
         if [ "${LORA}" = "true" ]; then
             GET_MODEL_ARGS+=(--lora)
         fi
@@ -124,6 +177,9 @@ if should_run_step "build"; then
     if [ "${MTP}" = "true" ]; then
         BUILD_ARGS+=(--mtp)
     fi
+    if [ -n "${CONTEXT_LENGTH}" ]; then
+        BUILD_ARGS+=(--context_length "${CONTEXT_LENGTH_TOKENS}")
+    fi
     python3 build.py "${BUILD_ARGS[@]}"
 fi
 
@@ -140,18 +196,20 @@ if should_run_step "demo"; then
         if [ -n "${QUANT_TYPE}" ]; then
             GET_MODEL_ARGS+=(--quant_type "${QUANT_TYPE}")
         fi
+        if [ -n "${CONTEXT_LENGTH}" ]; then
+            GET_MODEL_ARGS+=(--context_length "${CONTEXT_LENGTH_DOWNLOAD}")
+        fi
         python3 get_model.py "${GET_MODEL_ARGS[@]}"
     fi
 
     echo "Execute demo."
     demo_args=(--model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}")
     if [ "${MTP}" = "true" ]; then
-
         if [ "${LORA}" = "true" ]; then
             demo_args+=(--lora)
         fi
 
-        demo_args+=("${SYSTEM_PROMPT_ARGS[@]}" "${DO_ARGMAX_ARGS[@]}")
+        demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
         python3 python/demo_mtp.py "${demo_args[@]}"
     else
         if [ "${LORA}" = "true" ]; then

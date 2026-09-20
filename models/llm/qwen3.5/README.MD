@@ -322,12 +322,18 @@ bash test.sh -s all
 Usage: test.sh [options]
   -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all.
                           Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build.
-  -name, --model_name     Model name. Choices: qwen3.5, qwen3.6.
-  -size, --model_size     Model size.
+  -name, --model_name     Model name. Choices: qwen3.5, qwen3.6, qwen3.8.
+  -size, --model_size     Model size supported by the selected model name.
+  --mtp                   Enable MTP mode; defaults to qwen3.8-27b when model is omitted.
+  --lora                  Enable LoRA mode; only supports qwen3.6-35b-a3b.
   --ndevice               Number of devices. Default: 1.
-  --mtp                   Enable mtp mode.
-  --lora                  Enable lora mode.
-  --skip_download         Skip model download steps.
+  --context_length        Context length, such as 128k, 256k, or an integer token count.
+                          Default: MTP 128k; otherwise config.yaml for the selected model.
+  --quant_type            Quantization type passed to model download.
+  --skip_download         Skip model download.
+  --system_prompt         System prompt passed to the Python demo.
+  --do-argmax             Use Argmax in standard and prefix-caching demos;
+                          MTP postprocessing always uses Argmax.
   -h, --help              Show this help message.
 ```
 
@@ -353,7 +359,7 @@ bash test.sh -s all --model_name qwen3.6 --model_size 35b-a3b
 bash test.sh -s all --model_name qwen3.5 --model_size 0.8b
 
 # MTP 完整流程
-bash test.sh -s all --mtp --model_name qwen3.6 --model_size 35b-a3b
+bash test.sh -s all --mtp --model_name qwen3.6 --model_size 35b-a3b --context_length 128k
 
 # LoRA 完整流程
 bash test.sh -s all --lora --model_name qwen3.6 --model_size 35b-a3b
@@ -367,6 +373,7 @@ bash test.sh -s demo --skip_download --lora --model_name qwen3.6 --model_size 35
 
 当前脚本行为说明：
 
+- 当前 MTP 支持范围：Qwen3.6 MTP 使用 `128k` context；Qwen3.8 MTP 使用 `128k` context、单芯片。未指定 `--context_length` 时，MTP 默认 `128k`，非 MTP 使用 `config.yaml` 中该模型的 `context_length`（例如 Qwen3.8-27B 为 `128k`，Qwen3.6-35B-A3B 为 `256k`）。显式传入时会以 `128k`/`256k` 形式传给模型下载，并在编译阶段转换为对应的 `131072`/`262144` token 数。
 - `quant`：下载原始模型并调用 `ptq.py` 执行量化导出；启用 `--mtp` 时会把 `--mtp` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_mtp.yaml` workflow；启用 `--lora` 时会把 `--lora` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_lora.yaml` workflow。
 - `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora` 并逐个编译 LoRA adapter。
 - `demo`：下载预编译模型后执行 `python/demo.py`；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`。

@@ -35,9 +35,6 @@ from postmo_engine.core import (
 )
 from postmo_engine.sampling import SamplingContext, TokenSampler
 
-_DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
-
-
 @dataclass(frozen=True)
 class Qwen35PreparedRequest:
     """Complete logical text request before Runtime-specific chunking."""
@@ -120,7 +117,7 @@ class Qwen35Process(PostMoProcessor):
         *,
         tokenizer: Any | None = None,
         embedding_weight: Any | None = None,
-        system_prompt: str = _DEFAULT_SYSTEM_PROMPT,
+        system_prompt: str | None = None,
         vision_min_pixels: int = 65536,
         vision_max_pixels: int = 1536 * 32 * 32,
         patch_size: int = 16,
@@ -134,8 +131,8 @@ class Qwen35Process(PostMoProcessor):
             if embedding_path is None:
                 raise ValueError("embedding_weight or embedding_path is required")
             embedding_weight = _load_embedding(embedding_path)
-        if not isinstance(system_prompt, str):
-            raise TypeError("system_prompt must be a string")
+        if system_prompt is not None and not isinstance(system_prompt, str):
+            raise TypeError("system_prompt must be a string or None")
 
         weight = _as_numpy(embedding_weight)
         if weight.ndim == 1:
@@ -205,8 +202,8 @@ class Qwen35Process(PostMoProcessor):
         if not isinstance(prompt, str) or not prompt:
             raise ValueError("prompt must be a non-empty string")
         selected_system_prompt = self.system_prompt if system_prompt is None else system_prompt
-        if not isinstance(selected_system_prompt, str):
-            raise TypeError("system_prompt must be a string")
+        if selected_system_prompt is not None and not isinstance(selected_system_prompt, str):
+            raise TypeError("system_prompt must be a string or None")
         if not isinstance(image_after, bool):
             raise TypeError("image_after must be a boolean")
         messages = []

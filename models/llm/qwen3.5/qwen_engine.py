@@ -254,8 +254,6 @@ class Qwen35Engine(PostMoEngine):
         if images and not self.module.vision_models:
             raise ValueError("no Qwen3.5 Vision graphs are loaded")
         self.last_result = None
-        if system_prompt is None:
-            system_prompt = "介绍一下这些图片" if images else "You are a helpful assistant."
         sampled_tokens: list[int] = []
         visible_tokens: list[int] = []
         emitted_token_count = 0
@@ -357,7 +355,9 @@ class Qwen35Engine(PostMoEngine):
                     )
                     self.perf.start(_LLM_E2E_SCOPE)
                     e2e_open = True
-                while stop_reason is not StopReason.EOS and len(sampled_tokens) < max_new_tokens:
+                while stop_reason is not StopReason.EOS and (
+                    max_new_tokens is None or len(sampled_tokens) < max_new_tokens
+                ):
                     if self.module.remaining_context <= 0:
                         stop_reason = StopReason.CONTEXT_CAPACITY
                         break

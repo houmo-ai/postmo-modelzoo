@@ -34,8 +34,6 @@ ENGINE_SRC = HOUMO_EXAMPLES_PATH / "utils" / "python"
 sys.path.insert(0, str(MODEL_DIR))
 sys.path.insert(0, str(ENGINE_SRC))
 
-from postmo_engine.sampling import SamplingParams
-
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -61,7 +59,6 @@ class HmQwen36Mtp:
         model_size: str | None = None,
         ndevice: int = 1,
         batch: int = 1,
-        sampling_params: SamplingParams | None = None,
         perf: bool = False,
         debug: bool = False,
     ):
@@ -82,7 +79,6 @@ class HmQwen36Mtp:
             lora_path=lora_path,
             ndevice=ndevice,
             batch=batch,
-            sampling_params=sampling_params,
             perf=perf,
             debug=debug,
         )
@@ -274,59 +270,6 @@ def get_args() -> argparse.ArgumentParser:
         help="maximum generated tokens including the prefill token",
     )
     parser.add_argument(
-        "--do-argmax",
-        dest="do_argmax",
-        type=_parse_bool,
-        default=False,
-        nargs="?",
-        const=False,
-        help="use deterministic argmax instead of speculative sampling (default: true)",
-    )
-    parser.add_argument(
-        "--seed",
-        dest="seed",
-        type=int,
-        default=42,
-        help="random sampling seed",
-    )
-    parser.add_argument(
-        "--temperature",
-        dest="temperature",
-        type=float,
-        default=1.0,
-        help="sampling temperature",
-    )
-    parser.add_argument(
-        "--topk",
-        "--top-k",
-        dest="top_k",
-        type=int,
-        default=None,
-        help="top-k logits filtering value",
-    )
-    parser.add_argument(
-        "--topp",
-        "--top-p",
-        dest="top_p",
-        type=float,
-        default=1.0,
-        help="top-p probability filtering value",
-    )
-    parser.add_argument(
-        "--presence-penalty",
-        dest="presence_penalty",
-        type=float,
-        default=0.0,
-        help="presence penalty applied to generated tokens",
-    )
-    parser.add_argument(
-        "--repetition-penalty",
-        dest="repetition_penalty",
-        type=float,
-        default=1.0,
-        help="repetition penalty applied to generated tokens",
-    )
-    parser.add_argument(
         "--perf",
         dest="perf",
         type=_parse_bool,
@@ -430,15 +373,6 @@ def _run_interactive(model: HmQwen36Mtp, args: argparse.Namespace) -> None:
 
 def main():
     args = _resolve_args(get_args().parse_args())
-    sampling = SamplingParams(
-        do_argmax=args.do_argmax,
-        temperature=args.temperature,
-        top_k=args.top_k,
-        top_p=args.top_p,
-        presence_penalty=args.presence_penalty,
-        repetition_penalty=args.repetition_penalty,
-        seed=args.seed,
-    )
     model = HmQwen36Mtp(
         prefill_path=args.prefill_path,
         prefill_mtp_path=args.prefill_mtp_path,
@@ -451,7 +385,6 @@ def main():
         model_size=args.model_size,
         ndevice=args.ndevice,
         batch=args.batch,
-        sampling_params=sampling,
         perf=args.perf,
         debug=args.debug,
     )

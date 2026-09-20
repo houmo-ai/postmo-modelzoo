@@ -25,8 +25,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from postmo_engine.perf import PerfTracker
-from postmo_engine.sampling import SamplingContext, SamplingParams
-
 from qwen_mtp_module import Qwen36MtpModule
 from qwen_mtp_process import QwenMtpProcess
 from qwen_mtp_types import DraftResult, QwenMtpGenerationState, VerifyResult
@@ -50,14 +48,12 @@ class Qwen36MtpEngine:
         lora_path=None,
         ndevice: int = 1,
         batch: int = 1,
-        sampling_params: SamplingParams | None = None,
         perf: bool | PerfTracker = False,
         debug: bool = False,
     ) -> None:
         if batch != 1:
             raise ValueError("Qwen36MtpEngine only supports batch=1")
         self.perf = perf if isinstance(perf, PerfTracker) else PerfTracker.create(bool(perf))
-        self.sampling_params = sampling_params or SamplingParams()
         from postmo_engine.backend import TcimBackend
 
         self.module = Qwen36MtpModule(
@@ -72,9 +68,7 @@ class Qwen36MtpEngine:
             lora_path=lora_path,
         )
         self.process = QwenMtpProcess(tokenizer_path, embedding_path, self.module.embedding_size, perf=self.perf)
-        self.state = QwenMtpGenerationState(
-            sampling=SamplingContext.create(self.sampling_params)
-        )
+        self.state = QwenMtpGenerationState()
 
     @property
     def context_length(self) -> int:
@@ -82,13 +76,10 @@ class Qwen36MtpEngine:
 
     def clear_session(self) -> None:
         self.module.clear_session()
-        self.state = QwenMtpGenerationState(
-            sampling=SamplingContext.create(self.sampling_params)
-        )
+        self.state = QwenMtpGenerationState()
 
     def _draft(self) -> DraftResult:
         drafts = []
-        probabilities = []
         token = self.state.pending_token
         hidden = self.state.draft_anchor_hidden
         if token is None or hidden is None:
@@ -101,19 +92,10 @@ class Qwen36MtpEngine:
                         token,
                     )
                 )
-                context = self.state.sampling.with_previous_tokens(
-                    [*self.state.generated_ids, *drafts]
-                )
-                probabilities.append(
-                    self.process.draft_probabilities(result, context)
-                )
-                token = self.process.sample_draft_outputs(
-                    result,
-                    context,
-                ).token_id
+                token = self.process.argmax_draft_outputs(result)
                 drafts.append(token)
                 hidden = result.hidden
-        return DraftResult(tuple(drafts), tuple(probabilities))
+        return DraftResult(tuple(drafts))
 
     def _verify(self, draft: DraftResult) -> VerifyResult:
         with self.perf.scope("llm_mtp.verify"):
@@ -121,13 +103,7 @@ class Qwen36MtpEngine:
             result = self.module.verify(
                 self.process.build_verify_inputs(tokens)
             )
-            contexts = tuple(
-                self.state.sampling.with_previous_tokens(
-                    [*self.state.generated_ids, *draft.tokens[:index]]
-                )
-                for index in range(len(draft.tokens) + 1)
-            )
-            return self.process.verify_speculative(result, draft, contexts)
+            return self.process.verify_speculative(result, draft)
 
     def generate(self, prompt: str, *, max_new_tokens: int | None = None, keep_history: bool = False, system_prompt: str | None = None) -> Iterator[str]:
         if keep_history:
@@ -147,10 +123,7 @@ class Qwen36MtpEngine:
                 prefill = self.module.prefill(
                     self.process.build_prefill_inputs(request)
                 )
-            self.state.pending_token = self.process.sample_prefill_outputs(
-                prefill,
-                self.state.sampling,
-            ).token_id
+            self.state.pending_token = self.process.argmax_prefill_outputs(prefill)
             self.state.draft_anchor_hidden = prefill.anchor_hidden
             initial_mtp_prefill_tokens = self.module.mtp_context_length
             self.perf.end(_TTFT_SCOPE)

@@ -219,6 +219,7 @@ CV 示例通常只在 `get_model.py` 中提供少量参数：
 
 检查公共参数契约：
 
+- 检查模型目录实际展示的 `test.sh -h`/`--help` 合同。帮助中列出的每个 option 必须能被当前脚本解析，并在至少一个声明支持的分支中实际消费或透传；脚本实际支持的重要 option 也必须出现在帮助中。不要直接照搬 `test_common.sh` 的全局参数列表，模型未消费的公共 option 不应出现在模型专属帮助中。模式相关限制必须在帮助中说明，并核对各分支不会把 option 转发给不再接受它的下游 CLI。
 - `-s/--step` 支持 `demo`、`build`、`quant`、`all`，并支持逗号分隔或重复 flag。
 - `-name/--model_name`、`-size/--model_size`、`-b/--batch`、`--ndevice`、`--context_length`、`--prefill_length`、`--quant_type` 等值参数缺值时必须报错。
 - `--multi_batch`、`--mtp`、`--lora`、`--dflash`、`--skip_download` 等 boolean flag 不应消费下一个参数。

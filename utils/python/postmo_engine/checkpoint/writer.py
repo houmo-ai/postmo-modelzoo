@@ -53,14 +53,24 @@ def _sha256(path: Path) -> str:
 class PrefillDumpSession:
     """Write all dump points for one request into one temporary directory."""
 
-    def __init__(self, output_dir: Path, request_id: str) -> None:
+    def __init__(
+        self,
+        output_dir: Path,
+        request_id: str,
+        *,
+        dump_type: str = "qwen35_prefill",
+    ) -> None:
+        if not isinstance(dump_type, str) or not dump_type:
+            raise ValueError("dump_type must be a non-empty string")
         self.output_dir = output_dir
         self.request_id = request_id
+        self.dump_type = dump_type
         self.request_dir = output_dir / request_id
         self.temporary = output_dir / f".{request_id}.tmp"
         self._request_written = False
         self._rendered_prompt_written = False
         self._input_ids_written = False
+        self._execution_metadata_written = False
         self._chunks: dict[int, dict[str, Any]] = {}
         self._complete = False
 
@@ -111,7 +121,7 @@ class PrefillDumpSession:
         self,
         *,
         prompt: str,
-        system_prompt: str,
+        system_prompt: str | None,
         images: tuple[Any, ...],
         enable_thinking: bool,
         image_after: bool,
@@ -170,6 +180,14 @@ class PrefillDumpSession:
             },
         )
         self._input_ids_written = True
+
+    def write_execution_metadata(self, value: dict[str, Any]) -> None:
+        if self._execution_metadata_written:
+            raise RuntimeError("execution metadata has already been written")
+        if not isinstance(value, dict) or not value:
+            raise ValueError("execution metadata must be a non-empty dict")
+        self._write_yaml(self.temporary / "execution.yaml", value)
+        self._execution_metadata_written = True
 
     def _write_tensors(
         self,
@@ -253,7 +271,7 @@ class PrefillDumpSession:
             self.temporary / "manifest.yaml",
             {
                 "schema_version": 1,
-                "dump_type": "qwen35_prefill",
+                "dump_type": self.dump_type,
                 "status": "complete",
                 "request_id": self.request_id,
                 "chunk_count": len(chunks),
@@ -261,6 +279,11 @@ class PrefillDumpSession:
                     "request": "request/request.yaml",
                     "rendered_prompt": "preprocess/prompt_rendered.txt",
                     "input_ids": "preprocess/input_ids.npy",
+                    **(
+                        {"execution": "execution.yaml"}
+                        if self._execution_metadata_written
+                        else {}
+                    ),
                 },
                 "prefill": {
                     "chunks": [
@@ -285,9 +308,20 @@ class PrefillDumpWriter:
     def __init__(self, output_dir: str | Path) -> None:
         self.output_dir = Path(output_dir).expanduser()
 
-    def begin(self, request_id: str) -> PrefillDumpSession:
+    def begin(
+        self,
+        request_id: str,
+        *,
+        dump_type: str = "qwen35_prefill",
+    ) -> PrefillDumpSession:
         if not isinstance(request_id, str) or not request_id:
             raise ValueError("request_id must be a non-empty string")
         if Path(request_id).name != request_id or request_id in {".", ".."}:
             raise ValueError("request_id must be a single path component")
-        return PrefillDumpSession(self.output_dir, request_id)
+        if not isinstance(dump_type, str) or not dump_type:
+            raise ValueError("dump_type must be a non-empty string")
+        return PrefillDumpSession(
+            self.output_dir,
+            request_id,
+            dump_type=dump_type,
+        )

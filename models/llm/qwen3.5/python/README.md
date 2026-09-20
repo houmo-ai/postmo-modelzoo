@@ -121,15 +121,18 @@ python3 demo.py --it true --history true
 ### 3.3 常用参数
 
 - `--question`：用户问题，默认值为 `描述这些图片`。
-- `--system_prompt`：自定义 system prompt。
+- `--system_prompt`：自定义 system prompt；默认不添加 system message。
+- `--enable-thinking`：启用 Thinking 模式，默认关闭。
 - `--image_path`：一张或多张图片路径。
-- `--max-new-tokens`：最大生成 token 数。
+- `--max-new-tokens`：最大生成 token 数；默认不限制，生成持续到 EOS 或模型上下文容量耗尽。
 - `--it`：启用交互模式。
 - `--history`：交互模式下保留后续轮次的会话历史。
 - `--perf`：是否输出性能报告，默认开启。
 - `--checkpoint-preprocess-dir`：将每次请求的原始输入、Prompt、Tokenizer `input_ids` 和 Prefill Runtime 输入输出导出到指定目录。默认关闭。
 - `--temperature`、`--topk`、`--topp`：确定性 sampling 的 logits 处理参数，最终仍使用 argmax 选取 token。
 - `--presence-penalty`、`--repetition-penalty`：生成 token 的惩罚参数。
+
+默认采样参数为 `temperature=1.0`、`top_k=20`、`top_p=0.95`、`presence_penalty=0.0`、`repetition_penalty=1.0`，与 Qwen3.8-27B Thinking 模式的官方推荐值一致。`min_p=0.0` 等价于不启用 `min_p` 过滤，当前示例不单独提供该参数。
 
 ### 3.4 Prompt、Tokenizer 和 Prefill 数据导出
 
@@ -152,13 +155,13 @@ python3 demo.py \
 - `prefill/chunk_<index>/inputs/`：对应 Chunk 的 Runtime 输入；非最后 Chunk 排除 KV、Conv 和 Recurrent State 输入，最后 Chunk 保存全部输入。
 - 最后一个 `prefill/chunk_<index>/outputs/`：所有 Prefill Runtime 输出。
 
-结构化元数据使用 YAML，Tensor 每个端口保存为独立 NPY。导出功能只接入普通 `demo.py`，不适用于 MTP、Prefix Caching、MultiBatch 或 Pipeline，也不提供 Replay。目标请求目录已存在时程序会明确失败，不覆盖已有数据。未启用导出时不会增加 Tensor D2H 或文件 I/O。
+结构化元数据使用 YAML，Tensor 每个端口保存为独立 NPY。普通 `demo.py` 和 Prefix Caching 示例支持导出；MTP、MultiBatch 和 Pipeline 暂不支持，也不提供 Replay。目标请求目录已存在时程序会明确失败，不覆盖已有数据。未启用导出时不会增加 Tensor D2H 或文件 I/O。
 
 第一版导出仅支持本地图片路径（包括 `file://` URI），不支持 HTTP/HTTPS URL 或 PIL Image 等内存图片对象；未启用导出时不改变视觉处理链原有的输入能力。
 
 ## 4 MTP 推测生成示例
 
-`demo_mtp.py` 使用模型目录本地的 `qwen_mtp_engine.Qwen36MtpEngine`，通过 MTP draft/verify 流程进行文本生成。模型名称和尺寸从 `config.yaml` 读取，不处理图片输入。
+`demo_mtp.py` 使用模型目录本地的 `qwen_mtp_engine.Qwen36MtpEngine`，通过 MTP draft/verify 流程进行文本生成。Prefill、Draft 和 Verify 后处理固定使用 Argmax，不提供采样参数。模型名称和尺寸从 `config.yaml` 读取，不处理图片输入。
 
 运行前需要准备标准 prefill/decode 模型和 MTP prefill/decode 模型。
 
@@ -292,7 +295,34 @@ python3 demo_prefix_caching.py --prefix-cache false
 
 某个 scope 在当前请求中未执行时，不会出现在该轮性能报告中。例如首轮没有可恢复快照，因此不会出现 `llm.prefix.restore` 和 `llm.prefix.replay`。
 
-### 5.4 使用限制
+### 5.4 Prefix Prefill 数据导出
+
+Prefix Caching 示例使用与普通 Demo 相同的 `--checkpoint-preprocess-dir` 参数：
+
+```bash
+python3 demo_prefix_caching.py \
+  --model_name qwen3.5 \
+  --model_size 2b \
+  --image_path None \
+  --checkpoint-preprocess-dir ./prefix_dump
+```
+
+每个问题使用独立请求目录，例如 `qwen3.5-prefix-demo-000000`。目录结构和文件格式与普通 Demo 一致，并额外生成 `execution.yaml`：
+
+```yaml
+mode: prefix_caching
+prefix_cache_enabled: true
+matched_tokens: 621
+restored_tokens: 512
+replay_tokens: 109
+suffix_tokens: 14
+runtime_prefill_start: 512
+runtime_prefill_tokens: 123
+```
+
+`preprocess/input_ids.npy` 保存完整请求的 Token IDs；`prefill/chunk_*` 只保存从恢复位置开始实际执行的 Runtime Prefill。未命中缓存时 `restored_tokens` 和 `runtime_prefill_start` 均为 `0`。输入、图片、YAML、NPY、覆盖保护和本地图片限制与普通 Demo 的第一版导出规则一致，不导出 prefix snapshot，也不提供 Replay。
+
+### 5.5 使用限制
 
 - 支持纯文本和图片输入；两种请求均支持 prefix cache 状态恢复，vision embedding 复用仅对图片请求生效。
 - 缓存只在同一个 Python 进程和同一个模型实例内有效。

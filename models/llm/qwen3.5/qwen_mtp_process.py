@@ -23,7 +23,6 @@
 from pathlib import Path
 
 import numpy as np
-from postmo_engine.sampling import SamplingContext, TokenSampler
 
 from qwen_mtp_types import (
     DraftResult,
@@ -46,6 +45,11 @@ def _as_numpy(value):
     return np.asarray(value)
 
 
+def _argmax_last_logits(logits) -> int:
+    values = np.asarray(logits)
+    return int(np.argmax(values.reshape(-1, values.shape[-1])[-1]))
+
+
 def _stable(character: str) -> bool:
     value = ord(character)
     return (
@@ -65,13 +69,11 @@ class QwenMtpProcess:
         embedding_size: int,
         *,
         perf,
-        sampler: TokenSampler | None = None,
     ):
         from transformers import AutoTokenizer
         import torch
 
         self.perf = perf
-        self.sampler = sampler or TokenSampler()
         self.embedding_size = int(embedding_size)
         self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=True)
         value = torch.load(Path(embedding_path), map_location="cpu", weights_only=False)
@@ -135,89 +137,29 @@ class QwenMtpProcess:
             "embeddings": self.embed(token_ids),
         }
 
-    def sample_prefill_outputs(
-        self,
-        outputs: MtpPrefillResult,
-        context: SamplingContext,
-    ):
-        return self.sampler.sample(outputs.logits, context)
+    @staticmethod
+    def argmax_prefill_outputs(outputs: MtpPrefillResult) -> int:
+        return _argmax_last_logits(outputs.logits)
 
-    def sample_draft_outputs(
-        self,
-        outputs: MtpStepResult,
-        context: SamplingContext,
-    ):
-        return self.sampler.sample(outputs.logits, context)
-
-    def draft_probabilities(
-        self,
-        outputs: MtpStepResult,
-        context: SamplingContext,
-    ) -> np.ndarray:
-        return self.sampler.processed_probs(outputs.logits, context)
-
-    def sample_verify_outputs(
-        self,
-        outputs: MtpStepResult,
-        contexts: tuple[SamplingContext, ...],
-    ):
-        values = np.asarray(outputs.logits)
-        rows = values.reshape(-1, values.shape[-1])
-        if rows.shape[0] < len(contexts):
-            raise ValueError("Verify logits do not cover every sampling context")
-        return tuple(
-            self.sampler.sample(row, context)
-            for row, context in zip(rows, contexts)
-        )
+    @staticmethod
+    def argmax_draft_outputs(outputs: MtpStepResult) -> int:
+        return _argmax_last_logits(outputs.logits)
 
     def verify_speculative(
         self,
         outputs: MtpStepResult,
         draft: DraftResult,
-        contexts: tuple[SamplingContext, ...],
     ) -> VerifyResult:
         values = np.asarray(outputs.logits)
         rows = values.reshape(-1, values.shape[-1])
         if rows.shape[0] < len(draft.tokens) + 1:
             raise ValueError("Verify logits do not cover Draft tokens and next token")
-        target_probabilities = tuple(
-            self.sampler.processed_probs(row, context)
-            for row, context in zip(rows, contexts)
-        )
-        if contexts[0].params.do_argmax:
-            accepted = 0
-            for index, token in enumerate(draft.tokens):
-                if int(np.argmax(target_probabilities[index])) != token:
-                    break
-                accepted += 1
-            next_token = int(np.argmax(target_probabilities[accepted]))
-        else:
-            accepted = 0
-            next_token = None
-            for index, token in enumerate(draft.tokens):
-                target = target_probabilities[index]
-                proposal = draft.probabilities[index]
-                proposal_value = float(proposal[token])
-                acceptance = (
-                    1.0
-                    if proposal_value <= 0.0
-                    else min(1.0, float(target[token]) / proposal_value)
-                )
-                if contexts[index].rng.random() <= acceptance:
-                    accepted += 1
-                    continue
-                residual = np.maximum(target - proposal, 0.0)
-                total = float(residual.sum())
-                probabilities = target if total <= 0.0 else residual / total
-                next_token = int(
-                    contexts[index].rng.choice(probabilities.size, p=probabilities)
-                )
+        accepted = 0
+        for index, token in enumerate(draft.tokens):
+            if int(np.argmax(rows[index])) != token:
                 break
-            if next_token is None:
-                probabilities = target_probabilities[len(draft.tokens)]
-                next_token = int(
-                    contexts[-1].rng.choice(probabilities.size, p=probabilities)
-                )
+            accepted += 1
+        next_token = int(np.argmax(rows[accepted]))
         return VerifyResult(
             draft.tokens,
             accepted,

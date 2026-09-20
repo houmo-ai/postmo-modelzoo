@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 from postmo_engine.core import (
     OutputChunk,
@@ -32,7 +33,7 @@ from postmo_engine.core import (
 from postmo_engine.perf import PerfTracker
 from postmo_engine.sampling import SamplingContext
 
-from qwen_engine import Qwen35Engine
+from qwen_engine import Qwen35Engine, _local_dump_images
 from qwen_types import Qwen35Request
 
 _E2E_SCOPE = "llm.e2e"
@@ -97,14 +98,7 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
                     self._cached_image_grid = image_grid
             prepared = self.process.merge_vision(prepared, vision)
             positions, rope_delta = self.process.build_vision_positions(prepared)
-            prepared = prepared.__class__(
-                input_ids=prepared.input_ids,
-                embeddings=prepared.embeddings,
-                positions=positions,
-                attention_mask=prepared.attention_mask,
-                vision_values=prepared.vision_values,
-                image_grid_thw=prepared.image_grid_thw,
-            )
+            prepared = replace(prepared, positions=positions)
         return prepared, rope_delta
 
     def generate(self, request: Qwen35Request) -> Iterator[OutputChunk]:
@@ -125,12 +119,39 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
         stop_reason = StopReason.MAX_NEW_TOKENS
         max_new_tokens = request.max_new_tokens or self.module.context_max_length
         sampling = SamplingContext.create(self.sampling_params)
+        dump_session = None
         try:
             if not request.keep_history:
                 self.clear_session()
+            if self.checkpoint_writer is not None:
+                dump_session = self.checkpoint_writer.begin(
+                    request.request_id,
+                    dump_type="qwen35_prefix_prefill",
+                )
+                system_prompt = (
+                    self.process.system_prompt
+                    if request.system_prompt is None
+                    else request.system_prompt
+                )
+                dump_session.write_request(
+                    prompt=request.prompt,
+                    system_prompt=system_prompt,
+                    images=_local_dump_images(tuple(request.images)),
+                    enable_thinking=request.enable_thinking,
+                    image_after=request.image_after,
+                )
             image_key = tuple(str(value) for value in request.images)
             prepared, rope_delta = self._prepare(request, image_key)
             input_ids = tuple(int(value) for value in prepared.input_ids.reshape(-1))
+            if dump_session is not None:
+                dump_session.write_rendered_prompt(prepared.rendered_prompt)
+                dump_session.write_input_ids(
+                    prepared.input_ids,
+                    tokenizer=None
+                    if self.process.tokenizer_path is None
+                    else str(self.process.tokenizer_path),
+                )
+            matched = 0
             restored = 0
             if (
                 self.enable_prefix_cache
@@ -166,7 +187,23 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
                     prefill_inputs,
                     snapshot_callback=(lambda length, snapshot: self._prefix_snapshots.__setitem__(length, snapshot))
                     if self.enable_prefix_cache else None,
+                    dump_session=dump_session,
                 )
+            if dump_session is not None:
+                dump_session.write_execution_metadata(
+                    {
+                        "mode": "prefix_caching",
+                        "prefix_cache_enabled": self.enable_prefix_cache,
+                        "matched_tokens": matched,
+                        "restored_tokens": restored,
+                        "replay_tokens": matched - restored,
+                        "suffix_tokens": len(input_ids) - matched,
+                        "runtime_prefill_start": restored,
+                        "runtime_prefill_tokens": prefill_inputs.input_length,
+                    }
+                )
+                dump_session.complete()
+                dump_session = None
             if self.enable_prefix_cache:
                 self._cached_input_ids = input_ids
                 self._cached_images = image_key
@@ -269,6 +306,8 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
             e2e_open = False
             yield OutputChunk(request.request_id, sequence_no, "", (), True, stop_reason)
         finally:
+            if dump_session is not None:
+                dump_session.abort()
             if ttft_open:
                 self.perf.end(_TTFT_SCOPE)
             if e2e_open:
