@@ -242,6 +242,15 @@ def test_backbone_mobilenetv2_demo(setup_logging) -> None:
     _demo_func("mobilenetv2", setup_logging)
 
 
+@pytest.mark.moss_transcribe_diarize
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.demo
+def test_asr_moss_transcribe_diarize_demo(setup_logging) -> None:
+    """test_asr_moss_transcribe_diarize_demo"""
+    _demo_func("moss-transcribe-diarize", setup_logging)
+
+
 @pytest.mark.ornith1dot0
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g

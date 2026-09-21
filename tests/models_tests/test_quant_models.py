@@ -308,6 +308,19 @@ def test_backbone_mobilenetv2_quant(setup_logging) -> None:
     _quant_func("mobilenetv2", setup_logging)
 
 
+@pytest.mark.moss_transcribe_diarize
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.quant
+@pytest.mark.dependency(
+    name="test_quant_models.py::test_asr_moss_transcribe_diarize_quant",
+    depends_on=["test_get_models.py::test_asr_moss_transcribe_diarize_get_model"],
+)
+def test_asr_moss_transcribe_diarize_quant(setup_logging) -> None:
+    """test_asr_moss_transcribe_diarize_quant"""
+    _quant_func("moss-transcribe-diarize", setup_logging)
+
+
 @pytest.mark.ornith1dot0
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g

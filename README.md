@@ -135,6 +135,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | emotion2vec             | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-asr               | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | glm-asr-nano-2512       | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| moss-transcribe-diarize | asr          | xh2    | ✅️   | ✅️    | ❌️  | ✅️   | ❌️  | ✅️      |
 | sensevoice              | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | whisper                 | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | whisper-turbo           | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |

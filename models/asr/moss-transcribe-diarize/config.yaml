@@ -1,0 +1,15 @@
+default_model_name: "moss-transcribe-diarize"
+default_model_size: "0.9b"
+
+model_configs:
+  moss-transcribe-diarize:
+    "0.9b":
+      modelscope_repo: ["openmoss/MOSS-Transcribe-Diarize"]
+      model_name: "moss-transcribe-diarize"
+      model_size: "0.9b"
+      ncore: 2
+      ndevice: 1
+      context_length: "2k"
+      max_audio_length: 3000
+      quant_type: "w8a8_sefp"
+      workflow_config: "workflows/xh2a/llm_models/moss_transcribe_diarize/0_9b/moss_transcribe_diarize.yaml"

@@ -70,6 +70,18 @@ asr_glm-asr:
         args: all
   test:
     - asr_glm-asr_test
+asr_moss-transcribe-diarize:
+  include:
+    - models/asr/moss-transcribe-diarize
+  exclude:
+    - models/asr/moss-transcribe-diarize/README.MD
+  example_case:
+    - asr_moss-transcribe-diarize_test:
+        test_type: models_tests
+        script: moss_transcribe_diarize
+        args: all
+  test:
+    - asr_moss-transcribe-diarize_test
 asr_whisper:
   include:
     - models/asr/whisper

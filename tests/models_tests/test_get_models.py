@@ -265,6 +265,16 @@ def test_backbone_mobilenetv2_get_model(setup_logging) -> None:
     _get_model_func("mobilenetv2", setup_logging)
 
 
+@pytest.mark.moss_transcribe_diarize
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_asr_moss_transcribe_diarize_get_model")
+def test_asr_moss_transcribe_diarize_get_model(setup_logging) -> None:
+    """test_asr_moss_transcribe_diarize_get_model"""
+    _get_model_func("moss-transcribe-diarize", setup_logging)
+
+
 @pytest.mark.ornith1dot0
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g

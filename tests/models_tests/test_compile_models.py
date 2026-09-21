@@ -334,6 +334,19 @@ def test_backbone_mobilenetv2_compile(setup_logging) -> None:
     _compile_func("mobilenetv2", setup_logging)
 
 
+@pytest.mark.moss_transcribe_diarize
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_asr_moss_transcribe_diarize_compile",
+    depends_on=["test_quant_models.py::test_asr_moss_transcribe_diarize_quant"],
+)
+def test_asr_moss_transcribe_diarize_compile(setup_logging) -> None:
+    """test_asr_moss_transcribe_diarize_compile"""
+    _compile_func("moss-transcribe-diarize", setup_logging)
+
+
 @pytest.mark.ornith1dot0
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
