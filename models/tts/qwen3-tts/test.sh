@@ -8,6 +8,13 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
+show_model_help() {
+    echo "                          Name is fixed to qwen3-tts. Sizes: 0.6b-customvoice (default), 0.6b-base, 1.7b-customvoice."
+    echo "                          Demo step rejects other sizes."
+    echo "  --demo_mode             Demo inference mode passed as --mode. Choices: oneshot, streaming."
+    echo "                          Default: oneshot. Demo step only."
+}
+
 STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="qwen3-tts"

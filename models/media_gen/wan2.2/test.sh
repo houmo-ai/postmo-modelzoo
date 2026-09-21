@@ -8,6 +8,10 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
+show_model_help() {
+    echo "                          Name is fixed to wan2.2. Sizes: i2v-a14b (default), t2v-a14b."
+}
+
 STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="wan2.2"

@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="emotion2vec"
 MODEL_SIZE="plus_large"
+
+show_model_help() {
+    echo "                          Emotion2vec name/size is fixed to emotion2vec-plus_large."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="sensevoice"
 MODEL_SIZE="small"
+
+show_model_help() {
+    echo "                          SenseVoice name/size is fixed to sensevoice-small."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

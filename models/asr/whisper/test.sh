@@ -14,6 +14,10 @@ SKIP_DOWNLOAD="false"
 MODEL_NAME="whisper"
 MODEL_SIZE="medium" # medium or large-v3-turbo
 
+show_model_help() {
+    echo "                          Name is fixed to whisper. Sizes: medium (default), large-v3-turbo."
+}
+
 parse_args "$@"
 
 case "${MODEL_NAME}-${MODEL_SIZE}" in

@@ -8,6 +8,10 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
+show_model_help() {
+    echo "                          CosyVoice3 name/size is fixed to cosyvoice3-0.5b-2512."
+}
+
 STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="cosyvoice3"

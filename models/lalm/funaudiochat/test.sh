@@ -9,21 +9,13 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
-show_help() {
-    cat <<'EOF'
-Usage: test.sh [options]
-Options:
-  -s, --step              Steps: quant, build, demo, all. Default: demo.
-  -size, --model_size     Model size. Default: 8b.
-  -name, --model_name     Model name. Default: funaudiochat.
-  --ndevice               Number of devices. Default: 1.
-  --demo_mode             Demo mode. Choices: s2t, s2s, e2e.
-                          If omitted, run s2t, s2s, and e2e in order.
-  --skip_download         Skip model downloads. Raw model is required for quant; HMM model is used for demo-only runs.
-  --system_prompt         System prompt passed to demo.py.
-  -h, --help              Show this help message.
-EOF
-    exit 0
+show_model_help() {
+    echo "                          FunAudioChat name/size is fixed to funaudiochat-8b."
+    echo "  --ndevice               Number of devices for get_model.py, build.py, and demo.py. Default: 1."
+    echo "  --demo_mode             Demo stage passed to demo.py as --stage. Choices: s2t, s2s, e2e."
+    echo "                          Demo step only. If omitted, run s2t, s2s, and e2e in order."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
 }
 
 STEP="demo"

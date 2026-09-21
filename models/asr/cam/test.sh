@@ -12,6 +12,13 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="campplus"
 MODEL_SIZE="standard"
+
+show_model_help() {
+    echo "                          CAM name/size is fixed to campplus-standard."
+    echo "  --quant_type            Quantization type passed to ptq.py as --quant-type. Quant step only."
+    echo "                          Default: w8a8_sefp."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

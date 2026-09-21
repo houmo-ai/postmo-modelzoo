@@ -6,28 +6,19 @@ fi
 IMODELZOO_TEST_COMMON_SH=1
 declare -Ag IMODELZOO_PYTHON_PACKAGE_CHECK_CACHE=()
 
+show_model_help() {
+    :
+}
+
 show_help() {
     echo "Usage: $0 [options]"
     echo "Options:"
     echo "  -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all."
     echo "                          Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build."
-    echo "  -size, --model_size     Model size."
-    echo "  -name, --model_name     Model name."
-    echo "  -b, --batch             Batch size (requires model supports multi_batch feature)."
-    echo "  --multi_batch           Enable multi-batch mode (Enable this parameter when the batch count supported by the model is unknown)."
-    echo "  --mtp                   Enable mtp mode."
-    echo "  --lora                  Enable lora mode."
-    echo "  --dflash                Enable dflash mode."
-    echo "  --ndevice               Number of devices."
-    echo "  --context_length        Model context length."
-    echo "  --prefill_length        Model prefill length."
-    echo "  --image_sizes           Image sizes (width,height), e.g. 448,448 896,896. Can be specified multiple times."
-    echo "  --quant_type            Quantization type, e.g. w4a8, w8a8, w8a16."
-    echo "  --demo_mode             Demo mode. Model-specific meaning."
-    echo "  --backend               Demo backend. Model-specific meaning."
+    echo "  -name, --model_name     Model name. Default is set by each model test.sh."
+    echo "  -size, --model_size     Model size supported by the selected model name. Default is set by each model test.sh."
+    show_model_help
     echo "  --skip_download         If specified, all dependencies must have been fully downloaded previously without this flag. Already downloaded dependencies won't be re-downloaded regardless of this parameter."
-    echo "  --system_prompt         System prompt passed through to demos that support it."
-    echo "  --do-argmax             Pass --do-argmax through to demos that support it. Default sampling is unchanged."
     echo "  -h, --help              Show this help message."
     exit 0
 }

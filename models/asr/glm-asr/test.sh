@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="glm-asr"
 MODEL_SIZE="nano-2512"
+
+show_model_help() {
+    echo "                          GLM-ASR name/size is fixed to glm-asr-nano-2512."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

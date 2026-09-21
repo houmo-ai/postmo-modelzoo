@@ -8,6 +8,15 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
+show_model_help() {
+    echo "                          Z-Image name/size is fixed to z-image-turbo-6b."
+    echo "  --quant_type            Quantization type. Quant: passed to ptq.py. Demo-only download: passed to get_model.py."
+    echo "                          If omitted, get_model.py/ptq.py use config.yaml (w8a8h1_sefp)."
+    echo "  --context_length        Context length passed to build.py. Build step only."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
+}
+
 STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="z-image-turbo"

@@ -13,6 +13,13 @@ SKIP_DOWNLOAD="false"
 MODEL_NAME="ct_transformer"
 MODEL_SIZE="large"
 QUANT_TYPE=""
+
+show_model_help() {
+    echo "                          CT-Transformer name/size is fixed to ct_transformer-large."
+    echo "  --quant_type            Quantization type passed to ptq.py as --quant_type. Quant step only."
+    echo "                          Default: w8a8_sefp."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

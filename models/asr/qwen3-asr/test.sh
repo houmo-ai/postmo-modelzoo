@@ -12,6 +12,15 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_SIZE="0.6b"
 MODEL_NAME="qwen3-asr"
+
+show_model_help() {
+    echo "                          Names: qwen3-asr (default), qwen3-forcealigner."
+    echo "                          Sizes: qwen3-asr 0.6b/1.7b; qwen3-forcealigner 0.6b only. Default: 0.6b."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. qwen3-asr demo only; ignored for qwen3-forcealigner."
+    echo "  --do-argmax             Use Argmax decoding in demo.py. Consumed by the qwen3-asr demo only."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"
@@ -94,8 +103,8 @@ if should_run_step "demo"; then
     )
     if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
+        demo_args+=("${DO_ARGMAX_ARGS[@]}")
     fi
-    demo_args+=("${DO_ARGMAX_ARGS[@]}")
     python3 demo.py "${demo_args[@]}"
     if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
         python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
