@@ -29,6 +29,14 @@ class CommandRequest:
 
 def resolve_command_request(args: Namespace, parser: ArgumentParser) -> CommandRequest:
     command = args.command
+    if command == "model":
+        if args.list_models and args.model_id is not None:
+            parser.error("hmatc model accepts either --list or MODEL_ID, not both")
+        if args.list_models:
+            return CommandRequest("model.list", args)
+        if args.model_id is not None:
+            return CommandRequest("model.describe", args)
+        parser.error("hmatc model requires either --list or MODEL_ID")
     if command == "build":
         return CommandRequest(
             "build.hmonnx" if args.hmonnx is not None else "build.config", args
@@ -78,14 +86,10 @@ def _resolve_eval_request(args: Namespace, parser: ArgumentParser) -> CommandReq
 
     if has_llm_arg:
         if not has_all_llm_args:
-            parser.error(
-                f"hmatc eval without -c/--config requires {required_args}"
-            )
+            parser.error(f"hmatc eval without -c/--config requires {required_args}")
         return CommandRequest("eval.llm", args)
 
     if args.config:
         return CommandRequest("eval.config", args)
 
-    parser.error(
-        f"hmatc eval requires either -c/--config or {required_args}"
-    )
+    parser.error(f"hmatc eval requires either -c/--config or {required_args}")

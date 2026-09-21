@@ -2,7 +2,7 @@
 #
 # File: processor.py
 # Description:
-#   Provide local tokenizer and fixed-size image processing for Ornith.
+#   Provide local tokenizer and dynamic image processing for Ornith.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,10 +18,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import math
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-import numpy as np
 import torch
 from PIL import Image
 
@@ -55,20 +55,8 @@ def _load_image(value):
         return image.convert("RGB").copy()
 
 
-def _resize_image_element(element):
-    for field in ("resized_height", "resized_width"):
-        if field not in element:
-            raise ValueError(f"image message requires {field}")
-    height = int(element["resized_height"])
-    width = int(element["resized_width"])
-    if height <= 0 or width <= 0:
-        raise ValueError(f"invalid image size: {height}x{width}")
-    image = _load_image(element.get("image"))
-    return image.resize((width, height))
-
-
 def process_visual_info(messages):
-    """Return fixed-size local images and an empty video list."""
+    """Load local images and leave resizing to the image processor."""
     images = []
     for message in messages:
         content = message.get("content", [])
@@ -80,7 +68,7 @@ def process_visual_info(messages):
             if element.get("type") == "video":
                 raise ValueError("Ornith processor does not support video inputs")
             if element.get("type") == "image":
-                images.append(_resize_image_element(element))
+                images.append(_load_image(element.get("image")))
     return images, []
 
 
@@ -121,20 +109,9 @@ class OrnithProcessor:
             self.tokenizer.chat_template = self.chat_template
         return self.tokenizer.apply_chat_template(messages, **kwargs)
 
-    def _validate_images(self, images):
-        factor = self.patch_size * self.merge_size
-        for image in images:
-            width, height = image.size
-            if height % factor or width % factor:
-                raise ValueError(
-                    f"image size {height}x{width} must be divisible by {factor}"
-                )
-
     def _prepare_images(self, images):
-        self._validate_images(images)
         image_inputs = self.image_processor(
             images=images,
-            do_resize=False,
             return_tensors="pt",
         )
         data = dict(image_inputs)
@@ -147,14 +124,15 @@ class OrnithProcessor:
                 f"image count {len(images)}"
             )
         data["image_grid_thw"] = image_grid_thw
-        data["hm_pixel_values"] = [self._hm_pixels(image) for image in images]
+        pixel_values = torch.as_tensor(data.pop("pixel_values"))
+        split_sizes = [int(grid.prod().item()) for grid in image_grid_thw]
+        if int(pixel_values.shape[0]) != sum(split_sizes):
+            raise ValueError(
+                f"pixel_values has {pixel_values.shape[0]} patches, "
+                f"but image grids declare {sum(split_sizes)}"
+            )
+        data["hm_pixel_values"] = list(torch.split(pixel_values, split_sizes))
         return data
-
-    def _hm_pixels(self, image):
-        pixels = np.asarray(image, dtype=np.uint8)
-        pixels = np.ascontiguousarray(pixels.transpose(2, 0, 1))
-        tensor = torch.from_numpy(pixels).unsqueeze(0).unsqueeze(2)
-        return tensor.repeat(1, 1, self.temporal_patch_size, 1, 1)
 
     def __call__(
         self,
@@ -205,8 +183,7 @@ class OrnithProcessor:
 
 def create_processor(
     tokenizer_dir,
-    max_h,
-    max_w,
+    max_image_tokens,
     patch_size,
     merge_size=DEFAULT_MERGE_SIZE,
     temporal_patch_size=DEFAULT_TEMPORAL_PATCH_SIZE,
@@ -226,12 +203,12 @@ def create_processor(
         chat_template = template_path.read_text(encoding="utf-8")
 
     image_processor = Qwen2VLImageProcessor(
-        do_resize=False,
+        do_resize=True,
         patch_size=patch_size,
         merge_size=merge_size,
         temporal_patch_size=temporal_patch_size,
-        min_pixels=max_h * max_w,
-        max_pixels=max_h * max_w,
+        min_pixels=65536,
+        max_pixels=max_image_tokens * merge_size**2 * patch_size**2,
     )
     return OrnithProcessor(
         tokenizer=tokenizer,
@@ -241,3 +218,108 @@ def create_processor(
         temporal_patch_size=temporal_patch_size,
         chat_template=chat_template,
     )
+
+
+def _merge_major(tensor, t, h, w, merge_size):
+    leading_shape = tensor.shape[:-2]
+    tensor = tensor.unsqueeze(-3).expand(*leading_shape, t, h, w)
+    tensor = tensor.reshape(
+        *leading_shape,
+        t,
+        h // merge_size,
+        merge_size,
+        w // merge_size,
+        merge_size,
+    )
+    leading_dims = list(range(len(leading_shape)))
+    base = len(leading_shape)
+    tensor = tensor.permute(*leading_dims, base, base + 1, base + 3, base + 2, base + 4)
+    return tensor.flatten(len(leading_shape))
+
+
+def build_visual_inputs(
+    pixel_values,
+    grid_thw,
+    image_token_capacity,
+    num_position_embeddings,
+):
+    """Pad one image and build the static visual-gear inputs."""
+    t, h, w = (int(value) for value in grid_thw.reshape(-1).tolist())
+    if t != 1 or h <= 0 or w <= 0:
+        raise ValueError(f"unsupported visual grid: {(t, h, w)}")
+    if h % DEFAULT_MERGE_SIZE or w % DEFAULT_MERGE_SIZE:
+        raise ValueError(
+            f"visual grid {(t, h, w)} must be divisible by {DEFAULT_MERGE_SIZE}"
+        )
+
+    valid_patches = t * h * w
+    patch_capacity = int(image_token_capacity) * DEFAULT_MERGE_SIZE**2
+    pixels = torch.as_tensor(pixel_values, dtype=torch.float16).reshape(
+        1, valid_patches, -1
+    )
+    if valid_patches > patch_capacity:
+        raise ValueError(
+            f"image needs {valid_patches} patches, but selected visual gear "
+            f"holds {patch_capacity}"
+        )
+    if valid_patches < patch_capacity:
+        padding = pixels.new_zeros(
+            (1, patch_capacity - valid_patches, pixels.shape[-1])
+        )
+        pixels = torch.cat((pixels, padding), dim=1)
+
+    grid_side = math.isqrt(int(num_position_embeddings))
+    if grid_side * grid_side != int(num_position_embeddings):
+        raise ValueError("vision num_position_embeddings must be a perfect square")
+    h_coords = torch.linspace(0, grid_side - 1, h)
+    w_coords = torch.linspace(0, grid_side - 1, w)
+    h_floor = h_coords.to(torch.int64)
+    w_floor = w_coords.to(torch.int64)
+    h_ceil = (h_floor + 1).clamp(max=grid_side - 1)
+    w_ceil = (w_floor + 1).clamp(max=grid_side - 1)
+    dh = h_coords - h_floor
+    dw = w_coords - w_floor
+    position_ids = torch.stack(
+        (
+            h_floor[:, None] * grid_side + w_floor[None, :],
+            h_floor[:, None] * grid_side + w_ceil[None, :],
+            h_ceil[:, None] * grid_side + w_floor[None, :],
+            h_ceil[:, None] * grid_side + w_ceil[None, :],
+        )
+    )
+    position_weights = torch.stack(
+        (
+            (1 - dh)[:, None] * (1 - dw)[None, :],
+            (1 - dh)[:, None] * dw[None, :],
+            dh[:, None] * (1 - dw)[None, :],
+            dh[:, None] * dw[None, :],
+        )
+    )
+    position_ids = _merge_major(position_ids, t, h, w, DEFAULT_MERGE_SIZE).reshape(
+        4, -1
+    )
+    position_weights = _merge_major(
+        position_weights, t, h, w, DEFAULT_MERGE_SIZE
+    ).reshape(4, -1)
+
+    rows = torch.arange(h).view(h, 1).expand(h, w)
+    cols = torch.arange(w).view(1, w).expand(h, w)
+    rows = _merge_major(rows, t, h, w, DEFAULT_MERGE_SIZE).reshape(-1)
+    cols = _merge_major(cols, t, h, w, DEFAULT_MERGE_SIZE).reshape(-1)
+
+    padded_ids = torch.zeros((4, patch_capacity), dtype=torch.int64)
+    padded_weights = torch.zeros((4, patch_capacity), dtype=torch.float16)
+    rotary_ids = torch.zeros((2, patch_capacity), dtype=torch.int64)
+    padded_ids[:, :valid_patches] = position_ids
+    padded_weights[:, :valid_patches] = position_weights.to(torch.float16)
+    rotary_ids[0, :valid_patches] = rows
+    rotary_ids[1, :valid_patches] = cols
+    attention_mask = torch.zeros((1, 1, 1, patch_capacity), dtype=torch.float16)
+    attention_mask[..., valid_patches:] = -torch.finfo(torch.float16).max
+    return {
+        "pixel_values": pixels,
+        "position_ids": padded_ids,
+        "position_weights": padded_weights,
+        "rotary_position_ids": rotary_ids,
+        "attention_mask": attention_mask,
+    }

@@ -89,16 +89,22 @@ def main():
     log_level = log_level_map.get(args.log_level, logging.INFO)
     logger.setLevel(log_level)
 
-    # print version info
-    logger.info(
-        f"Hmatc version: {__version__}, commit: {__commit__}, build time: {__build_time__}"
-    )
-
-    # Set random seed
-    set_random_seed(1234)
-    # command
     current_command = args.command
     request = resolve_command_request(args, parser)
+
+    # print version info
+    if not (request.kind.startswith("model.") and args.json):
+        logger.info(
+            f"Hmatc version: {__version__}, commit: {__commit__}, "
+            f"build time: {__build_time__}"
+        )
+    if request.kind in {"model.list", "model.describe"}:
+        from .model_commands import run_model_command
+
+        return run_model_command(request)
+
+    # Set random seed for commands that execute a model.
+    set_random_seed(1234)
     if request.kind == "eval.llm":
         from .lm_eval import run_lm_eval
 

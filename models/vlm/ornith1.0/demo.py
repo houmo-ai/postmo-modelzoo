@@ -4,7 +4,7 @@
 #
 # File: demo.py
 # Description:
-#   Run Ornith 1.0 multimodal generation with the standalone TCIM runtime.
+#   Run Ornith 1.0 multimodal generation with HMM or HMONNX artifacts.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,15 +21,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import json
 import math
 import os
+import re
 import sys
 from collections import namedtuple
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 MODEL_DIR = Path(__file__).resolve().parent
 IMODELZOO_ROOT = MODEL_DIR.parents[2]
@@ -37,14 +38,13 @@ HOUMO_ENGINE = IMODELZOO_ROOT / "utils" / "python"
 sys.path.insert(0, str(HOUMO_ENGINE))
 
 from houmo_engine.perf import PerfTracker
-from processor import create_processor, process_visual_info
+from processor import build_visual_inputs, create_processor, process_visual_info
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 if HOUMO_TARGET not in (None, "xh2"):
     raise ValueError(f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}")
 
-DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
-DEFAULT_OUTPUT_DIR = MODEL_DIR / "output" / "xh2"
+DEFAULT_MODEL_PATH = MODEL_DIR / "output" / "xh2"
 DEFAULT_IMAGE_PATH = IMODELZOO_ROOT / "data" / "pic" / "beach.jpeg"
 IMAGE_TOKEN_ID = 248056
 VIDEO_TOKEN_ID = 248057
@@ -53,6 +53,27 @@ SPATIAL_MERGE_SIZE = 2
 TEMPORAL_PATCH_SIZE = 2
 E2E_STAGE = "llm.e2e"
 TTFT_STAGE = "llm.ttft"
+
+
+def _parse_devices(value):
+    parts = value.split(",")
+    if not parts or any(not part.strip() for part in parts):
+        raise argparse.ArgumentTypeError(
+            "device IDs must be a non-empty comma-separated list, for example 0 or 0,1"
+        )
+    try:
+        devices = [int(part.strip()) for part in parts]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"invalid device list {value!r}; expected non-negative integer IDs"
+        ) from exc
+    if any(device < 0 for device in devices):
+        raise argparse.ArgumentTypeError("device IDs must be non-negative")
+    if len(set(devices)) != len(devices):
+        raise argparse.ArgumentTypeError("device IDs must not contain duplicates")
+    if len(devices) > 4:
+        raise argparse.ArgumentTypeError("at most 4 device IDs are supported")
+    return devices
 
 
 @dataclass
@@ -71,31 +92,104 @@ class _GenerationTimers:
     e2e_active: bool = True
 
 
-def load_model_config(config_path, model_name=None, model_size=None):
-    with Path(config_path).open("r", encoding="utf-8") as stream:
-        config = yaml.safe_load(stream)
-    model_configs = config.get("model_configs", {})
-    selected_name = model_name or config.get("default_model_name")
-    if (
-        selected_name not in model_configs
-        and model_name is None
-        and len(model_configs) == 1
-    ):
-        selected_name = next(iter(model_configs))
-    size_configs = model_configs.get(selected_name, {})
-    selected_size = model_size or config.get("default_model_size")
-    if (
-        selected_size not in size_configs
-        and model_size is None
-        and len(size_configs) == 1
-    ):
-        selected_size = next(iter(size_configs))
-    try:
-        return selected_name, selected_size, size_configs[selected_size]
-    except KeyError as error:
+def _find_unique(model_dir, pattern, role):
+    matches = sorted(model_dir.glob(pattern))
+    if len(matches) != 1:
+        raise FileNotFoundError(
+            f"Expected exactly one {role} artifact matching {pattern!r} under "
+            f"{model_dir}, found {[path.name for path in matches]}"
+        )
+    return matches[0]
+
+
+def _find_visual_gears(model_dir, extension):
+    pattern = re.compile(rf"_visual_m([1-9][0-9]*){re.escape(extension)}$")
+    gears = {}
+    for path in model_dir.glob(f"*_visual_m*{extension}"):
+        match = pattern.search(path.name)
+        if match:
+            capacity = int(match.group(1))
+            if capacity in gears:
+                raise ValueError(f"Duplicate visual gear m{capacity} under {model_dir}")
+            gears[capacity] = path
+    if not gears:
+        raise FileNotFoundError(f"No visual gear artifacts found under {model_dir}")
+    return dict(sorted(gears.items()))
+
+
+def _require_runtime_asset(model_dir, relative_path):
+    path = model_dir / "hmquant" / relative_path
+    if not path.exists():
+        raise FileNotFoundError(f"Required runtime asset does not exist: {path}")
+    return path
+
+
+def _metadata_artifact(package_dir, metadata, name, expected_type):
+    entry = metadata.get(name)
+    if not isinstance(entry, dict) or entry.get("type") != expected_type:
         raise ValueError(
-            f"unsupported model configuration: {selected_name}-{selected_size}"
-        ) from error
+            f"export_meta_info.json entry {name!r} must have type {expected_type!r}"
+        )
+    relative_path = entry.get("path")
+    if not isinstance(relative_path, str) or not relative_path:
+        raise ValueError(f"export_meta_info.json entry {name!r} has no path")
+    path = (package_dir / relative_path).resolve()
+    if package_dir.resolve() not in path.parents:
+        raise ValueError(f"Artifact path escapes HMONNX package: {relative_path}")
+    if not path.exists():
+        raise FileNotFoundError(f"Required HMONNX artifact does not exist: {path}")
+    return path
+
+
+def _resolve_hmonnx_artifacts(model_dir):
+    package_dir = (
+        model_dir
+        if (model_dir / "export_meta_info.json").is_file()
+        else model_dir / "hmquant"
+    )
+    metadata_path = package_dir / "export_meta_info.json"
+    if not metadata_path.is_file():
+        raise FileNotFoundError(
+            f"HMONNX package metadata does not exist: {metadata_path}"
+        )
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise ValueError(f"HMONNX package metadata must be a mapping: {metadata_path}")
+
+    visual_paths = {}
+    visual_pattern = re.compile(r"visual_m([1-9][0-9]*)$")
+    for name, entry in metadata.items():
+        match = visual_pattern.fullmatch(name)
+        if match and isinstance(entry, dict) and entry.get("type") == "hmonnx":
+            visual_paths[int(match.group(1))] = _metadata_artifact(
+                package_dir, metadata, name, "hmonnx"
+            )
+    if not visual_paths:
+        raise ValueError(
+            "export_meta_info.json declares no visual_m* HMONNX components"
+        )
+
+    return {
+        "prefill": _metadata_artifact(package_dir, metadata, "prefill", "prefill"),
+        "decode": _metadata_artifact(package_dir, metadata, "decode", "decode"),
+        "visual": dict(sorted(visual_paths.items())),
+        "embedding": _metadata_artifact(
+            package_dir, metadata, "quant_embedding", "embedding"
+        ),
+        "tokenizer": _metadata_artifact(
+            package_dir, metadata, "tokenizer", "tokenizer"
+        ),
+    }
+
+
+def _load_backend_runtime(backend):
+    if backend == "hmonnx":
+        from hmatc.infer import runtime
+
+        return runtime
+    import tcim_lite
+
+    return tcim_lite.runtime
 
 
 def _names(runtime, kind):
@@ -118,18 +212,38 @@ class _VisualGridCursor:
         self.video_index = 0
 
 
+def _cache_input_groups(names):
+    names = tuple(names)
+    attention = sorted(
+        name
+        for name in names
+        if name.endswith("_self_attn_kcache_input")
+        or name.endswith("_self_attn_vcache_input")
+    )
+    conv = sorted(name for name in names if name.startswith("past_conv_cache_"))
+    recurrent = sorted(
+        name for name in names if name.startswith("past_recurrent_state_")
+    )
+    return attention, conv, recurrent
+
+
+def _hmonnx_decode_dummy_tensors(model_path):
+    import onnx
+
+    graph = onnx.load(str(model_path), load_external_data=False).graph
+    names = (value.name for value in graph.input)
+    attention, conv, recurrent = _cache_input_groups(names)
+    if not recurrent:
+        raise RuntimeError("Ornith decode HMONNX is missing recurrent cache inputs")
+    return tuple(attention + conv + recurrent)
+
+
 def _inspect_cache_contract(prefill, decode):
     prefill_inputs = _names(prefill, "inputs")
     decode_inputs = _names(decode, "inputs")
     prefill_outputs = _names(prefill, "outputs")
     decode_outputs = _names(decode, "outputs")
-    attention = sorted(name for name in prefill_inputs if "model_layers" in name)
-    conv = sorted(
-        name for name in prefill_inputs if name.startswith("past_conv_cache_")
-    )
-    recurrent = sorted(
-        name for name in prefill_inputs if name.startswith("past_recurrent_state_")
-    )
+    attention, conv, recurrent = _cache_input_groups(prefill_inputs)
     recurrent_outputs = {
         name.replace("past_recurrent_state_", "recurrent_state_out_")
         for name in recurrent
@@ -186,23 +300,12 @@ def bind_model_caches(prefill, decode):
     _bind_cache_aliases(prefill, decode, contract)
 
 
-def get_visual_input_size(visual):
-    """Return the fixed height and width expected by the visual HMM."""
-    input_name = visual.get_input_name(0)
-    shape = _shape(visual, input_name)
-    if len(shape) != 5:
-        raise RuntimeError(f"Unexpected visual input shape for {input_name!r}: {shape}")
-    return shape[-2], shape[-1]
-
-
-def build_image_content(image_paths, height, width):
-    """Build image messages using the visual HMM's fixed input size."""
+def build_image_content(image_paths):
+    """Build image messages and let the processor choose each image size."""
     return [
         {
             "type": "image",
             "image": str(path),
-            "resized_height": height,
-            "resized_width": width,
         }
         for path in image_paths
     ]
@@ -381,11 +484,10 @@ def collect_generated_tokens(first_token, eos_token_id, max_new_tokens, decode_t
     return generated
 
 
-def _processor(tokenizer_dir, max_h, max_w, patch_size):
+def _processor(tokenizer_dir, max_image_tokens, patch_size):
     return create_processor(
         tokenizer_dir,
-        max_h=max_h,
-        max_w=max_w,
+        max_image_tokens=max_image_tokens,
         patch_size=patch_size,
         merge_size=SPATIAL_MERGE_SIZE,
         temporal_patch_size=TEMPORAL_PATCH_SIZE,
@@ -442,7 +544,8 @@ def _shape(runtime, name):
 
 
 def _set(runtime, name, value):
-    expected = _shape(runtime, name)
+    info = runtime.get_input_info(name)
+    expected = tuple(int(x) for x in info.shape)
     array = np.asarray(value)
     if array.shape != expected:
         if array.size != math.prod(expected):
@@ -450,31 +553,45 @@ def _set(runtime, name, value):
                 f"Input shape mismatch for {name!r}: expected {expected}, got {array.shape}"
             )
         array = array.reshape(expected)
-    runtime.set_input(name, array)
+    runtime.set_input(name, array.astype(np.dtype(info.dtype), copy=False))
 
 
 class OrnithRuntime:
     def __init__(self, args, perf):
         import torch
-        import tcim_lite as tcim
 
         self.args = args
         self.perf = perf
         self.torch = torch
-        devices = list(range(args.ndevice))
-        manager = tcim.runtime.WeightManager(
-            tcim.runtime.DevManager(devices, "Xh2HalBackend")
+        devices = list(args.devices)
+        self.backend_runtime = _load_backend_runtime(args.backend)
+        backend_name = "hmonnx" if args.backend == "hmonnx" else "Xh2HalBackend"
+        manager = self.backend_runtime.WeightManager(
+            self.backend_runtime.DevManager(devices, backend_name)
         )
-        prefill_option = tcim.runtime.Option(manager)
-        decode_option = tcim.runtime.Option(manager)
-        self.prefill = tcim.runtime.load(args.prefill_path, option=prefill_option)
-        dummy = [
-            self.prefill.get_input_name(i)
-            for i in range(self.prefill.get_num_inputs())
-            if "model_layers" in self.prefill.get_input_name(i)
-        ]
-        decode_option.set_dummy_tensors(dummy)
-        self.decode = tcim.runtime.load(args.decode_path, option=decode_option)
+        if args.backend == "hmonnx":
+            decode_dummy_tensors = _hmonnx_decode_dummy_tensors(args.decode_path)
+            self.prefill, self.decode = self.backend_runtime.load_model_group(
+                args.prefill_path,
+                args.decode_path,
+                option=self.backend_runtime.Option(manager),
+                decode_dummy_tensors=decode_dummy_tensors,
+            )
+        else:
+            prefill_option = self.backend_runtime.Option(manager)
+            decode_option = self.backend_runtime.Option(manager)
+            self.prefill = self.backend_runtime.load(
+                args.prefill_path, option=prefill_option
+            )
+            dummy = [
+                self.prefill.get_input_name(i)
+                for i in range(self.prefill.get_num_inputs())
+                if "model_layers" in self.prefill.get_input_name(i)
+            ]
+            decode_option.set_dummy_tensors(dummy)
+            self.decode = self.backend_runtime.load(
+                args.decode_path, option=decode_option
+            )
         bind_model_caches(self.prefill, self.decode)
         self.prefill_length = _shape(self.prefill, "input_1")[1]
         self.embedding_len = _shape(self.prefill, "input_1")[2]
@@ -488,8 +605,31 @@ class OrnithRuntime:
             .reshape(-1, self.embedding_len)
             .float()
         )
+        self.visual_paths = args.visual_paths
+        self.visual_models = {}
+        self.visual_manager = self.backend_runtime.WeightManager(
+            self.backend_runtime.DevManager(devices, backend_name)
+        )
+        config_path = Path(args.tokenizer_dir) / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        vision_config = config.get("vision_config") or {}
+        patch_size = int(vision_config.get("patch_size", 16))
+        merge_size = int(vision_config.get("spatial_merge_size", 2))
+        temporal_patch_size = int(vision_config.get("temporal_patch_size", 2))
+        if merge_size != SPATIAL_MERGE_SIZE:
+            raise ValueError(
+                f"Unsupported spatial_merge_size: {merge_size}; "
+                f"expected {SPATIAL_MERGE_SIZE}"
+            )
+        if temporal_patch_size != TEMPORAL_PATCH_SIZE:
+            raise ValueError(
+                f"Unsupported temporal_patch_size: {temporal_patch_size}; "
+                f"expected {TEMPORAL_PATCH_SIZE}"
+            )
         self.processor = _processor(
-            args.tokenizer_dir, args.max_size_h, args.max_size_w, args.patch_size
+            args.tokenizer_dir,
+            max_image_tokens=max(self.visual_paths),
+            patch_size=patch_size,
         )
         self.tokenizer = self.processor.tokenizer
         self.sampling = Sampling(
@@ -500,17 +640,9 @@ class OrnithRuntime:
             args.repetition_penalty,
         )
         self.clear_cache()
-        self.visual = None
-        self.visual_height = args.max_size_h
-        self.visual_width = args.max_size_w
-        if args.visual_path:
-            visual_manager = tcim.runtime.WeightManager(
-                tcim.runtime.DevManager([0], "Xh2HalBackend")
-            )
-            self.visual = tcim.runtime.load(
-                args.visual_path, option=tcim.runtime.Option(visual_manager)
-            )
-            self.visual_height, self.visual_width = get_visual_input_size(self.visual)
+        self.visual_num_positions = int(
+            vision_config.get("num_position_embeddings", 2304)
+        )
 
     def _load_embedding(self, path):
         value = self.torch.load(path, map_location="cpu", weights_only=False)
@@ -524,25 +656,54 @@ class OrnithRuntime:
                 _set(self.prefill, name, zeros)
                 _set(self.decode, name, zeros)
 
-    def run_visual(self, pixels):
-        if self.visual is None:
-            raise RuntimeError("visual model not loaded")
+    def _visual_model(self, capacity):
+        if capacity not in self.visual_models:
+            self.visual_models[capacity] = self.backend_runtime.load(
+                str(self.visual_paths[capacity]),
+                option=self.backend_runtime.Option(self.visual_manager),
+            )
+        return self.visual_models[capacity]
+
+    def _select_visual_gear(self, grid):
+        patch_tokens = int(grid.prod().item())
+        merge_unit = SPATIAL_MERGE_SIZE**2
+        if patch_tokens % merge_unit:
+            raise ValueError(
+                f"visual patch count {patch_tokens} is not divisible by {merge_unit}"
+            )
+        image_tokens = patch_tokens // merge_unit
+        for capacity in self.visual_paths:
+            if image_tokens <= capacity:
+                return capacity, image_tokens
+        raise ValueError(
+            f"image needs {image_tokens} visual tokens, exceeding largest gear "
+            f"{max(self.visual_paths)}"
+        )
+
+    def run_visual(self, pixels, grids):
         import torch
 
         output = []
-        name = self.visual.get_input_name(0)
-        for pixel in pixels:
+        for pixel, grid in zip(pixels, grids, strict=True):
+            capacity, valid_image_tokens = self._select_visual_gear(grid)
+            visual = self._visual_model(capacity)
+            values = build_visual_inputs(
+                pixel,
+                grid,
+                capacity,
+                self.visual_num_positions,
+            )
             with self.perf.scope("llm.visual.set_input"):
-                value = pixel.detach().cpu().numpy()
-                _set(self.visual, name, value)
+                for name, value in values.items():
+                    _set(visual, name, value.detach().cpu().numpy())
             with self.perf.scope("llm.visual.infer"):
-                self.visual.run()
-                self.visual.sync()
+                visual.run()
+                visual.sync()
             with self.perf.scope("llm.visual.get_output"):
                 value = torch.from_numpy(
-                    self.visual.get_output(self.visual.get_output_name(0)).numpy()
+                    visual.get_output(visual.get_output_name(0)).numpy()
                 )
-            output.append(value)
+            output.append(value[:, :valid_image_tokens])
         return output
 
     def rope_text(self, valid, length):
@@ -559,15 +720,7 @@ class OrnithRuntime:
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
-        content = (
-            build_image_content(
-                image_paths,
-                self.visual_height,
-                self.visual_width,
-            )
-            if image_paths
-            else []
-        )
+        content = build_image_content(image_paths) if image_paths else []
         content.append({"type": "text", "text": question})
         messages.append({"role": "user", "content": content})
         return messages
@@ -601,7 +754,10 @@ class OrnithRuntime:
                 )
                 input_ids = model_inputs["input_ids"]
                 embeds = F.embedding(input_ids, self.embedding_weight)
-            image_outputs = self.run_visual(model_inputs["hm_pixel_values"])
+            image_outputs = self.run_visual(
+                model_inputs["hm_pixel_values"],
+                model_inputs["image_grid_thw"],
+            )
             with self.perf.scope("llm.visual.postprocess"):
                 image_outputs = [
                     (
@@ -757,8 +913,8 @@ class OrnithRuntime:
         self.perf.reset(preserve_prefixes=("llm.init",))
         self.clear_cache()
         use_image = bool(image_paths)
-        if use_image and self.visual is None:
-            raise RuntimeError("visual model not loaded. Provide --visual_path.")
+        if use_image and not self.visual_paths:
+            raise RuntimeError("visual model artifacts are unavailable")
 
         timers = _GenerationTimers()
         self.perf.start(E2E_STAGE)
@@ -798,90 +954,72 @@ class OrnithRuntime:
                 self.perf.end(E2E_STAGE)
 
 
-def parse_bool(value):
-    if isinstance(value, bool):
-        return value
-    if value.lower() in {"1", "true", "yes", "on"}:
-        return True
-    if value.lower() in {"0", "false", "no", "off"}:
-        return False
-    raise argparse.ArgumentTypeError(f"expected boolean, got {value!r}")
-
-
 def parse_args():
     parser = argparse.ArgumentParser(description="Run the Ornith 1.0 VLM demo.")
     parser.add_argument(
-        "--config",
-        "--config_path",
-        dest="config_path",
-        default=str(DEFAULT_CONFIG_PATH),
+        "--model",
+        default=str(DEFAULT_MODEL_PATH),
+        help="model artifact directory (default: output/xh2)",
     )
-    parser.add_argument("--model_name", default=None)
-    parser.add_argument("--model_size", default=None)
+    parser.add_argument(
+        "--backend",
+        choices=("hmm", "hmonnx"),
+        default="hmm",
+        help="inference backend (default: hmm)",
+    )
     parser.add_argument("--question", default="描述这张图片")
     parser.add_argument("--system_prompt", default=None)
     parser.add_argument("--image_path", nargs="+", default=[str(DEFAULT_IMAGE_PATH)])
-    parser.add_argument("--prefill_path", default=None)
-    parser.add_argument("--decode_path", default=None)
-    parser.add_argument("--visual_path", default=None)
-    parser.add_argument("--embedding_path", default=None)
-    parser.add_argument("--tokenizer_dir", default=None)
-    parser.add_argument("--ndevice", type=int, default=None)
-    parser.add_argument("--batch", type=int, default=None)
-    parser.add_argument("--max_size_w", type=int, default=None)
-    parser.add_argument("--max_size_h", type=int, default=None)
-    parser.add_argument("--max_size_t", type=int, default=None)
-    parser.add_argument("--patch_size", type=int, default=16)
+    parser.add_argument(
+        "-d",
+        "--device",
+        dest="devices",
+        type=_parse_devices,
+        default=[0],
+        metavar="IDS",
+        help=(
+            "comma-separated runtime device IDs, up to 4 "
+            "(default: 0; examples: 1, 0,1, or 0,1,2,3)"
+        ),
+    )
     parser.add_argument("--max_new_tokens", "--max-new-tokens", type=int, default=1024)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--top_k", "--top-k", type=int, default=None)
     parser.add_argument("--top_p", "--top-p", type=float, default=1.0)
     parser.add_argument("--presence_penalty", type=float, default=0.0)
     parser.add_argument("--repetition_penalty", type=float, default=1.0)
-    parser.add_argument(
-        "--perf",
-        type=parse_bool,
-        nargs="?",
-        const=True,
-        default=True,
-    )
     args = parser.parse_args()
-    args.model_name, args.model_size, cfg = load_model_config(
-        args.config_path, args.model_name, args.model_size
-    )
-    args.ndevice = args.ndevice or int(cfg.get("ndevice", 1))
-    args.batch = args.batch or int(cfg.get("batch", 1))
-    if args.batch != 1:
-        raise ValueError("Ornith demo only supports batch=1")
-    args.max_size_w = args.max_size_w or int(cfg.get("max_size_w", 448))
-    args.max_size_h = args.max_size_h or int(cfg.get("max_size_h", 448))
-    args.max_size_t = args.max_size_t or int(cfg.get("max_size_t", 2))
-    prefix = f"{args.model_name}-{args.model_size}"
-    args.prefill_path = args.prefill_path or str(
-        DEFAULT_OUTPUT_DIR / f"{prefix}_prefill.hmm"
-    )
-    args.decode_path = args.decode_path or str(
-        DEFAULT_OUTPUT_DIR / f"{prefix}_decode.hmm"
-    )
-    args.visual_path = args.visual_path or str(
-        DEFAULT_OUTPUT_DIR
-        / f"{prefix}_visual_{args.max_size_w}x{args.max_size_h}x{args.max_size_t}.hmm"
-    )
-    args.embedding_path = args.embedding_path or str(
-        DEFAULT_OUTPUT_DIR / "hmquant" / "quant_embedding.pt"
-    )
-    args.tokenizer_dir = args.tokenizer_dir or str(
-        DEFAULT_OUTPUT_DIR / "hmquant" / "hf_config"
-    )
-    if args.ndevice > 1:
-        args.prefill_path = args.prefill_path.removesuffix(".hmm") + ".hmms"
-        args.decode_path = args.decode_path.removesuffix(".hmm") + ".hmms"
+    output_dir = Path(args.model).expanduser().resolve()
+    if not output_dir.is_dir():
+        raise NotADirectoryError(
+            f"Model artifact directory does not exist: {output_dir}"
+        )
+    if args.backend == "hmonnx":
+        artifacts = _resolve_hmonnx_artifacts(output_dir)
+        args.prefill_path = str(artifacts["prefill"])
+        args.decode_path = str(artifacts["decode"])
+        args.visual_paths = artifacts["visual"]
+        args.embedding_path = str(artifacts["embedding"])
+        args.tokenizer_dir = str(artifacts["tokenizer"])
+    else:
+        extension = ".hmms" if len(args.devices) > 1 else ".hmm"
+        args.prefill_path = str(
+            _find_unique(output_dir, f"*_prefill{extension}", "prefill")
+        )
+        args.decode_path = str(
+            _find_unique(output_dir, f"*_decode{extension}", "decode")
+        )
+        args.visual_paths = _find_visual_gears(output_dir, extension)
+        args.embedding_path = str(
+            _require_runtime_asset(output_dir, "quant_embedding.pt")
+        )
+        args.tokenizer_dir = str(_require_runtime_asset(output_dir, "hf_config"))
     return args
 
 
 def main():
     args = parse_args()
-    perf = PerfTracker.create(args.perf)
+    perf = PerfTracker.create(enabled=True)
     with perf.scope("llm.init"):
         model = OrnithRuntime(args, perf)
     print(f"\033[1;95m\nQ: {args.question}\nA: ", end="", flush=True)

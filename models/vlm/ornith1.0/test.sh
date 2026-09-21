@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 MODELS_DIR="${SCRIPT_DIR}"
@@ -13,92 +13,127 @@ if [[ ! -f "${MODELS_DIR}/test_common.sh" ]]; then
 fi
 source "${MODELS_DIR}/test_common.sh"
 
+COMMON_PARSE_ARGS_DEFINITION="$(declare -f parse_args)"
+eval "${COMMON_PARSE_ARGS_DEFINITION/parse_args/common_parse_args}"
+unset COMMON_PARSE_ARGS_DEFINITION
+
 STEP="demo"
+CONFIG_PATH="./configs/ornith-1.0-35b-a3b.yml"
+MODEL_SPECS_PATH="./model_specs.yml"
+MODEL_PATH=""
+DEVICE=""
 SKIP_DOWNLOAD="false"
-MODEL_NAME="ornith1.0"
-MODEL_SIZE="35b"
-NDEVICE=1
-CONFIG_PATH="${SCRIPT_DIR}/config.yaml"
-MODEL_DIR="${SCRIPT_DIR}/Ornith-1.0-35B"
+SYSTEM_PROMPT_ARGS=()
 
 show_model_help() {
-    echo "                          Name/size is fixed to ornith1.0-35b."
-    echo "  --ndevice               Number of devices for build.py and demo.py. Default: 1."
-    echo "  --quant_type            If the value starts with w4, ptq.py receives --bits 4. Quant step only."
+    echo "  -c, --config            HMATC configuration."
+    echo "                          Default: ./configs/ornith-1.0-35b-a3b.yml."
+    echo "  --model_specs           Download/release specification. Default: ./model_specs.yml."
+    echo "  --model                 Compiled artifact directory passed to demo.py."
+    echo "                          Omit to use demo.py's default: output/xh2."
+    echo "  --ndevice               Override get_model.py release lookup device count."
+    echo "  -d, --device            Up to 4 demo runtime device IDs, e.g. 0, 1, or 0,1,2,3."
+    echo "  --backend               Demo backend: hmm or hmonnx. Default: hmm."
+    echo "  --context_length        Override get_model.py release lookup context length."
+    echo "  --prefill_length        Override get_model.py release lookup prefill length."
     echo "  --system_prompt, --system-prompt"
-    echo "                          System prompt passed to demo.py. Demo step only."
+    echo "                          System prompt passed to demo.py."
+}
+
+parse_args() {
+    local common_args=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -c|--config)
+                [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'" >&2; exit 2; }
+                CONFIG_PATH="$2"
+                shift 2
+                ;;
+            --model_specs|--model-specs)
+                [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'" >&2; exit 2; }
+                MODEL_SPECS_PATH="$2"
+                shift 2
+                ;;
+            --model)
+                [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'" >&2; exit 2; }
+                MODEL_PATH="$2"
+                shift 2
+                ;;
+            -d|--device)
+                [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'" >&2; exit 2; }
+                DEVICE="$2"
+                shift 2
+                ;;
+            *)
+                common_args+=("$1")
+                shift
+                ;;
+        esac
+    done
+    common_parse_args "${common_args[@]}"
+}
+
+run_get_model() {
+    local file_type="$1"
+    local args=(--model_specs "${MODEL_SPECS_PATH}" --config "${CONFIG_PATH}" --type "${file_type}")
+    [[ -z "${MODEL_NAME:-}" ]] || args+=(--model_name "${MODEL_NAME}")
+    [[ -z "${MODEL_SIZE:-}" ]] || args+=(--model_size "${MODEL_SIZE}")
+    [[ -z "${BATCH:-}" ]] || args+=(--batch "${BATCH}")
+    [[ -z "${NDEVICE:-}" ]] || args+=(--ndevice "${NDEVICE}")
+    [[ -z "${CONTEXT_LENGTH:-}" ]] || args+=(--context_length "${CONTEXT_LENGTH}")
+    [[ -z "${PREFILL_LENGTH:-}" ]] || args+=(--prefill_length "${PREFILL_LENGTH}")
+    [[ -z "${QUANT_TYPE:-}" ]] || args+=(--quant_type "${QUANT_TYPE}")
+    "${TEST_VENV_PYTHON}" get_model.py "${args[@]}"
 }
 
 parse_args "$@"
-
 cd "${SCRIPT_DIR}"
+[[ -f "${CONFIG_PATH}" ]] || { echo "Error: Config not found: ${CONFIG_PATH}" >&2; exit 1; }
+[[ -f "${MODEL_SPECS_PATH}" ]] || { echo "Error: Model specs not found: ${MODEL_SPECS_PATH}" >&2; exit 1; }
 
 TEST_VENV_ACTIVE=0
 dir_path="ornith_venv"
-if [ -f "${SCRIPT_DIR}/requirements.txt" ]; then
-    setup_python_venv "${dir_path}" "${SCRIPT_DIR}/requirements.txt" "${dir_path} demo"
-    gptq_requirements="${HOUMO_EXAMPLES_PATH}/hmodel/gptqmodel/requirements.txt"
-    if [ -f "${gptq_requirements}" ]; then
-        pip3 install -r "${gptq_requirements}"
+trap 'if [[ "${TEST_VENV_ACTIVE:-0}" -eq 1 ]]; then cleanup_python_venv "${dir_path}"; fi' EXIT
+if [[ -f "${SCRIPT_DIR}/requirements.txt" ]]; then
+    export PYTHONPATH="${PYTHONPATH:-}"
+    setup_python_venv "${dir_path}" "${SCRIPT_DIR}/requirements.txt" "Ornith demo"
+    gptq_requirements="${HOUMO_EXAMPLES_PATH:-}/hmodel/gptqmodel/requirements.txt"
+    if [[ -n "${HOUMO_EXAMPLES_PATH:-}" && -f "${gptq_requirements}" ]]; then
+        "${TEST_VENV_PYTHON}" -m pip install -r "${gptq_requirements}"
     fi
 fi
 
 check_step_python_packages || exit 1
 
 if should_run_step "quant"; then
-    if ! check_gpu require; then
-        exit 1
+    if ! should_skip_download; then
+        echo "Download raw model."
+        run_get_model raw
     fi
-    if ! should_skip_download && [[ ! -d "${MODEL_DIR}" ]]; then
-        echo "Download raw model deepreinforce-ai/Ornith-1.0-35B."
-        GET_MODEL_ARGS=(
-            --config "${CONFIG_PATH}"
-            --type raw
-            --model_name "${MODEL_NAME}"
-            --model_size "${MODEL_SIZE}"
-        )
-        python3 get_model.py "${GET_MODEL_ARGS[@]}"
-    fi
-
-    PTQ_ARGS=(
-        --config "${CONFIG_PATH}"
-        --model_name "${MODEL_NAME}"
-        --model_size "${MODEL_SIZE}"
-        --model_dir "${MODEL_DIR}"
-    )
-    if [[ -n "${QUANT_TYPE}" && "${QUANT_TYPE}" == w4* ]]; then
-        PTQ_ARGS+=(--bits 4)
-    fi
-    python3 ptq.py "${PTQ_ARGS[@]}"
+    echo "Start model quantization through the xh2modelzoo unified interface."
+    run_hmatc quant -c "${CONFIG_PATH}"
 fi
 
 if should_run_step "build"; then
-    BUILD_ARGS=(
-        --config "${CONFIG_PATH}"
-        --model_name "${MODEL_NAME}"
-        --model_size "${MODEL_SIZE}"
-        --ndevice "${NDEVICE}"
-    )
-    python3 build.py "${BUILD_ARGS[@]}"
+    echo "Start model compilation."
+    run_hmatc build -c "${CONFIG_PATH}"
 fi
 
 if should_run_step "demo"; then
-    if [[ "$STEP" == "demo" ]] && ! should_skip_download; then
-        echo "Download pre-compiled model (${MODEL_NAME}-${MODEL_SIZE})."
-        GET_MODEL_ARGS=(
-            --type hmm
-            --model_name "${MODEL_NAME}"
-            --model_size "${MODEL_SIZE}"
-        )
-        python3 get_model.py "${GET_MODEL_ARGS[@]}"
+    if [[ "${STEP}" == "demo" ]] && ! should_skip_download; then
+        echo "Download pre-compiled model."
+        run_get_model hmm
     fi
-    echo "Execute Python demo (${MODEL_NAME}-${MODEL_SIZE})."
-    DEMO_ARGS=(
-        --config "${CONFIG_PATH}"
-        --model_name "${MODEL_NAME}"
-        --model_size "${MODEL_SIZE}"
-        --ndevice "${NDEVICE}"
-    )
-    DEMO_ARGS+=("${SYSTEM_PROMPT_ARGS[@]}")
-    python3 demo.py "${DEMO_ARGS[@]}"
+    demo_args=(--backend "${BACKEND:-hmm}")
+    if [[ -n "${MODEL_PATH}" ]]; then
+        demo_args+=(--model "${MODEL_PATH}")
+    fi
+    if [[ -n "${DEVICE}" ]]; then
+        demo_args+=(--device "${DEVICE}")
+    elif [[ -n "${NDEVICE:-}" ]]; then
+        demo_args+=(--device "$(get_devices_param "${NDEVICE}")")
+    fi
+    demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
+    echo "Execute Python demo."
+    "${TEST_VENV_PYTHON}" demo.py "${demo_args[@]}"
 fi

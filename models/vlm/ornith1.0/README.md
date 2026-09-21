@@ -1,322 +1,157 @@
-# Ornith 1.0-35B
+# Ornith 1.0-35B-A3B
 
-本示例展示如何量化、编译并运行 Ornith 1.0-35B 视觉语言模型，通过 `tcim_lite` 部署到后摩 XH2 设备上进行图文理解推理。模型目录复用 Qwen3.5 MoE 的 Merak 量化导出流程和 XH2 编译接口，运行时的 tokenizer、chat template、图片处理、cache 绑定、prefill 和 decode 逻辑由本目录实现。
+本示例通过 HMATC 调用 xh2modelzoo 统一接口，完成 Ornith 1.0-35B-A3B 的量化导出、XH2 编译和图文推理。
 
-[TOC]
+## 模型与配置
 
-## 1 模型说明
+- xh2modelzoo `model_id`：`ornith-1.0-35b-a3b`
+- 原始模型：[deepreinforce-ai/Ornith-1.0-35B](https://www.modelscope.cn/models/deepreinforce-ai/Ornith-1.0-35B)
+- 量化方法：`auto`，当前注册表会选择 AutoRound
+- 默认精度：W4A8；attention 和 shared expert 使用 W8A8
+- 默认组件：五档 `visual_m*`、`prefill`、`decode`
+- 本示例默认 prefill 长度：256，与当前 xh2modelzoo 注册缺省值一致
+- 本示例默认 context length：262144（256K），是显式发布规格；省略该字段时
+  xh2modelzoo 当前注册缺省值为 2048
 
-本例使用的模型实现来源于 ModelScope 的预训练模型：
+配置分为两个相互独立的边界：
 
-- 模型名称：Ornith 1.0-35B
-- 来源：[deepreinforce-ai/Ornith-1.0-35B](https://www.modelscope.cn/models/deepreinforce-ai/Ornith-1.0-35B)
-- 许可：以模型来源页面及其随附许可文件为准
+- `configs/ornith-1.0-35b-a3b.yml`：仅供 HMATC 量化和编译使用；文件内的 `model.model_id` 是 xh2modelzoo 身份。
+- `model_specs.yml`：描述模型规格、ModelScope 下载源和内部制品发布参数，并通过 `config_path` 显式关联 HMATC 配置，供内外部展示及发版管理使用；HMATC 和 xh2modelzoo 均不读取该文件。
 
-预训练模型和编译产物不包含在本仓库中。下载、量化和运行模型前，请确认已获得相应模型及数据的使用权限。
+`model_specs.yml` 延续旧示例 `model_configs -> model_name -> model_size` 的组织方式。`model_name/model_size` 是发布身份，和 xh2modelzoo 的 `model_id` 分别维护，不再由工具配置相互推导。这里的 `quant_type: w4a8` 是发布展示字段，表示 LLM/模型主体的量化精度，不表示 visual、prefill、decode 等 HMONNX 组件的部署精度；实际执行参数以 `config_path` 指向的 HMATC 配置为准。
 
-本例仅适用于 XH2。当前目录使用 `config.yaml` 作为默认配置的单一真值来源，默认模型配置为：
-
-- `model_name=ornith1.0`
-- `model_size=35b`
-- `quant_type=w4a8`
-- `context_length=256k`
-- `prefill_length=256`
-- `ncore=2`
-- `ndevice=1`
-- `batch=1`
-- 视觉输入尺寸：`448x448x2`
-
-### 默认配置
-
-`demo.py` 默认读取 `config.yaml`，并根据模型名称和规格推导模型路径。默认图片为 `../../../data/pic/beach.jpeg`，默认问题为“描述这张图片”。Demo 当前仅支持 `batch=1`；当 `ndevice > 1` 时，prefill 和 decode 模型路径使用 `.hmms` 后缀，视觉模型仍使用 `.hmm`。
-
-### 资源要求
-
-- 运行平台：XH2。
-- Demo 默认使用 1 张设备，且仅支持 `batch=1`。
-- 量化硬件要求：暂无数据，请根据 Merak 工作流和实际量化环境确认。
-- 编译时 host 内存要求：暂无数据，请根据实际编译环境确认。
-- 设备运行所需显存及其他硬件资源：暂无数据，请根据目标 XH2 环境确认。
-
-### 用于校准的数据集
-
-量化流程使用的校准数据由 `config.yaml` 指向的 Merak workflow 配置决定。本仓库不分发该校准数据集；使用者需要按照对应 workflow 的要求准备数据，并遵守数据集原始许可及使用限制。
-
-## 2 快速开始
-
-以下命令默认在 Linux 环境、仓库根目录执行环境初始化后运行。
-
-### 2.1 环境准备
-
-初始化 iModelzoo 环境，进入 Ornith 模型目录并安装 Demo 依赖：
+## 环境准备
 
 ```bash
 source env.sh
 cd models/vlm/ornith1.0
+export HOUMO_TARGET=xh2
 pip3 install -r requirements.txt
-export HOUMO_TARGET=xh2
 ```
 
-`requirements.txt` 中包含 Demo 所需的 Python 依赖。量化和编译还需要与当前 Houmo XH2 工具链匹配的运行环境。
+量化和编译还需要当前 XH2 工具链以及 xh2modelzoo 所声明的 AutoRound/GPTQModel 依赖。
 
-### 2.2 获取模型和数据
-
-设置 `HOUMO_TARGET=xh2` 后，使用 `get_model.py` 下载模型。该脚本支持下载原始模型（`raw`）和预编译芯片模型（`hmm`）。
-
-下载原始模型用于量化：
+## 下载原始模型
 
 ```bash
-python3 get_model.py \
-    --config config.yaml \
-    --type raw \
-    --model_name ornith1.0 \
-    --model_size 35b
+python3 get_model.py --model_specs model_specs.yml --type raw
 ```
 
-默认原始模型目录为 `Ornith-1.0-35B/`。
+脚本读取 `model_specs.yml` 中的 `modelscope_repo`，默认将模型下载到 `models/Ornith-1.0-35B`。该目录与 HMATC 配置中的 `model.model_dir` 保持一致。
 
-如果只运行 Demo，可下载预编译芯片模型：
+只运行 Demo 时，可以从内部制品库下载预编译产物：
 
 ```bash
-python3 get_model.py \
-    --config config.yaml \
-    --type hmm \
-    --model_name ornith1.0 \
-    --model_size 35b
+python3 get_model.py --model_specs model_specs.yml --type hmm
 ```
 
-`--type` 的默认值为 `hmm`。默认下载源为 `jfrog`；如需从 ModelScope 下载，可增加 `--source_type modelscope`。下载文件默认保存到当前模型目录，也可以通过 `--download_dir` 和 `--extract_dir` 覆盖下载目录和解压目录。运行 Demo 前必须已有本地 HMM 和 `hmquant` 资源。
-
-默认 Demo 产物路径如下：
-
-- `output/${HOUMO_TARGET}/ornith1.0-35b_prefill.hmm`
-- `output/${HOUMO_TARGET}/ornith1.0-35b_decode.hmm`
-- `output/${HOUMO_TARGET}/ornith1.0-35b_visual_448x448x2.hmm`
-- `output/${HOUMO_TARGET}/hmquant/quant_embedding.pt`
-- `output/${HOUMO_TARGET}/hmquant/hf_config/`
-
-当使用多设备编译时，prefill 和 decode 产物为对应的 `.hmms` 文件，例如 `ornith1.0-35b_prefill.hmms` 和 `ornith1.0-35b_decode.hmms`。
-
-### 2.3 量化
-
-量化使用 `config.yaml` 中的 Merak workflow 配置，并将量化和导出结果整理到 `output/${HOUMO_TARGET}/hmquant/`。确保原始模型和量化环境已准备完成后，在模型目录执行：
+## 量化与编译
 
 ```bash
-python3 ptq.py \
-    --config config.yaml \
-    --model_name ornith1.0 \
-    --model_size 35b
+hmatc quant -c configs/ornith-1.0-35b-a3b.yml
+hmatc build -c configs/ornith-1.0-35b-a3b.yml
 ```
 
-常用量化选项：
-
-```bash
-# 从已有量化模型目录直接导出，跳过量化
-python3 ptq.py \
-    --config config.yaml \
-    --model_name ornith1.0 \
-    --model_size 35b \
-    --model_dir /path/to/quanted-model \
-    --export-from-quanted-model
-
-# 覆盖权重量化 bit 数，并覆盖视觉尺寸
-python3 ptq.py \
-    --bits 4 \
-    --max-size-w 448 \
-    --max-size-h 448 \
-    --max-size-t 2
-```
-
-`--dump-golden` 可在导出后生成 golden 数据，`--quick-test` 可在导出后执行 HMONNX 快速生成测试；这两个选项均不是运行 Demo 的必需步骤。
-
-### 2.4 编译
-
-编译前，确认 `output/${HOUMO_TARGET}/hmquant/` 下已有 `prefill`、`decode` 和视觉模型目录。执行：
-
-```bash
-python3 build.py \
-    --config config.yaml \
-    --model_name ornith1.0 \
-    --model_size 35b \
-    --ndevice 1
-```
-
-默认编译产物为：
-
-- `output/${HOUMO_TARGET}/ornith1.0-35b_prefill.hmm`
-- `output/${HOUMO_TARGET}/ornith1.0-35b_decode.hmm`
-- `output/${HOUMO_TARGET}/ornith1.0-35b_visual_448x448x2.hmm`
-
-多设备编译示例：
-
-```bash
-python3 build.py \
-    --config config.yaml \
-    --model_name ornith1.0 \
-    --model_size 35b \
-    --ndevice 2
-```
-
-多设备编译后，Demo 会将 prefill 和 decode 的默认路径切换为 `.hmms`；视觉模型仍使用 `.hmm`。`build.py` 当前实际执行编译流程，`--stage test` 不执行额外的余弦相似度校验，不建议将其作为验证步骤使用。
-
-### 2.5 演示
-
-完成环境初始化并进入 `models/vlm/ornith1.0` 后，在本机 XH2 环境中可以直接运行默认图文 Demo：
-
-```bash
-source env.sh
-cd models/vlm/ornith1.0
-export HOUMO_TARGET=xh2
-python3 demo.py
-```
-
-自定义单图问题：
-
-```bash
-python3 demo.py \
-    --question "请详细描述图片中的内容" \
-    --image_path /path/to/image.jpg
-```
-
-输入多张图片：
-
-```bash
-python3 demo.py \
-    --question "比较这两张图片" \
-    --image_path /path/to/first.jpg /path/to/second.jpg
-```
-
-如果模型产物不在默认目录，可显式指定路径：
-
-```bash
-python3 demo.py \
-    --prefill_path /path/to/prefill.hmm \
-    --decode_path /path/to/decode.hmm \
-    --visual_path /path/to/visual.hmm \
-    --embedding_path /path/to/quant_embedding.pt \
-    --tokenizer_dir /path/to/hf_config
-```
-
-常用 Demo 参数：
-
-- `--question TEXT`：设置问题，默认值为“描述这张图片”。
-- `--image_path IMAGE...`：设置一个或多个图片路径。
-- `--system_prompt TEXT`：设置 system prompt。
-- `--max_new_tokens N`：设置最大生成 token 数，默认值为 `1024`。
-- `--temperature FLOAT --top_k N --top_p FLOAT`：设置采样参数。
-- `--prefill_path PATH --decode_path PATH --visual_path PATH`：覆盖模型路径。
-- `--embedding_path PATH --tokenizer_dir PATH`：覆盖量化 embedding 和 tokenizer 目录。
-- `--perf [true|false]`：控制 PerfTracker 性能统计，默认开启；`--perf` 等同于 `--perf true`。
-
-性能统计开启时，Demo 结束后输出初始化、TTFT、E2E，以及 visual、prefill、decode 阶段的统计结果。六段阶段口径统一为阶段总时间、preprocess、set_input、infer、get_output 和 postprocess：visual 按图片采样汇总，prefill 按 chunk 采样汇总，decode 按 token 采样汇总，并记录 `input_tokens`、`output_tokens`、`decode_tokens` 和 `num_images`。可通过以下方式关闭：
-
-```bash
-python3 demo.py --perf false
-```
-
-## 3 一键评估
-
-`test.sh` 默认执行 `demo` 步骤。脚本会检查 XH2 环境，并按需创建 Demo 虚拟环境；`demo` 阶段直接运行 `python3 demo.py`，不会自动下载预编译 HMM。
-
-使用本地已有量化和编译产物运行 Demo：
-
-```bash
-bash test.sh --step demo --skip_download
-```
-
-完整执行下载原始模型、量化、编译和 Demo：
-
-```bash
-bash test.sh --step all
-```
-
-只执行量化或编译：
-
-```bash
-bash test.sh --step quant
-bash test.sh --step build --skip_download
-```
-
-`test.sh` 支持的常用参数包括：
+量化产物写入 `output/xh2/hmquant`。xh2modelzoo 负责生成结构化的 `export_meta_info.json`，HMATC 据此选择可编译组件。编译产物默认写入：
 
 ```text
--s, --step              执行阶段，默认 demo，可使用 quant、build、demo、all
--name, --model_name     模型名称，默认 ornith1.0
--size, --model_size     模型规格，默认 35b
--b, --batch             batch 大小；Ornith Demo 仅支持 1
---ndevice               设备数量，默认 1
---context_length        覆盖上下文长度
---prefill_length        覆盖 prefill 长度
---quant_type            覆盖量化类型
---skip_download         跳过下载步骤
---system_prompt         传递给 Demo 的 system prompt
--h, --help              显示帮助信息
+output/xh2/ornith-1.0-35b-a3b_prefill.hmm
+output/xh2/ornith-1.0-35b-a3b_decode.hmm
+output/xh2/ornith-1.0-35b-a3b_visual_m96.hmm
+output/xh2/ornith-1.0-35b-a3b_visual_m196.hmm
+output/xh2/ornith-1.0-35b-a3b_visual_m384.hmm
+output/xh2/ornith-1.0-35b-a3b_visual_m704.hmm
+output/xh2/ornith-1.0-35b-a3b_visual_m1536.hmm
+output/xh2/effective_build.yaml
 ```
 
-## 4 参考结果
+`quant.method: auto` 不表示任意算法；HMATC 会联合 `describe_model` 校验，当前 Ornith 注册项仅允许 AutoRound。`quant.low_memory: auto` 遵循所选 workflow 的默认导出模式。`quant.precision` 显式锁定模型主体为 W4A8；当前注册的 MoE 精度策略中，attention/shared expert 使用 W8A8，routed expert 使用 W4A8。该字段不同于 HMONNX 组件的部署精度，组件部署精度未覆写时继续采用 xh2modelzoo workflow 的默认值。
 
-### 4.1 演示结果
+`quant.prefill_chunk_length: 256` 与当前注册缺省值一致；`quant.context_length: 262144` 则是本示例主动选择的 256K 发布规格。两项都显式保存在配置中，因此上游注册缺省值变化不会静默改变本示例产物。`build` 中的同名字段保持一致，确保编译产物与导出图使用同一长度规格。
 
-```shell
-Q: 描述这张图片
-A: 这张图片展现了一个温馨、宁静的海滩场景，充满人与自然和谐共处的美感。
+## Demo
 
-**主体人物与动物：**
-- 一位年轻女性坐在沙滩上，侧身面向一只金毛犬（或类似品种的大型犬）。她留着深色长发，身穿蓝白格子衬衫和深色裤子，赤脚踩在沙地上。
-- 她面带微笑，正伸出右手与狗狗击掌（“paw shake”），互动亲密而愉快。
-- 狗狗站立着，前爪搭在女子手上，佩戴着蓝色花纹的胸背带，表情温顺专注，似乎很享受这个互动。
-
-**环境背景：**
-- 场景位于一片开阔的沙滩上，沙粒细腻，留有脚印和自然纹理。
-- 背景是平静的海面，远处可见轻柔的海浪正在涌向岸边。
-- 天空明亮，阳光从画面右侧斜射进来，形成温暖的逆光效果，为整个画面镀上一层柔和的金色光晕，营造出日落时分或清晨的浪漫氛围。
-
-**整体氛围：**
-- 图片传递出一种放松、幸福、陪伴的情感。人与宠物之间的信任与默契通过击掌这一简单动作得以体现。
-- 构图平衡，色彩柔和，光影运用出色，具有强烈的治愈感和生活美学气息。
-
-这是一幅充满温情的生活瞬间抓拍，适合用于表达“陪伴”、“自由”、“自然”或“人宠关系”等主题。
+```bash
+python3 demo.py --model output/xh2
 ```
 
-### 4.2 性能结果
+`--backend` 控制推理后端，支持 `hmm` 和 `hmonnx`，默认是正式发布路径 `hmm`。
+HMONNX 调试推理复用 `hmatc.infer.runtime`，可将 `--model` 指向目标输出根目录或直接
+指向 `hmquant` package：
 
-```shell
-Performance Summary: llm
-
-Timing
-Scope          Count  Total(ms)    Avg(ms)    Min(ms)    Max(ms)            Speed
--------------  -----  ---------  ---------  ---------  ---------  ---------------
-init               1  28800.845  28800.845  28800.845  28800.845                -
-prefill            1    364.218    364.218    364.218    364.218  584.81 tokens/s
-  set_input        1      3.482      3.482      3.482      3.482                -
-  infer            1    350.784    350.784    350.784    350.784  607.21 tokens/s
-  get_output       1      0.316      0.316      0.316      0.316                -
-  postprocess      1      3.782      3.782      3.782      3.782                -
-  preprocess       1      5.661      5.661      5.661      5.661                -
-decode             1  11297.310  11297.310  11297.310  11297.310   26.91 tokens/s
-  set_input      304    189.015      0.622      0.276      2.724                -
-  infer          304  10253.837     33.730     33.408     35.579   29.65 tokens/s
-  get_output     304     87.714      0.289      0.153      0.577                -
-  postprocess    304    702.546      2.311      0.800      2.841                -
-  preprocess     304     25.285      0.083      0.035      0.192                -
-ttft               1    837.819    837.819    837.819    837.819                -
-e2e              301  12124.430     40.280     35.393    838.041                -
-visual             1    453.247    453.247    453.247    453.247                -
-  set_input        1      4.213      4.213      4.213      4.213                -
-  infer            1    396.909    396.909    396.909    396.909                -
-  get_output       1      0.510      0.510      0.510      0.510                -
-  postprocess      1      5.630      5.630      5.630      5.630                -
-  preprocess       1     45.786     45.786     45.786     45.786                -
-
-Overall Performance Metrics
-Input Tokens: 213
-Output Tokens: 305
-TTFT (Time To First Token): 837.82 ms
-E2E Latency (End-to-End): 12124.43 ms
-E2E TPS (Throughput): 25.16 tokens/s
-TPOT (Time Per Output Token): 37.16 ms/token
+```bash
+python3 demo.py --backend hmonnx --model output/xh2 --device 0
+# 等价：--model output/xh2/hmquant
 ```
 
-## 5 免责声明
+默认图片为 `data/pic/beach.jpeg`，默认问题为“描述这张图片”。自定义输入示例：
 
-模型权重和校准数据由各自的第三方作者或数据提供方发布，其许可证、使用限制和风险由对应来源定义。使用者应在下载、量化、部署和分发前确认并遵守相关许可、隐私、安全及合规要求。本仓库示例不对第三方模型或数据的准确性、适用性和合规性作保证。
+```bash
+python3 demo.py \
+  --model output/xh2 \
+  --device 0 \
+  --question "请详细描述图片中的内容" \
+  --image_path /path/to/image.jpg
+```
+
+HMM 后端按稳定的组件后缀查找 prefill、decode 和各档 visual HMM，并从其
+`hmquant` 子目录加载 `quant_embedding.pt` 和 `hf_config`。HMONNX 后端读取
+`hmquant/export_meta_info.json` 定位 prefill、decode、visual、embedding 和 tokenizer，
+不会扫描或猜测 ONNX 组件。两种后端共用同一套前处理、KV Cache、采样和解码逻辑。
+Demo 不读取 HMATC 配置或 `model_specs.yml`。
+
+`--device/-d` 接收明确的运行设备 ID，默认值为 `0`，最多支持 4 个设备。单设备可传 `--device 0` 或 `--device 1`，多设备按顺序传入逗号分隔的 ID，例如 `--device 0,1` 或 `--device 0,1,2,3`。设备 ID 不允许为空、为负数或重复。单设备模式加载 `.hmm`，多设备模式加载 `.hmms`；这里表达的是运行位置，不再通过设备数量隐式生成 `0..N-1`。
+
+### Visual 前处理与档位路由
+
+xh2modelzoo 当前为 Ornith/Qwen3.5 定义的是动态 patch-token 协议，而不是固定宽高的 visual 图。标准前处理和路由规则如下：
+
+1. `process_vision_info` 解析消息中的图片，`Qwen3_5ImageProcessor` 使用 `smart_resize` 保持原始宽高比缩放。
+2. 缩放后的宽高都必须是 `patch_size × spatial_merge_size = 16 × 2 = 32` 的整数倍。
+3. 默认最小像素数为 `65,536`；最大像素数由最大 visual 档位计算：`1536 × 2² × 16² = 1,572,864`。超过上限的图片会先等比例缩小，过小的图片会等比例放大；原始宽高比大于 `200` 时直接拒绝。
+4. Processor 对图片执行归一化和 patch 化，得到 flattened `pixel_values` 以及对应的 `image_grid_thw = [t, h, w]`。当前图片路径要求 `t = 1`。
+5. 实际 patch token 数为 `t × h × w`；经过 `2 × 2` spatial merge 后，image token 数为：
+
+   ```text
+   image_tokens = t × h × w / 4
+   ```
+
+6. Runtime 按 `smallest_fit` 选择第一个容量不小于 `image_tokens` 的 visual HMM：
+
+   | image token 数 | visual HMM | patch token 容量 |
+   | ---: | --- | ---: |
+   | `1～96` | `*_visual_m96.hmm` | 384 |
+   | `97～196` | `*_visual_m196.hmm` | 784 |
+   | `197～384` | `*_visual_m384.hmm` | 1536 |
+   | `385～704` | `*_visual_m704.hmm` | 2816 |
+   | `705～1536` | `*_visual_m1536.hmm` | 6144 |
+
+7. 原始 flattened patches 在右侧补零到所选档位的固定 patch 容量，同时生成 `position_ids`、`position_weights`、`rotary_position_ids` 和 additive `attention_mask`；mask 会屏蔽补零部分。
+8. Visual HMM 输出固定为该档位容量，Runtime 只保留前 `image_tokens` 个有效 embedding，再交给 prefill。多图输入逐图选档；xh2modelzoo 会按档位分组执行，同时保持原始图片顺序。
+
+正式量化包中的 `hmquant/visual_gears.json` 记录同一套路由契约，包括 `smallest_fit`、各档 image/patch token 容量和对应组件路径。
+
+本示例按照上述协议执行自动缩放、HMM 路由、padding、位置输入和输出截断。为减少运行依赖，示例只支持本地图片路径，使用本地轻量加载逻辑代替 `qwen_vl_utils.process_vision_info`，后续的 `smart_resize` 与 patch-token 处理规则保持一致。`patch_size`、`spatial_merge_size` 和 `temporal_patch_size` 从模型目录内的 `hmquant/hf_config/config.json` 读取，不作为 Demo 参数暴露；最大像素数根据模型目录中发现的最大 visual gear 自动计算。
+
+## 一键流程
+
+`test.sh` 的量化和编译阶段同样调用 HMATC 统一入口：
+
+```bash
+# 下载原始模型、量化、编译并运行 Demo
+bash test.sh --step all
+
+# 使用已有原始模型量化
+bash test.sh --step quant --skip_download
+
+# 使用已有量化产物编译
+bash test.sh --step build --skip_download
+
+# 使用已有编译产物运行 Demo
+bash test.sh --step demo --skip_download --model output/xh2
+
+# 使用 HMONNX 后端定位乱码等数值问题
+bash test.sh --step demo --skip_download --model output/xh2 --backend hmonnx
+```
+
+`--config` 只切换 HMATC 配置；`--model_specs` 只切换下载和发版规格。`--ndevice`、`--context_length` 和 `--prefill_length` 可覆盖制品下载参数，不会反向修改 HMATC 配置。`--model` 显式指定 Demo 的制品目录；不传时由 `demo.py` 使用固定默认值 `output/xh2`，`test.sh` 不从 HMATC 配置或环境变量推导该路径。`--backend` 只选择 Demo 的 `hmm`/`hmonnx` 后端。`--device/-d` 只指定 Demo 的运行设备；未显式指定时，`test.sh` 会在存在 `--ndevice N` 的情况下兼容地生成 `0..N-1`，否则使用 Demo 默认设备 `0`。

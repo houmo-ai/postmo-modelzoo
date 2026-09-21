@@ -1,0 +1,53 @@
+# HMATC配置协议版本。
+version: 2
+# 量化导出和编译的目标芯片。
+target: xh2
+# 所有正式产物的根目录；相对当前工作目录解析，实际按<save_dir>/<target>组织。
+save_dir: output
+
+# 原始模型及xh2modelzoo注册信息。
+model:
+  # xh2modelzoo统一接口中的模型注册ID。
+  model_id: ornith-1.0-35b-a3b
+  # 原始Hugging Face格式模型目录；相对当前工作目录解析，test.sh会先进入示例目录。
+  model_dir: ./models/Ornith-1.0-35B
+
+# 量化与HMONNX导出配置。
+quant:
+  # 以下值共同定义本示例的默认量化/导出规格。显式写出这些值，避免
+  # xh2modelzoo注册默认值变化后悄然改变发布产物。
+  # auto会根据xh2modelzoo中该model_id的注册信息选择AutoRound。
+  method: auto
+  # auto遵循所选workflow的默认导出模式。
+  low_memory: auto
+  # 模型主体的量化精度。当前MoE策略会进一步将attention和shared expert
+  # 保持为W8A8，routed expert使用W4A8；这里不表示各HMONNX组件的部署精度。
+  precision:
+    # 模型主体权重量化为4 bit。
+    weight: w4
+    # 模型主体激活量化为8 bit。
+    activation: a8
+  # 256与当前注册默认值一致，是导出prefill图的输入序列长度。
+  prefill_chunk_length: 256
+  # 本示例默认发布256K上下文产物；这是显式发布规格，不是省略字段时
+  # xh2modelzoo采用的注册缺省值。
+  context_length: 262144
+
+# HMONNX编译配置。
+build:
+  # 顶层值作为所有可编译组件的默认配置；若后续增加components局部配置，
+  # 组件级显式值优先于这里的值。
+  # 编译器Flash Attention优化等级；2也是HMATC默认值。
+  flash_attention: 2
+  # 每个设备使用的计算核数；本示例默认2核。
+  ncore: 2
+  # 编译目标设备数；1生成.hmm，多设备时生成.hmms。
+  ndevice: 1
+  # 编译批大小；decode组件要求固定为1。
+  batch: 1
+  # 仅作用于prefill组件，并与量化导出的prefill长度保持一致。
+  prefill_chunk_length: 256
+  # 仅作用于prefill/decode组件，并与量化导出的256K上下文规格保持一致。
+  context_length: 262144
+  # 显式启用公共子图优化；HMATC缺省值为false。
+  enable_common_subgraph: true

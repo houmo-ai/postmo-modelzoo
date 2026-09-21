@@ -1,0 +1,20 @@
+default_model_name: "ornith1.0"
+default_model_size: "35b-a3b"
+
+model_configs:
+  ornith1.0:
+    "35b-a3b":
+      modelscope_repo:
+        - "deepreinforce-ai/Ornith-1.0-35B"
+      config_path: ./configs/ornith-1.0-35b-a3b.yml
+      model_name: ornith1.0
+      model_size: 35b-a3b
+      ncore: 2
+      # 发布展示字段：表示LLM/模型主体的量化精度，不表示visual等组件的
+      # HMONNX部署精度；实际量化参数以config_path指向的HMATC配置为准。
+      quant_type: w4a8
+      # 以下长度描述该发布规格，并与config_path中的默认导出规格保持一致。
+      context_length: 256k
+      ndevice: 1
+      batch: 1
+      prefill_length: 256

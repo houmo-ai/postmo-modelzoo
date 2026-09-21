@@ -15,6 +15,21 @@ python setup.py develop
 
 ## 使用
 
+### 查询支持的大模型
+
+```bash
+# 查看当前环境中 HMATC 支持的模型
+hmatc model --list
+# 查看指定模型可使用的 HMATC 配置字段、默认值和约束
+hmatc model gemma4-e2b
+# 使用 JSON 输出，便于内部自动化处理
+hmatc model --list --json
+hmatc model gemma4-e2b --json
+```
+
+模型列表和参数描述来自当前安装版本的 xh2modelzoo，并由 HMATC 按已适配能力过滤，
+因此不需要在 HMATC 中维护另一份固定模型清单。
+
 ### 量化
 
 ```bash
@@ -158,28 +173,86 @@ save_dir:
 
 # 模型信息
 model:
-  model_name: gemma4   # 必选，描述模型系列
-  model_size: e2b      # 必选，描述模型参数规模
-  model_dir:           # 必选，描述模型路径
-  model_type:          # 可选，描述模型类型 是否已被量化，支持raw、quantized，缺省则自动判断
-  modelscope_repo: ["google/gemma-4-E2B-it"]   # 可选，描述模型来源
+  model_id: gemma4-e2b # 必选，xh2modelzoo注册的模型ID；可通过hmatc model --list查询
+  model_dir:           # 必选，原始模型目录
+  quantized_model_dir: # 可选，已量化模型目录；配置后复用已有量化权重，不再执行新的权重量化
+                       # 内部自动化可通过环境变量HMATC_QUANT_INPUT_DIR覆盖
+
+# 外部资源，可选；资源名及是否必选由当前模型的describe_model结果决定
+# 值为本地文件或目录路径
+# resources:
+#   calibration: /path/to/calibration.jsonl
+#   tokenizer: /path/to/tokenizer
+
+# 下载与发版信息，可选；HMATC不读取该配置，由模型下载及发布工具按需使用
+distribution:
+  identity:
+    model_name: gemma4
+    model_size: e2b
+    artifact_prefix: gemma4-e2b
+  downloads:
+    modelscope:
+      - repo_id: google/gemma-4-E2B-it
+        local_dir: ./models/gemma-4-E2B-it
+  # publish:
+  #   repository: jfrog
+  #   package_name: gemma4-e2b
 
 # 量化信息
 quant:
-  # method缺省时默认为gptq；gptq/autoround精确选择对应的内置workflow
-  # method: null时不执行新的GPTQModel量化，仅执行HMQuant导出：
-  #   仅在相同speculative_decode和attention profile内，优先选择显式null注册，
-  #   否则按gptq、autoround顺序选择已有workflow
-  method: gptq
-  speculative_decode: none  # 可选，默认none；支持none、mtp、dflash
-  attention: default  # 可选，默认default；支持default、flash_attention、page_attention
-  # 可选，仅用于所选workflow显式声明的投机模型路径；用户提供的路径必须是已存在目录
-  # speculative_model:
-  #   draft_model_dir: /path/to/draft-or-assistant-model
-  #   target_model_dir: /path/to/target-model
-  bits: 4  # 可选，仅覆写所选workflow的GPTQModel量化bit数；缺省时使用workflow原值，暂支持4、5、6、7、8
-  prefill_chunk_length: 256  # 可选，描述导出的prefill模型的输入序列长度，默认256
-  context_length: 2048  # 可选，描述导出llm的上下文长度，默认2048
+  # 量化策略，可选，默认auto；支持auto、gptq、autoround、null
+  # auto：原始模型使用当前模型的默认量化方案；已量化模型自动识别并沿用原有方案
+  # gptq/autoround：明确指定量化方案，且必须是当前模型支持的方案
+  # null：不执行新的权重量化，仅进行模型导出
+  method: auto
+  # 导出内存模式，可选，默认auto；支持auto、true、false
+  # auto：不覆盖xh2modelzoo Recipe的默认值；不同模型可能选择不同模式
+  # true/false：显式开启/关闭低内存导出，仅在当前模型支持对应模式时可配置
+  low_memory: auto
+  # 整体量化精度，可选；缺省时使用当前模型的默认精度
+  # 配置时必须同时填写weight和activation，且组合必须是当前模型支持的精度组合
+  # 当前不支持按组件覆盖精度
+  # precision:
+  #   weight: w4
+  #   activation: a8
+  # 组件部署精度，可选，缺省、null或auto时使用当前Recipe/Workflow的默认值
+  # 组件名、可选值及共享关系来自describe_model；共享组件可只配置一个，自动联动其他组件
+  # 多个共享组件同时配置时必须使用相同值
+  deployment_precision: auto
+  # deployment_precision:
+  #   prefill: w8a16h1_sefp
+  #   decode: w8a16h1_sefp
+  # 投机解码配置，可选；不填写或设为null均表示不启用
+  # mode支持mtp、dflash，且必须是当前模型支持的模式
+  # num_draft_tokens可选，必须为正整数；缺省时使用模型默认值
+  # model_dir仅在所选模式需要额外模型时填写；当前dflash必填，mtp可省略
+  speculative: null
+  # speculative:
+  #   mode: dflash
+  #   model_dir: /path/to/dflash/model
+  #   num_draft_tokens: 4
+  # LoRA配置，可选；不填写或设为null均表示不启用，且不能与speculative同时使用
+  # adapter_dirs必须是非空列表，每一项均为已存在的本地LoRA adapter目录
+  # 仅describe_model声明支持LoRA的模型可以配置
+  lora: null
+  # lora:
+  #   adapter_dirs:
+  #     - /path/to/lora-adapter
+  # 导出prefill模型的输入序列长度，可选；缺省时使用当前模型的默认值
+  # 仅适用于支持自回归生成的模型，必须为正整数且不能大于context_length
+  # prefill_chunk_length: 256
+  # 导出模型的最大上下文长度，可选；缺省或设为null时使用当前模型的默认值
+  # 仅适用于支持自回归生成的模型，必须为正整数且不能小于prefill_chunk_length
+  # 具体最大值由当前模型决定
+  # context_length: 2048
+  # 新生成的量化权重默认保存到<save_dir>/<target>/quantized_model
+  # HMQuant/HMONNX导出产物默认保存到<save_dir>/<target>/hmquant
+  # 导出成功后会清理上述正式目录同级、由xh2modelzoo事务产生的隐藏锁文件和临时目录，
+  # 不修改hmquant正式产物目录内部的文件
+  # 内部自动化可通过环境变量HMATC_QUANT_OUTPUT_DIR覆盖HMQuant/HMONNX导出目录
+
+# xh2modelzoo必须将正式、可直接消费的导出产物写入上述hmquant目录。
+# HMATC会校验build_model返回目录与请求目录一致，不再搬运、扁平化或重新组织导出产物。
   
 # 编译信息
 build:
@@ -189,7 +262,6 @@ build:
   enable_common_subgraph: false  # 可选，默认false
   ncore: 2  # 可选，默认2
   ndevice: 1  # 可选，默认1
-  cpp_backend: v2  # 可选，默认v2
   all_logits: false  # 可选，默认false
   batch: 1  # 可选，默认1；decode组件必须为1
   device_kernel_split: 1  # 可选，默认1
@@ -197,15 +269,13 @@ build:
   context_length: null  # 可选，默认2048；仅对prefill和decode生效；null表示不修改原图context length
   parallel_jobs: 4  # 可选，默认CPU物理核心数的一半；可在组件级覆盖
 
-  # HMATC会扫描hmquant/下包含HMONNX的直接子目录，默认编译所有发现的组件
-  # components只配置需要局部覆盖或跳过编译的组件；组件名必须与hmquant/的直接子目录名一致
-  # type可选，支持hmonnx、prefill、decode，通常由每个HMONNX自动识别：
-  #   无KV Cache为hmonnx；有KV Cache且唯一静态rank-3输入的序列长度>1为prefill，等于1为decode
-  #   有KV Cache但无法确定唯一静态序列长度时，必须显式配置type: prefill或type: decode
-  #   显式type与图中可明确识别出的类型冲突时会报错
+  # HMATC读取hmquant/export_meta_info.json，只编译type为hmonnx、prefill、decode的组件
+  # onnx、tokenizer、embedding、json作为运行资源保留，不交给编译器
+  # components只配置需要局部覆盖或跳过编译的组件；名称必须与export_meta_info.json一致
+  # type通常无需配置，由export_meta_info.json提供；显式值与产物描述冲突时会报错
   components:
     prefill:
-      prefill_chunk_length: 320  # type可省略，由HMONNX自动识别
+      prefill_chunk_length: 320  # type可省略，使用export_meta_info.json中的声明
       # context_length: null  # 显式null表示该LLM组件不修改原图context length
     decode:
       batch: 1  # decode batch必须等于1；type通常可省略
@@ -220,40 +290,31 @@ build:
   # HMATC不预先比较prefill_chunk_length与context_length，相关约束由编译器校验
   # 滑窗prefill当前不支持修改prefill_chunk_length：HMATC会warning并传None，
   # effective_build.yaml中该组件的prefill_chunk_length记录为null
-  # 本次发现、继承、覆盖、自动识别及跳过后的实际配置保存到<save_dir>/<target>/effective_build.yaml
+  # 本次清单发现、继承、覆盖及跳过后的实际配置保存到<save_dir>/<target>/effective_build.yaml
   # enable_build=false的组件也会记录在其中，其hmm为null
 ```
 
-`speculative_decode` 和 `attention` 用于选择完整的内置 workflow，只支持当前模型规格实际注册的稀疏组合。枚举值合法但组合未注册时会直接报错，不会退回其他投机模式或 attention profile。
+HMATC直接使用 `model.model_id` 查询 xh2modelzoo，并在执行前通过 `list_models()` 和 `describe_model()` 校验模型及量化参数。`distribution` 完全属于模型下载和发版工具，HMATC不读取或校验其中内容。编译产物始终使用 `model.model_id` 作为名称前缀。
 
-投机模型路径采用统一字段，但不同 profile 支持的字段不同：
-
-- Gemma4 MTP 使用 `draft_model_dir` 和 `target_model_dir`，分别覆写 assistant 和 target Hugging Face 模型目录；
-- Qwen3.5/Qwen3.6 DFlash 只使用 `draft_model_dir`，不接受 `target_model_dir`；
-- Qwen3.5/Qwen3.6 MTP workflow 当前没有外部模型路径字段，因此不接受 `speculative_model`；
-- workflow 中对应路径为 `null` 或空字符串时必须配置；workflow 已带非空路径时可沿用，也可用已存在的本地目录覆写。
-
-Gemma4 MTP + page attention 示例：
+Qwen3.5 DFlash示例：
 
 ```yaml
 quant:
-  method: gptq
-  speculative_decode: mtp
-  attention: page_attention
-  speculative_model:
-    draft_model_dir: /models/gemma-4-assistant
-    target_model_dir: /models/gemma-4-target
+  method: auto
+  speculative:
+    mode: dflash
+    model_dir: /models/Qwen3.5-9B-DFlash
+    num_draft_tokens: 4
 ```
 
-Qwen3.5 DFlash 示例：
+LoRA示例：
 
 ```yaml
 quant:
-  method: gptq
-  speculative_decode: dflash
-  attention: default
-  speculative_model:
-    draft_model_dir: /models/Qwen3.5-9B-DFlash
+  method: auto
+  lora:
+    adapter_dirs:
+      - /models/lora-adapter
 ```
 
 ## ONNX 配置文件

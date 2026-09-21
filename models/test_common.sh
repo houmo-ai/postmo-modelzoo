@@ -15,8 +15,8 @@ show_help() {
     echo "Options:"
     echo "  -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all."
     echo "                          Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build."
-    echo "  -name, --model_name     Model name. Default is set by each model test.sh."
-    echo "  -size, --model_size     Model size supported by the selected model name. Default is set by each model test.sh."
+    echo "  -name, --model_name     Optional release/download model name; default is example-specific."
+    echo "  -size, --model_size     Optional release/download model size; default is example-specific."
     show_model_help
     echo "  --skip_download         If specified, all dependencies must have been fully downloaded previously without this flag. Already downloaded dependencies won't be re-downloaded regardless of this parameter."
     echo "  -h, --help              Show this help message."
@@ -291,6 +291,27 @@ link_subdirs() {
     done
 }
 
+ensure_hmatc_venv_launcher() {
+    local venv_python="$1"
+    local launcher_path
+
+    launcher_path="$(dirname "${venv_python}")/hmatc"
+    if [[ -e "${launcher_path}" || -L "${launcher_path}" ]]; then
+        return 0
+    fi
+
+    # A parent environment's console script has a parent-Python shebang. Keep a
+    # child-local launcher so bare `hmatc` resolves model-specific dependencies.
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'set -e' \
+        'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' \
+        'exec "${SCRIPT_DIR}/python3" -m hmatc "$@"' \
+        > "${launcher_path}"
+    chmod +x "${launcher_path}"
+    hash -r
+}
+
 setup_python_venv() {
     local venv_dir="$1"
     local requirements_file="${2:-requirements.txt}"
@@ -385,18 +406,29 @@ setup_python_venv() {
     fi
 
     source "${venv_dir}/bin/activate"
+    ensure_hmatc_venv_launcher "${venv_python}"
 
     # If quant step is included and requirements_ptq.txt exists, install it too
     if [[ "${has_quant_step}" -eq 1 ]] && [[ -f "${requirements_ptq_file}" ]]; then
         echo "Installing additional PTQ requirements from ${requirements_ptq_file}"
-        pip3 install -r "${requirements_ptq_file}"
+        "${venv_python}" -m pip install -r "${requirements_ptq_file}"
     fi
-    pip3 install -r "${requirements_file}"
+    "${venv_python}" -m pip install -r "${requirements_file}"
 
     TEST_VENV_ACTIVE=1
     TEST_VENV_PYTHON="${venv_python}"
     TEST_VENV_SITE_PACKAGES=$("${venv_python}" -c "import site; print(site.getsitepackages()[0])")
     return 0
+}
+
+run_hmatc() {
+    if [[ "${TEST_VENV_ACTIVE:-0}" -ne 1 ]] \
+        || [[ -z "${TEST_VENV_PYTHON:-}" ]] \
+        || [[ ! -x "${TEST_VENV_PYTHON}" ]]; then
+        echo "Error: setup_python_venv must run before run_hmatc." >&2
+        return 1
+    fi
+    "${TEST_VENV_PYTHON}" -m hmatc "$@"
 }
 
 cleanup_python_venv() {

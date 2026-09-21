@@ -24,147 +24,13 @@ import json
 import os
 import shutil
 import sys
+from pathlib import Path, PureWindowsPath
+
 import yaml
+
 import psutil
 from dataclasses import dataclass
 from .utils import logger
-
-
-# Registry metadata is immutable so workflow selection and override capabilities
-# remain stable throughout a quantization run.
-@dataclass(frozen=True)
-class WorkflowSpec:
-    path: str
-    override_fields: tuple[str, ...] = ()
-    speculative_model_paths: tuple[tuple[str, tuple[str, ...]], ...] = ()
-
-
-# These fields are workflow parameters. Profile fields select a complete workflow
-# and are intentionally excluded from the workflow parameter override list.
-COMMON_OVERRIDE_FIELDS = (
-    "bits",
-    "prefill_chunk_length",
-    "context_length",
-    "quant_type.llm",
-    "quant_type.visual",
-)
-
-DEFAULT_METHOD_ORDER = ("gptq", "autoround")
-DEFAULT_SPECULATIVE_DECODE = "none"
-DEFAULT_ATTENTION = "default"
-SPECULATIVE_DECODE_MODES = ("none", "mtp", "dflash")
-ATTENTION_MODES = ("default", "flash_attention", "page_attention")
-
-GEMMA4_MTP_MODEL_PATHS = (
-    (
-        "draft_model_dir",
-        ("export", "model", "mtp_config", "assistant_hf_model"),
-    ),
-    (
-        "target_model_dir",
-        ("export", "model", "mtp_config", "target_hf_model"),
-    ),
-)
-QWEN_DFLASH_MODEL_PATHS = (
-    ("draft_model_dir", ("export", "model", "dflash_config", "hf_model")),
-)
-
-WORKFLOW_ROOT = "configs_merak/workflows/xh2a"
-LLM_WORKFLOW_ROOT = f"{WORKFLOW_ROOT}/llm_models"
-
-
-# Profiles are registered only when a complete workflow exists in xh2modelzoo.
-# The local key is exactly (quant_method, speculative_decode, attention).
-# fmt: off
-MODEL_WORKFLOW_REGISTRY = {
-    "gemma4": {
-        "12b-unified": {
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/12b_unified/gemma4_12b_unified_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/12b_unified/gemma4_12b_unified_autoround.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/12b_unified/gemma4_12b_unified_full_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/12b_unified/gemma4_12b_unified_full_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("gptq", "mtp", "page_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/12b_unified/gemma4_12b_unified_full_mtp_page_attention.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-        },
-        "e2b": {
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_autoround.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_full_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_autoround_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_full_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("autoround", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_autoround_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("gptq", "mtp", "page_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e2b/gemma4_e2b_full_mtp_page_attention.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-        },
-        "e4b": {
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_autoround.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_full_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_autoround_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_full_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("autoround", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_autoround_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("gptq", "mtp", "page_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/e4b/gemma4_e4b_full_mtp_page_attention.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-        },
-        "26b-a4b": {
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_autoround.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_full_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_autoround_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_full_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("autoround", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_autoround_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("gptq", "mtp", "page_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/26b_a4b/gemma4_26b_a4b_full_mtp_page_attention.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-        },
-        "31b": {
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_autoround.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_full_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "none", "flash_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_autoround_flash_attention.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_full_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("autoround", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_autoround_mtp.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-            ("gptq", "mtp", "page_attention"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/gemma4_series/31b/gemma4_31b_full_mtp_page_attention.yaml", COMMON_OVERRIDE_FIELDS, GEMMA4_MTP_MODEL_PATHS),
-        },
-    },
-    "qwen3.5": {
-        "0.8b": {
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/0.8b/qwen3_5_0_8b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/0.8b/qwen3_5_0_8b_full_gptq.yaml", COMMON_OVERRIDE_FIELDS),
-        },
-        "2b": {
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/2b/qwen3_5_2b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/2b/qwen3_5_2b_full_gptq.yaml", COMMON_OVERRIDE_FIELDS),
-        },
-        "4b": {
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/4b/qwen3_5_4b_full.yaml", COMMON_OVERRIDE_FIELDS),
-        },
-        "9b": {
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/9b/qwen3_5_9b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/9b/qwen3_5_9b_full_gptq.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/9b/qwen3_5_9b_full_mtp.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/9b/qwen3_5_9b_full_mtp_gptq.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "dflash", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/9b/qwen3_5_9b_full_dflash.yaml", COMMON_OVERRIDE_FIELDS, QWEN_DFLASH_MODEL_PATHS),
-            ("gptq", "dflash", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/9b/qwen3_5_9b_full_dflash_gptq.yaml", COMMON_OVERRIDE_FIELDS, QWEN_DFLASH_MODEL_PATHS),
-        },
-    },
-    "qwen3.6": {
-        "27b": {
-            ("autoround", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/27b/qwen3_6_27b_full.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/27b/qwen3_6_27b_full_gptq.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/27b/qwen3_6_27b_full_mtp.yaml", COMMON_OVERRIDE_FIELDS),
-            ("gptq", "mtp", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/27b/qwen3_6_27b_full_mtp_gptq.yaml", COMMON_OVERRIDE_FIELDS),
-            ("autoround", "dflash", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/27b/qwen3_6_27b_full_dflash.yaml", COMMON_OVERRIDE_FIELDS, QWEN_DFLASH_MODEL_PATHS),
-            ("gptq", "dflash", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/qwen3_5/27b/qwen3_6_27b_full_dflash_gptq.yaml", COMMON_OVERRIDE_FIELDS, QWEN_DFLASH_MODEL_PATHS),
-        },
-    },
-    "qwen3-tts": {
-        "0.6b-customvoice": {
-            (None, "none", "default"): WorkflowSpec(f"{WORKFLOW_ROOT}/other_models/qwen3_tts/0_6b_customvoice/qwen3_tts_12hz_0_6b_customvoice.yaml"),
-        },
-    },
-    "mineru2.5-pro-2604": {
-        "1.2b": {
-            (None, "none", "default"): WorkflowSpec(f"{LLM_WORKFLOW_ROOT}/mineru2_5/mineru2_5_pro_xh2a_4k.yaml"),
-        },
-    },
-}
-# fmt: on
 
 BUILD_DEFAULTS = {
     "flash_attention": 2,
@@ -172,7 +38,6 @@ BUILD_DEFAULTS = {
     "enable_common_subgraph": False,
     "ncore": 2,
     "ndevice": 1,
-    "cpp_backend": "v2",
     "all_logits": False,
     "batch": 1,
     "device_kernel_split": 1,
@@ -225,24 +90,39 @@ class XH2LmRunner(object):
         self.quant_output_dir = os.environ.get(
             "HMATC_QUANT_OUTPUT_DIR"
         ) or os.path.join(self.save_dir, "hmquant")
+        self.quantized_output_dir = os.path.join(self.save_dir, "quantized_model")
         os.makedirs(self.save_dir, exist_ok=True)
         self.model_cfg = cfg.get("model")
         if not isinstance(self.model_cfg, dict):
             logger.fatal("model must be a mapping")
+        if "model_type" in self.model_cfg:
+            logger.fatal(
+                "model.model_type is no longer supported; use model.model_dir "
+                "for the raw model and model.quantized_model_dir for an "
+                "existing quantized model"
+            )
+        legacy_model_fields = sorted(
+            {"model_name", "model_size"} & self.model_cfg.keys()
+        )
+        if legacy_model_fields:
+            logger.fatal(
+                f"Unsupported model fields: {legacy_model_fields}; use "
+                "model.model_id for xh2modelzoo identity"
+            )
 
-        self.model_name = self.model_cfg.get("model_name")
-        if not isinstance(self.model_name, str) or not self.model_name.strip():
-            logger.fatal("model.model_name must be a non-empty string")
-        self.model_name = self.model_name.strip()
+        self.model_id = self.model_cfg.get("model_id")
+        if not isinstance(self.model_id, str) or not self.model_id.strip():
+            logger.fatal("model.model_id must be a non-empty string")
+        self.model_id = self.model_id.strip()
+        self.resources_cfg = cfg.get("resources")
+        self.resource_paths = []
 
-        self.model_size = self.model_cfg.get("model_size")
-        if not isinstance(self.model_size, str) or not self.model_size.strip():
-            logger.fatal("model.model_size must be a non-empty string")
-        self.model_size = self.model_size.strip()
+        self.artifact_prefix = self.model_id
 
-        quant_input_dir = os.environ.get("HMATC_QUANT_INPUT_DIR")
-        self.model_dir = quant_input_dir or self.model_cfg.get("model_dir")
-        self.model_type = None if quant_input_dir else self.model_cfg.get("model_type")
+        self.model_dir = self.model_cfg.get("model_dir")
+        self.quantized_model_dir = os.environ.get(
+            "HMATC_QUANT_INPUT_DIR"
+        ) or self.model_cfg.get("quantized_model_dir")
         self.quant_cfg = cfg.get("quant")
         self.build_cfg = cfg.get("build")
         self.build_components_cfg = {}
@@ -259,17 +139,10 @@ class XH2LmRunner(object):
         if not os.path.isdir(self.model_dir):
             logger.fatal(f"Model directory does not exist: {self.model_dir}")
 
-        if self.model_type is None:
-            self.model_type = self.get_model_type(self.model_dir)
-            if self.model_type is None:
-                logger.fatal(
-                    "Cannot determine model.model_type from model_dir; "
-                    "please configure model.model_type as raw or quantized"
-                )
-        elif self.model_type not in ("raw", "quantized"):
-            logger.fatal(
-                "model.model_type must be one of: raw, quantized; "
-                f"got {self.model_type!r}"
+        if self.quantized_model_dir is not None:
+            self.quantized_model_dir = self.normalize_model_directory(
+                self.quantized_model_dir,
+                "model.quantized_model_dir",
             )
 
         quant_cfg = self.quant_cfg
@@ -309,174 +182,801 @@ class XH2LmRunner(object):
         self.build_components_cfg = components_cfg
         self._build_config_validated = True
 
+    @staticmethod
+    def normalize_model_directory(value, config_name):
+        if not isinstance(value, str) or not value.strip():
+            logger.fatal(f"{config_name} must be a non-empty string")
+        path = os.path.abspath(os.path.expanduser(value.strip()))
+        if not os.path.isdir(path):
+            logger.fatal(f"{config_name} must be an existing directory: {path}")
+        return path
+
+    @staticmethod
+    def get_device():
+        try:
+            import torch
+        except ImportError as exc:
+            logger.fatal(f"Failed to import torch: {exc}")
+        if torch.cuda.is_available():
+            return "cuda:0"
+        logger.warning(
+            "CUDA is not available; quantization and export will run on CPU "
+            "and may be very slow"
+        )
+        return "cpu"
+
     def quant(self, device=None):
         self.validate_quant_config()
         self.validate_quant_output_dir()
-        # get() with a default intentionally distinguishes an omitted method
-        # (GPTQ) from an explicit YAML null (export only for raw models).
-        requested_method = self.quant_cfg.get("method", "gptq")
+
+        try:
+            from xhmodel_merak.model_build import (
+                build_model,
+                describe_model,
+                list_models,
+            )
+        except ImportError as exc:
+            logger.fatal(f"Failed to import xh2modelzoo unified build API: {exc}")
+
+        model_id = self.model_id
+        available_model_ids = {
+            item["model_id"]
+            for item in list_models()
+            if isinstance(item, dict) and isinstance(item.get("model_id"), str)
+        }
+        if model_id not in available_model_ids:
+            logger.fatal(
+                f"Unsupported model {model_id!r}. Supported model IDs: "
+                f"{sorted(available_model_ids)}"
+            )
+
+        parameters = describe_model(model_id)
+        description = describe_model(model_id, full=True)
+        request, runtime_mode = self.resolve_model_build_request(
+            model_id,
+            parameters,
+            description,
+            device or self.get_device(),
+        )
+        effective_method = request.get("quant_method")
+        if "quant_method" not in request:
+            methods = description.get("quant_methods", [])
+            effective_method = methods[0] if methods else None
+        if runtime_mode == "quantize_and_export" and effective_method == "autoround":
+            self.configure_autoround_pythonpath()
+
+        if "quant_output_dir" in request:
+            self.validate_disjoint_output_paths(
+                request["output_dir"],
+                request["quant_output_dir"],
+            )
+        self.prepare_model_build_output(request["output_dir"])
+        if "quant_output_dir" in request:
+            self.prepare_model_build_output(request["quant_output_dir"])
+
+        logger.info(
+            f"Quantization stage started: model_id={model_id!r}, "
+            f"mode={runtime_mode!r}, model_dir={self.model_dir!r}, "
+            f"quantized_model_dir={self.quantized_model_dir!r}, "
+            f"output={self.quant_output_dir!r}"
+        )
+        logger.info(
+            "xh2modelzoo build_model request:\n"
+            f"{json.dumps(request, indent=2, ensure_ascii=False, default=str)}"
+        )
+        try:
+            result = build_model(**request)
+        except Exception as exc:
+            logger.fatal(
+                f"xh2modelzoo build_model failed for {model_id!r}:\n"
+                f"{self.format_xh2modelzoo_error(exc)}"
+            )
+        self.validate_model_build_output(result, request["output_dir"])
+        self.cleanup_model_build_temporary_entries(request["output_dir"])
+        if "quant_output_dir" in request:
+            self.cleanup_model_build_temporary_entries(request["quant_output_dir"])
+
+        logger.info(
+            f"Quantization stage completed: artifacts={result.output_dir!r}, "
+            f"quant_artifact={result.quant_artifact!r}, "
+            f"method={result.quant_method!r}, "
+            f"precision={result.precision.to_dict()!r}"
+        )
+        return result
+
+    @staticmethod
+    def validate_model_build_output(result, requested_output_dir):
+        """Require xh2modelzoo to publish directly to the requested directory."""
+
+        result_output_dir = getattr(result, "output_dir", None)
+        if not isinstance(result_output_dir, str) or not result_output_dir.strip():
+            logger.fatal("xh2modelzoo build_model returned no output directory")
+
+        requested_path = os.path.realpath(
+            os.path.abspath(os.path.expanduser(requested_output_dir))
+        )
+        result_path = os.path.realpath(
+            os.path.abspath(os.path.expanduser(result_output_dir.strip()))
+        )
+        if result_path != requested_path:
+            logger.fatal(
+                "xh2modelzoo did not publish artifacts to the requested output "
+                f"directory: requested={requested_path!r}, returned={result_path!r}"
+            )
+        if os.path.islink(requested_path) or not os.path.isdir(requested_path):
+            logger.fatal(
+                "xh2modelzoo did not publish a formal artifact directory at "
+                f"{requested_path!r}"
+            )
+
+    @staticmethod
+    def cleanup_model_build_temporary_entries(output_dir):
+        """Remove xh2modelzoo transaction files beside a published output."""
+
+        output_path = Path(output_dir).expanduser().resolve()
+        exact_names = {f".{output_path.name}.xhbuild.lock"}
+        prefixes = tuple(
+            f".{output_path.name}.{purpose}-"
+            for purpose in (
+                "xhbuild",
+                "recipe",
+                "quant",
+                "quant-skip",
+                "cleanup",
+            )
+        )
+        removed = []
+        try:
+            candidates = tuple(output_path.parent.iterdir())
+        except OSError as exc:
+            logger.warning(
+                f"Cannot inspect model build temporary entries beside "
+                f"{output_path}: {exc}"
+            )
+            return
+
+        for candidate in candidates:
+            if candidate.name not in exact_names and not candidate.name.startswith(
+                prefixes
+            ):
+                continue
+            try:
+                if candidate.is_symlink() or not candidate.is_dir():
+                    candidate.unlink()
+                else:
+                    shutil.rmtree(candidate)
+            except OSError as exc:
+                logger.warning(
+                    f"Cannot remove model build temporary entry {candidate}: {exc}"
+                )
+            else:
+                removed.append(candidate.name)
+        if removed:
+            logger.info(
+                f"Removed xh2modelzoo temporary entries: {sorted(removed)}"
+            )
+
+    @staticmethod
+    def format_xh2modelzoo_error(exc):
+        """Preserve structured error details returned by xh2modelzoo."""
+
+        to_dict = getattr(exc, "to_dict", None)
+        if callable(to_dict):
+            try:
+                payload = to_dict()
+            except Exception:
+                payload = None
+            if isinstance(payload, dict):
+                return json.dumps(
+                    payload,
+                    indent=2,
+                    ensure_ascii=False,
+                    default=str,
+                )
+        return str(exc)
+
+    @staticmethod
+    def configure_autoround_pythonpath():
+        """Expose the AutoRound source bundled beside the xh2modelzoo checkout."""
+
+        spec = importlib.util.find_spec("xhmodel_merak")
+        package_locations = (
+            list(spec.submodule_search_locations or [])
+            if spec is not None and spec.submodule_search_locations
+            else []
+        )
+        if package_locations:
+            xh2modelzoo_root = Path(package_locations[0]).resolve().parent
+        elif spec is not None and spec.origin:
+            xh2modelzoo_root = Path(spec.origin).resolve().parent.parent
+        else:
+            logger.fatal("Unable to locate the installed xh2modelzoo package")
+
+        candidates = [
+            xh2modelzoo_root / "third_party" / "auto-round",
+            xh2modelzoo_root.parent / "gptqmodel" / "third_party" / "auto-round",
+        ]
+        gptqmodel_spec = importlib.util.find_spec("gptqmodel")
+        gptqmodel_locations = (
+            list(gptqmodel_spec.submodule_search_locations or [])
+            if gptqmodel_spec is not None and gptqmodel_spec.submodule_search_locations
+            else []
+        )
+        if gptqmodel_locations:
+            candidates.append(
+                Path(gptqmodel_locations[0]).resolve().parent
+                / "third_party"
+                / "auto-round"
+            )
+
+        autoround_root = next(
+            (
+                path
+                for path in candidates
+                if (path / "auto_round" / "__init__.py").is_file()
+            ),
+            None,
+        )
+        if autoround_root is None:
+            logger.fatal(
+                "Unable to locate AutoRound. Expected auto_round/__init__.py in: "
+                f"{[str(path) for path in candidates]}"
+            )
+
+        autoround_path = str(autoround_root)
+        current_pythonpath = [
+            path for path in os.environ.get("PYTHONPATH", "").split(os.pathsep) if path
+        ]
+        if autoround_path not in current_pythonpath:
+            os.environ["PYTHONPATH"] = os.pathsep.join(
+                [autoround_path] + current_pythonpath
+            )
+        if autoround_path not in sys.path:
+            sys.path.insert(0, autoround_path)
+        logger.info(f"AutoRound Python path configured: {autoround_path}")
+        return autoround_path
+
+    def resolve_model_build_request(
+        self,
+        model_id,
+        parameters,
+        description,
+        device,
+    ):
+        supported_fields = {
+            "method",
+            "low_memory",
+            "precision",
+            "deployment_precision",
+            "speculative",
+            "lora",
+            "prefill_chunk_length",
+            "context_length",
+        }
+        unsupported_fields = sorted(set(self.quant_cfg) - supported_fields)
+        if unsupported_fields:
+            logger.fatal(f"Unsupported quant fields: {unsupported_fields}")
+
+        requested_method = self.quant_cfg.get("method", "auto")
         if requested_method is not None:
             if not isinstance(requested_method, str):
                 logger.fatal("quant.method must be null or a string")
             requested_method = requested_method.strip().lower()
-            if requested_method not in DEFAULT_METHOD_ORDER:
+            if requested_method not in {"auto", "gptq", "autoround"}:
                 logger.fatal(
-                    "quant.method must be one of: null, gptq, autoround; "
+                    "quant.method must be one of: auto, null, gptq, autoround; "
                     f"got {requested_method!r}"
                 )
-        speculative_decode = self.normalize_profile_value(
-            self.quant_cfg.get("speculative_decode"),
-            "quant.speculative_decode",
-            DEFAULT_SPECULATIVE_DECODE,
-            SPECULATIVE_DECODE_MODES,
-        )
-        attention = self.normalize_profile_value(
-            self.quant_cfg.get("attention"),
-            "quant.attention",
-            DEFAULT_ATTENTION,
-            ATTENTION_MODES,
-        )
-        logger.info(
-            f"Quantization stage started: model={self.model_name!r}, "
-            f"size={self.model_size!r}, model_type={self.model_type!r}, "
-            f"method={requested_method!r}, "
-            f"speculative_decode={speculative_decode!r}, "
-            f"attention={attention!r}, input={self.model_dir!r}, "
-            f"output={self.quant_output_dir!r}"
-        )
 
-        try:
-            selected_method, workflow_spec = self.get_workflow_cfg(
-                self.model_name,
-                self.model_size,
-                requested_method,
-                speculative_decode,
-                attention,
-            )
-        except ValueError as exc:
-            logger.fatal(str(exc))
-
-        workflow_path = self.get_workflow_path(workflow_spec.path)
-        logger.info(
-            "Quantization workflow selected: "
-            f"requested_method={requested_method!r}, "
-            f"selected_method={selected_method!r}, "
-            f"speculative_decode={speculative_decode!r}, "
-            f"attention={attention!r}, workflow={workflow_path!r}"
-        )
-        try:
-            with open(workflow_path, encoding="utf-8") as file:
-                base_workflow = yaml.safe_load(file)
-        except (OSError, yaml.YAMLError) as exc:
-            logger.fatal(f"Failed to load workflow {workflow_path}: {exc}")
-        if not isinstance(base_workflow, dict):
-            logger.fatal(f"Workflow must be a mapping: {workflow_path}")
-
-        effective_workflow = copy.deepcopy(base_workflow)
-        self.apply_workflow_overrides(
-            effective_workflow,
-            workflow_spec.override_fields,
-        )
-        self.apply_speculative_model_overrides(
-            effective_workflow,
-            workflow_spec.speculative_model_paths,
-        )
-
-        # Runtime handling depends on the input artifact, not only the selected
-        # base workflow. Existing quantized models use Merak's existing_hf
-        # adapter, while raw models either export directly for explicit null or
-        # run the named quantizer before export.
-        if self.model_type == "quantized":
-            runtime_mode = "existing_quantized_model"
-            existing_hf_config = {
-                "algorithm": "existing_hf",
-                "artifact_format": "gptqmodel_hf",
-                "existing_hf_model_dir": self.model_dir,
-            }
-            if selected_method is not None:
-                existing_hf_config["method"] = selected_method
-            runtime_overrides = {"quant": existing_hf_config}
-        elif requested_method is None:
-            runtime_mode = "export_only"
-            runtime_overrides = {"quant": None}
-        else:
-            runtime_mode = "quantize_and_export"
-            if not isinstance(effective_workflow.get("quant"), dict):
-                logger.fatal(
-                    "The selected workflow does not configure quantization; "
-                    "set quant.method to null to export the raw model"
-                )
-            runtime_overrides = None
-
-        # Persist the final quant state consumed by AutoWorkflow so the effective
-        # file describes this run rather than only the selected base workflow.
-        if runtime_overrides is not None:
-            effective_workflow["quant"] = copy.deepcopy(runtime_overrides["quant"])
-
-        effective_workflow_path = os.path.join(self.save_dir, "effective_workflow.yaml")
-        try:
-            with open(effective_workflow_path, "w", encoding="utf-8") as file:
-                yaml.safe_dump(effective_workflow, file, sort_keys=False)
-        except OSError as exc:
+        supported_methods = description.get("quant_methods", [])
+        if not isinstance(supported_methods, list):
+            logger.fatal(f"Invalid quant_methods description for {model_id!r}")
+        if (
+            requested_method not in {None, "auto"}
+            and requested_method not in supported_methods
+        ):
             logger.fatal(
-                f"Failed to save effective workflow {effective_workflow_path}: {exc}"
+                f"Model {model_id!r} does not support quant method "
+                f"{requested_method!r}. Supported methods: {supported_methods}"
             )
-        logger.info(
-            f"Effective quantization workflow saved: {effective_workflow_path!r}"
-        )
+        if self.quantized_model_dir is not None and requested_method is None:
+            logger.fatal(
+                "quant.method=null cannot be combined with " "model.quantized_model_dir"
+            )
 
-        device = device or self.get_device()
-        logger.info(
-            f"Quantization runtime selected: mode={runtime_mode!r}, "
-            f"device={device!r}"
-        )
+        request = {
+            "model_id": model_id,
+            "model_dir": self.model_dir,
+            "output_dir": self.quant_output_dir,
+            "device": device,
+        }
+        resources = self.resolve_resources(parameters)
+        if resources:
+            request["resources"] = resources
+        resolved_method = requested_method
+        if requested_method == "auto":
+            if self.quantized_model_dir is not None:
+                resolved_method = self.resolve_checkpoint_quant_method(
+                    self.quantized_model_dir,
+                    supported_methods,
+                )
+                request["quant_method"] = resolved_method
+        else:
+            request["quant_method"] = requested_method
 
-        gptqmodel_spec = importlib.util.find_spec("gptqmodel")
-        if gptqmodel_spec is None or gptqmodel_spec.origin is None:
-            logger.fatal("Cannot determine GPTQModel root from the gptqmodel package")
-        gptqmodel_root = os.path.dirname(
-            os.path.dirname(os.path.abspath(gptqmodel_spec.origin))
-        )
-        autoround_path = os.path.join(gptqmodel_root, "third_party", "auto-round")
-        if not os.path.isdir(autoround_path):
-            logger.fatal(f"AutoRound directory does not exist: {autoround_path}")
-        pythonpath = os.environ.get("PYTHONPATH")
-        os.environ["PYTHONPATH"] = os.pathsep.join(
-            [autoround_path] + ([pythonpath] if pythonpath else [])
-        )
-        if autoround_path not in sys.path:
-            sys.path.insert(0, autoround_path)
+        if self.quantized_model_dir is not None:
+            request["quant_checkpoint"] = self.quantized_model_dir
 
+        low_memory = self.resolve_low_memory(parameters)
+        if low_memory is not None:
+            request["low_memory"] = low_memory
+
+        precision = self.resolve_precision(description)
+        if precision is not None:
+            request["precision"] = precision
+
+        deployment_precision = self.resolve_deployment_precision(parameters)
+        if deployment_precision is not None:
+            request["deployment_precision"] = deployment_precision
+
+        speculative, sources = self.resolve_speculative(parameters, description)
+        if speculative is not None:
+            request["speculative"] = speculative
+        if sources:
+            request["sources"] = sources
+
+        lora = self.resolve_lora(parameters)
+        if lora is not None:
+            request["lora"] = lora
+        if speculative is not None and lora is not None:
+            logger.fatal("quant.speculative and quant.lora cannot be used together")
+
+        self.resolve_autoregressive_lengths(request, parameters)
+
+        effective_weight = (
+            precision["weight"]
+            if precision is not None
+            else description.get("default_precision", {}).get("weight")
+        )
+        if resolved_method is None:
+            if precision is not None and effective_weight != "w16":
+                logger.fatal("quant.method=null requires a W16 precision")
+            if precision is None:
+                default_activation = description.get("default_precision", {}).get(
+                    "activation"
+                )
+                derived_precision = {
+                    "weight": "w16",
+                    "activation": default_activation,
+                }
+                if derived_precision not in description.get("supported_precisions", []):
+                    logger.fatal(
+                        f"Model {model_id!r} does not support export without "
+                        f"weight quantization. Required precision: "
+                        f"{derived_precision}"
+                    )
+        if resolved_method not in {None, "auto"} and effective_weight == "w16":
+            logger.fatal(
+                f"quant.method={resolved_method} cannot be combined with W16 precision"
+            )
+
+        will_quantize = (
+            self.quantized_model_dir is None
+            and resolved_method is not None
+            and effective_weight != "w16"
+            and bool(supported_methods)
+        )
+        if will_quantize:
+            request["quant_output_dir"] = self.quantized_output_dir
+            runtime_mode = "quantize_and_export"
+        elif self.quantized_model_dir is not None:
+            runtime_mode = "existing_quantized_model"
+        else:
+            runtime_mode = "export_only"
+        return request, runtime_mode
+
+    def resolve_resources(self, parameters):
+        value = self.resources_cfg
+        if value is None:
+            value = {}
+        if not isinstance(value, dict):
+            logger.fatal("resources must be a mapping")
+
+        description = parameters.get("resources")
+        if description is None:
+            if value:
+                logger.fatal("The selected model does not accept resources")
+            return None
+        if not isinstance(description, dict):
+            logger.fatal("Invalid resources description from xh2modelzoo")
+        resource_names = description.get("keys")
+        if not isinstance(resource_names, list) or any(
+            not isinstance(name, str) or not name for name in resource_names
+        ):
+            logger.fatal("Invalid resource keys description from xh2modelzoo")
+
+        unknown_resources = sorted(set(value) - set(resource_names))
+        if unknown_resources:
+            logger.fatal(
+                f"Unsupported resources: {unknown_resources}. "
+                f"Required resources: {sorted(resource_names)}"
+            )
+        missing_resources = sorted(set(resource_names) - set(value))
+        if description.get("required") is True and missing_resources:
+            logger.fatal(f"Missing required resources: {missing_resources}")
+
+        resolved = {}
+        self.resource_paths = []
+        for name, path in value.items():
+            if not isinstance(path, str) or not path.strip():
+                logger.fatal(f"resources.{name} must be a non-empty path string")
+            path = os.path.abspath(os.path.expanduser(path.strip()))
+            if not os.path.exists(path):
+                logger.fatal(f"Resource path does not exist: {path}")
+            self.resource_paths.append(path)
+            resolved[name] = path
+        return resolved or None
+
+    def resolve_low_memory(self, parameters):
+        value = self.quant_cfg.get("low_memory", "auto")
+        if isinstance(value, str):
+            if value.strip().lower() == "auto":
+                return None
+            logger.fatal("quant.low_memory must be auto, true, or false")
+        if not isinstance(value, bool):
+            logger.fatal("quant.low_memory must be auto, true, or false")
+
+        description = parameters.get("low_memory")
+        if not isinstance(description, dict):
+            logger.fatal(
+                "quant.low_memory cannot be set for this model; "
+                "use auto to follow its registered export mode"
+            )
+        variants = description.get("variants")
+        if not isinstance(variants, dict):
+            logger.fatal("Invalid low_memory description from xh2modelzoo")
+        supported_values = {
+            choice
+            for variant in variants.values()
+            if isinstance(variant, dict)
+            for choice in variant.get("choices", [])
+            if isinstance(choice, bool)
+        }
+        if value not in supported_values:
+            logger.fatal(
+                f"quant.low_memory={value} is not supported by this model; "
+                f"supported values: {sorted(supported_values)}"
+            )
+        return value
+
+    def resolve_deployment_precision(self, parameters):
+        value = self.quant_cfg.get("deployment_precision", "auto")
+        if value is None:
+            return None
+        if isinstance(value, str):
+            if value.strip().lower() == "auto":
+                return None
+            logger.fatal("quant.deployment_precision must be auto, null, or a mapping")
+        if not isinstance(value, dict) or not value:
+            logger.fatal(
+                "quant.deployment_precision must be auto, null, or a non-empty mapping"
+            )
+
+        description = parameters.get("deployment_precision")
+        if not isinstance(description, dict):
+            logger.fatal(
+                "quant.deployment_precision cannot be set for this model; "
+                "use auto to follow its registered deployment precision"
+            )
+        components = description.get("components")
+        if not isinstance(components, dict):
+            logger.fatal("Invalid deployment_precision description from xh2modelzoo")
+
+        unknown_components = sorted(set(value) - set(components))
+        if unknown_components:
+            logger.fatal(
+                "Unsupported deployment precision components: "
+                f"{unknown_components}. Supported components: {sorted(components)}"
+            )
+
+        resolved = {}
+        for component, quant_type in value.items():
+            component_description = components[component]
+            choices = (
+                component_description.get("choices")
+                if isinstance(component_description, dict)
+                else None
+            )
+            if not isinstance(quant_type, str) or not isinstance(choices, list):
+                logger.fatal(
+                    f"Invalid deployment precision configuration for {component!r}"
+                )
+            quant_type = quant_type.strip()
+            if quant_type not in choices:
+                logger.fatal(
+                    f"Unsupported deployment precision {quant_type!r} for "
+                    f"component {component!r}. Supported values: {choices}"
+                )
+            resolved[component] = quant_type
+
+        for component, quant_type in resolved.items():
+            shared_with = components[component].get("shared_with", [])
+            shared_values = {
+                resolved[name] for name in shared_with if name in resolved
+            }
+            if len(shared_values) > 1:
+                logger.fatal(
+                    f"Deployment precision components {shared_with} share one "
+                    "exporter QuantScheme and must use the same value"
+                )
+        return resolved
+
+    def resolve_precision(self, description):
+        precision = self.quant_cfg.get("precision")
+        if precision is None:
+            return None
+        if not isinstance(precision, dict):
+            logger.fatal("quant.precision must be a mapping")
+        required_fields = {"weight", "activation"}
+        if set(precision) != required_fields:
+            logger.fatal("quant.precision must contain exactly weight and activation")
+        resolved = {}
+        for field in sorted(required_fields):
+            value = precision[field]
+            if not isinstance(value, str) or not value.strip():
+                logger.fatal(f"quant.precision.{field} must be a non-empty string")
+            resolved[field] = value.strip().lower()
+        supported = description.get("supported_precisions", [])
+        if resolved not in supported:
+            logger.fatal(
+                f"Unsupported quant.precision {resolved!r}. "
+                f"Supported precisions: {supported}"
+            )
+        return resolved
+
+    def resolve_speculative(self, parameters, description):
+        value = self.quant_cfg.get("speculative")
+        if value is None:
+            return None, {}
+        if not isinstance(value, dict):
+            logger.fatal("quant.speculative must be null or a mapping")
+        supported_fields = {"mode", "model_dir", "num_draft_tokens"}
+        unknown_fields = sorted(set(value) - supported_fields)
+        if unknown_fields:
+            logger.fatal(f"Unsupported quant.speculative fields: {unknown_fields}")
+        mode = value.get("mode")
+        if not isinstance(mode, str) or not mode.strip():
+            logger.fatal("quant.speculative.mode must be a non-empty string")
+        mode = mode.strip().lower()
+        speculative_parameter = parameters.get("speculative")
+        choices = (
+            speculative_parameter.get("mode", {}).get("choices", [])
+            if isinstance(speculative_parameter, dict)
+            else []
+        )
+        if mode not in choices:
+            logger.fatal(
+                f"Model does not support speculative mode {mode!r}. "
+                f"Supported modes: {choices}"
+            )
+
+        request = {"mode": mode}
+        num_draft_tokens = value.get("num_draft_tokens")
+        if num_draft_tokens is not None:
+            if (
+                isinstance(num_draft_tokens, bool)
+                or not isinstance(num_draft_tokens, int)
+                or num_draft_tokens <= 0
+            ):
+                logger.fatal(
+                    "quant.speculative.num_draft_tokens must be a positive integer"
+                )
+            request["num_draft_tokens"] = num_draft_tokens
+
+        variants = description.get("workflow_variants", [])
+        variant = next(
+            (
+                item
+                for item in variants
+                if isinstance(item, dict) and item.get("name") == mode
+            ),
+            None,
+        )
+        required_sources = variant.get("required_sources", []) if variant else []
+        model_dir = value.get("model_dir")
+        if len(required_sources) > 1:
+            logger.fatal(
+                f"Speculative mode {mode!r} requires multiple model sources, "
+                "which HMATC does not support yet"
+            )
+        if required_sources:
+            if model_dir is None:
+                logger.fatal(
+                    f"quant.speculative.model_dir is required for mode {mode!r}"
+                )
+            model_dir = self.normalize_model_directory(
+                model_dir,
+                "quant.speculative.model_dir",
+            )
+            return request, {required_sources[0]: model_dir}
+        if model_dir is not None:
+            logger.fatal(f"quant.speculative.model_dir is not used by mode {mode!r}")
+        return request, {}
+
+    def resolve_lora(self, parameters):
+        value = self.quant_cfg.get("lora")
+        if value is None:
+            return None
+        if "lora" not in parameters:
+            logger.fatal("The selected model does not support quant.lora")
+        if not isinstance(value, dict):
+            logger.fatal("quant.lora must be null or a mapping")
+        if set(value) != {"adapter_dirs"}:
+            logger.fatal("quant.lora must contain exactly adapter_dirs")
+        adapter_dirs = value["adapter_dirs"]
+        if not isinstance(adapter_dirs, list) or not adapter_dirs:
+            logger.fatal("quant.lora.adapter_dirs must be a non-empty list")
+        paths = [
+            self.normalize_model_directory(path, "quant.lora.adapter_dirs")
+            for path in adapter_dirs
+        ]
+        return {"paths": paths}
+
+    def resolve_autoregressive_lengths(self, request, parameters):
+        resolved = {}
+        for field in ("context_length", "prefill_chunk_length"):
+            value = self.quant_cfg.get(field)
+            if value is None:
+                continue
+            if field not in parameters:
+                logger.fatal(f"quant.{field} does not apply to the selected model")
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                logger.fatal(f"quant.{field} must be a positive integer")
+            request[field] = value
+            resolved[field] = value
+
+        if "context_length" not in parameters:
+            return
+        context = resolved.get(
+            "context_length",
+            parameters["context_length"].get("default"),
+        )
+        prefill = resolved.get(
+            "prefill_chunk_length",
+            parameters["prefill_chunk_length"].get("default"),
+        )
+        maximum = parameters["context_length"].get("maximum")
+        if maximum is not None and context > maximum:
+            logger.fatal(
+                f"quant.context_length must not exceed {maximum}; got {context}"
+            )
+        if prefill > context:
+            logger.fatal(
+                "quant.prefill_chunk_length must not exceed quant.context_length"
+            )
+
+    @staticmethod
+    def validate_disjoint_output_paths(first, second):
+        first_path = os.path.realpath(os.path.abspath(os.path.expanduser(first)))
+        second_path = os.path.realpath(os.path.abspath(os.path.expanduser(second)))
         try:
-            from xhmodel_merak.workflows import AutoWorkflow
+            common_path = os.path.commonpath((first_path, second_path))
+        except ValueError:
+            return
+        if common_path in {first_path, second_path}:
+            logger.fatal(
+                f"Model build output directories must not overlap: "
+                f"{first_path}, {second_path}"
+            )
 
-            # from xhmodel_merak.xh_llm.workflows.auto import AutoLLMWorkflow as AutoWorkflow
-        except ImportError as exc:
-            logger.fatal(f"Failed to import Merak large-model workflow: {exc}")
+    @staticmethod
+    def resolve_checkpoint_quant_method(path, supported_methods):
+        if not supported_methods:
+            logger.fatal("The selected model does not accept quantized checkpoints")
 
-        workflow = AutoWorkflow.from_config(
-            model_dir=self.model_dir,
-            config_path=effective_workflow_path,
+        metadata_names = (
+            "quantization_config.json",
+            "quantize_config.json",
+            "quant_config.json",
+            "config.json",
         )
-        quant_result = workflow.quant(
-            output_dir=os.path.join(self.save_dir, "quantized_model"),
-            device=device,
-            config_overrides=runtime_overrides,
+        evidence = set()
+
+        def collect(item):
+            if isinstance(item, dict):
+                for key, child in item.items():
+                    if key in {
+                        "provider",
+                        "quant_method",
+                        "method",
+                        "algorithm",
+                        "backend",
+                        "packing_format",
+                        "recipe",
+                    } and isinstance(child, str):
+                        evidence.add(child.strip().lower().replace("_", "-"))
+                    collect(child)
+            elif isinstance(item, list):
+                for child in item:
+                    collect(child)
+
+        metadata_paths = [os.path.join(path, name) for name in metadata_names]
+        metadata_paths.extend(
+            sorted(glob.glob(os.path.join(path, "*_provenance.json")))
         )
-        export_dir = os.path.join(self.quant_output_dir, "export")
-        shutil.rmtree(self.quant_output_dir, ignore_errors=True)
-        export_result = workflow.export(
-            quant_result=quant_result,
-            output_dir=export_dir,
-            device=device,
-            config_overrides=runtime_overrides,
-        )
-        export_result = self.move_export_artifacts(export_result, export_dir)
-        logger.info(
-            f"Quantization stage completed: artifacts={export_result.work_dir!r}, "
-            f"config={export_result.config_file!r}"
-        )
-        return export_result
+        for metadata_path in dict.fromkeys(metadata_paths):
+            if not os.path.isfile(metadata_path):
+                continue
+            if "autoround" in os.path.basename(metadata_path):
+                evidence.add("autoround")
+            try:
+                with open(metadata_path, encoding="utf-8") as file:
+                    collect(json.load(file))
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.fatal(
+                    f"Cannot parse quantized model metadata {metadata_path}: {exc}"
+                )
+
+        detected = None
+        if any("autoround" in item or "auto-round" in item for item in evidence):
+            detected = "autoround"
+        elif any(item == "qat" or "qat" in item for item in evidence):
+            detected = "qat"
+        elif any("gptq" in item for item in evidence):
+            detected = "gptq"
+        elif len(supported_methods) == 1:
+            detected = supported_methods[0]
+
+        if detected is None:
+            logger.fatal(
+                "Cannot determine the quantization method from "
+                f"model.quantized_model_dir={path!r}; configure quant.method "
+                "explicitly"
+            )
+        if detected not in supported_methods:
+            logger.fatal(
+                f"Quantized model method {detected!r} is not supported by the "
+                f"selected model. Supported methods: {supported_methods}"
+            )
+        return detected
+
+    def prepare_model_build_output(self, path):
+        output_path = os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+        protected_paths = [
+            self.model_dir,
+            self.quantized_model_dir,
+            *self.resource_paths,
+        ]
+        for protected_path in protected_paths:
+            if protected_path is None:
+                continue
+            protected_path = os.path.realpath(protected_path)
+            try:
+                common_path = os.path.commonpath((output_path, protected_path))
+            except ValueError:
+                continue
+            if common_path in {output_path, protected_path}:
+                logger.fatal(
+                    f"Model build output {output_path} must not overlap input "
+                    f"directory {protected_path}"
+                )
+
+        save_path = os.path.realpath(self.save_dir)
+        try:
+            save_common_path = os.path.commonpath((output_path, save_path))
+        except ValueError:
+            save_common_path = None
+        if save_common_path == output_path:
+            logger.fatal(
+                f"Model build output must not be the save directory or one "
+                f"of its parents: {output_path}"
+            )
+
+        if os.path.lexists(output_path):
+            if os.path.islink(output_path) or not os.path.isdir(output_path):
+                logger.fatal(f"Model build output must be a directory: {output_path}")
+            logger.warning(f"Overwriting existing model build output: {output_path}")
+            shutil.rmtree(output_path)
 
     def validate_quant_output_dir(self):
         output_dir = os.path.abspath(os.path.expanduser(self.quant_output_dir))
@@ -501,420 +1001,95 @@ class XH2LmRunner(object):
             )
         self.quant_output_dir = output_dir
 
-    def move_export_artifacts(self, export_result, export_dir):
-        export_dir = os.path.abspath(export_dir)
-        work_dir = os.path.abspath(export_result.work_dir)
-        if work_dir == export_dir:
-            # Some Merak exporters report the requested output directory even
-            # though the actual artifacts are placed in one hmquant_* child.
-            artifact_dirs = [
-                entry.path
-                for entry in os.scandir(export_dir)
-                if entry.is_dir() and entry.name.startswith("hmquant_")
-            ]
-            if len(artifact_dirs) != 1:
-                logger.fatal(
-                    "Expected exactly one HMQuant artifact directory under "
-                    f"{export_dir}, found: {artifact_dirs}"
-                )
-            work_dir = artifact_dirs[0]
-
-        try:
-            work_dir_in_export = (
-                os.path.commonpath((export_dir, work_dir)) == export_dir
-            )
-        except ValueError:
-            work_dir_in_export = False
-        if not work_dir_in_export:
-            logger.fatal(
-                f"Export work directory is not under the expected export directory: {work_dir}"
-            )
-        if not os.path.isdir(work_dir):
-            logger.fatal(f"Export work directory does not exist: {work_dir}")
-
-        hmquant_dir = os.path.dirname(export_dir)
-        entries = os.listdir(work_dir)
-        conflicts = [
-            name for name in entries if os.path.exists(os.path.join(hmquant_dir, name))
-        ]
-        if conflicts:
-            logger.warning(
-                "Overwriting existing HMQuant export artifacts: " f"{conflicts}"
-            )
-            for name in conflicts:
-                destination = os.path.join(hmquant_dir, name)
-                if os.path.isdir(destination) and not os.path.islink(destination):
-                    shutil.rmtree(destination, ignore_errors=True)
-                else:
-                    os.remove(destination)
-
-        config_file = os.path.abspath(export_result.config_file)
-        try:
-            config_in_work_dir = os.path.commonpath((work_dir, config_file)) == work_dir
-        except ValueError:
-            config_in_work_dir = False
-
-        for name in entries:
-            shutil.move(
-                os.path.join(work_dir, name),
-                os.path.join(hmquant_dir, name),
-            )
-        shutil.rmtree(export_dir, ignore_errors=True)
-
-        export_result.work_dir = hmquant_dir
-        if config_in_work_dir:
-            export_result.config_file = os.path.join(
-                hmquant_dir,
-                os.path.relpath(config_file, work_dir),
-            )
-        return export_result
-
-    @staticmethod
-    def get_workflow_path(workflow_cfg):
-        try:
-            import xhmodel_merak
-        except ImportError as exc:
-            logger.fatal(f"Failed to import xhmodel_merak: {exc}")
-
-        package_file = getattr(xhmodel_merak, "__file__", None)
-        if not package_file:
-            logger.fatal("Cannot determine xh2modelzoo root from xhmodel_merak")
-        modelzoo_root = os.path.dirname(os.path.dirname(os.path.abspath(package_file)))
-
-        # Registry entries are complete paths relative to this root, so path
-        # resolution is intentionally a direct join without prefix rewriting.
-        workflow_path = os.path.join(modelzoo_root, workflow_cfg)
-        if not os.path.isfile(workflow_path):
-            logger.fatal(f"Workflow configuration does not exist: {workflow_path}")
-        return workflow_path
-
-    def apply_workflow_overrides(self, workflow, override_fields):
-        # Profile fields are accepted by the user schema but consumed during
-        # registry selection or by the dedicated speculative-model helper.
-        supported_fields = {
-            "method",
-            "speculative_decode",
-            "attention",
-            "speculative_model",
-            "bits",
-            "prefill_chunk_length",
-            "context_length",
-            "quant_type",
-        }
-        unsupported_fields = sorted(set(self.quant_cfg) - supported_fields)
-        if unsupported_fields:
-            logger.fatal(f"Unsupported quant fields: {unsupported_fields}")
-
-        allowed_fields = set(override_fields)
-        overrides = (
-            ("bits", ("quant", "bits")),
-            (
-                "prefill_chunk_length",
-                ("export", "model", "prefill_chunk_length"),
-            ),
-            ("context_length", ("export", "model", "context_max_length")),
-        )
-        for config_key, workflow_path in overrides:
-            if config_key not in self.quant_cfg:
-                continue
-            if config_key not in allowed_fields:
-                logger.fatal(
-                    f"quant.{config_key} cannot be overridden for the selected workflow"
-                )
-            self.set_existing_workflow_value(
-                workflow,
-                workflow_path,
-                self.quant_cfg[config_key],
-                f"quant.{config_key}",
-            )
-
-        quant_type = self.quant_cfg.get("quant_type")
-        if quant_type is None:
-            return
-        if not isinstance(quant_type, dict):
-            logger.fatal("quant.quant_type must be a mapping")
-
-        supported_quant_types = {"llm", "visual"}
-        unsupported_quant_types = sorted(set(quant_type) - supported_quant_types)
-        if unsupported_quant_types:
-            logger.fatal(
-                "Unsupported quant.quant_type fields: " f"{unsupported_quant_types}"
-            )
-
-        if "llm" in quant_type:
-            if "quant_type.llm" not in allowed_fields:
-                logger.fatal(
-                    "quant.quant_type.llm cannot be overridden for the selected workflow"
-                )
-            self.set_existing_workflow_value(
-                workflow,
-                ("export", "model", "quant_scheme", "quant_type"),
-                quant_type["llm"],
-                "quant.quant_type.llm",
-            )
-        if "visual" in quant_type:
-            if "quant_type.visual" not in allowed_fields:
-                logger.fatal(
-                    "quant.quant_type.visual cannot be overridden for the selected workflow"
-                )
-            visual_paths = (
-                ("export", "model", "visual_config", "quant_scheme", "quant_type"),
-                (
-                    "export",
-                    "model",
-                    "video_visual_config",
-                    "quant_scheme",
-                    "quant_type",
-                ),
-            )
-            for workflow_path in visual_paths:
-                self.get_existing_workflow_parent(
-                    workflow, workflow_path, "quant.quant_type.visual"
-                )
-            for workflow_path in visual_paths:
-                self.set_existing_workflow_value(
-                    workflow,
-                    workflow_path,
-                    quant_type["visual"],
-                    "quant.quant_type.visual",
-                )
-
-    @staticmethod
-    def get_existing_workflow_parent(workflow, path, config_name):
-        current = workflow
-        for part in path[:-1]:
-            if not isinstance(current, dict) or part not in current:
-                logger.fatal(
-                    f"Cannot override {config_name}; workflow path does not exist: "
-                    f"{'.'.join(path)}"
-                )
-            current = current[part]
-        if not isinstance(current, dict) or path[-1] not in current:
-            logger.fatal(
-                f"Cannot override {config_name}; workflow path does not exist: "
-                f"{'.'.join(path)}"
-            )
-        return current
-
-    @classmethod
-    def set_existing_workflow_value(cls, workflow, path, value, config_name):
-        parent = cls.get_existing_workflow_parent(workflow, path, config_name)
-        parent[path[-1]] = value
-
-    @staticmethod
-    def normalize_profile_value(value, config_name, default, supported):
-        if value is None:
-            return default
-        if not isinstance(value, str):
-            logger.fatal(f"{config_name} must be null or a string")
-        normalized = value.strip().lower()
-        if normalized not in supported:
-            supported_values = ", ".join(supported)
-            logger.fatal(f"{config_name} must be one of: {supported_values}")
-        return normalized
-
-    @staticmethod
-    def normalize_model_directory(value, config_name):
-        if not isinstance(value, str) or not value.strip():
-            logger.fatal(f"{config_name} must be a non-empty string")
-        path = os.path.abspath(os.path.expanduser(value.strip()))
-        if not os.path.isdir(path):
-            logger.fatal(f"{config_name} must be an existing directory: {path}")
-        return path
-
-    def apply_speculative_model_overrides(self, workflow, path_mappings):
-        configured_speculative_model = self.quant_cfg.get("speculative_model")
-        if configured_speculative_model is not None and not isinstance(
-            configured_speculative_model, dict
-        ):
-            logger.fatal("quant.speculative_model must be a mapping")
-
-        if not path_mappings:
-            if configured_speculative_model is not None:
-                logger.fatal(
-                    "Selected workflow profile does not support "
-                    "quant.speculative_model"
-                )
-            return
-
-        speculative_model = configured_speculative_model or {}
-        mapping_by_field = dict(path_mappings)
-        unsupported_fields = sorted(set(speculative_model) - set(mapping_by_field))
-        if unsupported_fields:
-            logger.fatal(
-                "Unsupported quant.speculative_model fields: " f"{unsupported_fields}"
-            )
-
-        for field_name, workflow_path in path_mappings:
-            config_name = f"quant.speculative_model.{field_name}"
-            parent = self.get_existing_workflow_parent(
-                workflow,
-                workflow_path,
-                config_name,
-            )
-            current_value = parent[workflow_path[-1]]
-            if field_name in speculative_model:
-                parent[workflow_path[-1]] = self.normalize_model_directory(
-                    speculative_model[field_name],
-                    config_name,
-                )
-            elif current_value is None or (
-                isinstance(current_value, str) and not current_value.strip()
-            ):
-                logger.fatal(f"{config_name} is required")
-
-    @staticmethod
-    def get_device():
-        try:
-            import torch
-        except ImportError as exc:
-            logger.fatal(f"Failed to import torch: {exc}")
-        if torch.cuda.is_available():
-            return "cuda"
-        logger.warning(
-            "CUDA is not available; quantization and export will run on CPU and may be very slow"
-        )
-        return "cpu"
-
-    @staticmethod
-    def get_model_type(model_dir):
-        """Return a recognized model type, or None when it is ambiguous."""
-        config_path = os.path.join(model_dir, "config.json")
-        if not os.path.isfile(config_path):
-            return None
-
-        try:
-            with open(config_path, encoding="utf-8") as file:
-                config = json.load(file)
-        except (OSError, json.JSONDecodeError):
-            return None
-
-        if not isinstance(config, dict):
-            return None
-
-        quantization_config = config.get("quantization_config")
-        if isinstance(quantization_config, dict) and quantization_config:
-            return "quantized"
-        return "raw"
-
-    @staticmethod
-    def get_workflow_cfg(
-        model_name,
-        model_size,
-        method,
-        speculative_decode=DEFAULT_SPECULATIVE_DECODE,
-        attention=DEFAULT_ATTENTION,
-    ):
-        try:
-            profiles = MODEL_WORKFLOW_REGISTRY[model_name][model_size]
-        except KeyError as exc:
-            raise ValueError(
-                XH2LmRunner.get_unsupported_workflow_message(
-                    model_name,
-                    model_size,
-                    method,
-                    speculative_decode,
-                    attention,
-                )
-            ) from exc
-
-        if method is not None:
-            profile = (method, speculative_decode, attention)
-            if profile in profiles:
-                return method, profiles[profile]
-        else:
-            default_profile = (None, speculative_decode, attention)
-            if default_profile in profiles:
-                return None, profiles[default_profile]
-
-            for fallback_method in DEFAULT_METHOD_ORDER:
-                fallback_profile = (
-                    fallback_method,
-                    speculative_decode,
-                    attention,
-                )
-                if fallback_profile in profiles:
-                    return fallback_method, profiles[fallback_profile]
-
-        raise ValueError(
-            XH2LmRunner.get_unsupported_workflow_message(
-                model_name,
-                model_size,
-                method,
-                speculative_decode,
-                attention,
-            )
-        )
-
-    @staticmethod
-    def get_unsupported_workflow_message(
-        model_name,
-        model_size,
-        method,
-        speculative_decode=DEFAULT_SPECULATIVE_DECODE,
-        attention=DEFAULT_ATTENTION,
-    ):
-        model_registry = MODEL_WORKFLOW_REGISTRY.get(model_name)
-        if model_registry is None:
-            return (
-                f"Unsupported model_name={model_name!r}. "
-                f"Supported model names: {sorted(MODEL_WORKFLOW_REGISTRY)}"
-            )
-
-        profiles = model_registry.get(model_size)
-        if profiles is None:
-            return (
-                f"Unsupported model_size={model_size!r} for "
-                f"model_name={model_name!r}. "
-                f"Supported model sizes: {sorted(model_registry)}"
-            )
-
-        supported_profiles = sorted(
-            profiles,
-            key=lambda profile: (
-                "" if profile[0] is None else profile[0],
-                profile[1],
-                profile[2],
-            ),
-        )
-        supported_lines = "\n".join(
-            "  method="
-            f"{profile_method!r}, speculative_decode={profile_speculative!r}, "
-            f"attention={profile_attention!r}"
-            for profile_method, profile_speculative, profile_attention in (
-                supported_profiles
-            )
-        )
-        return (
-            f"Unsupported workflow profile for model {model_name}/{model_size}:\n"
-            f"  method={method!r}\n"
-            f"  speculative_decode={speculative_decode!r}\n"
-            f"  attention={attention!r}\n\n"
-            f"Supported profiles:\n{supported_lines}"
-        )
-
     def discover_build_components(self):
         self.validate_build_config()
-        hmquant_dir = self.build_input_dir
+        hmquant_dir = os.path.realpath(self.build_input_dir)
         if not os.path.isdir(hmquant_dir):
             logger.fatal(
                 f"HMQuant directory does not exist: {hmquant_dir}; "
                 "run quant/export first or check save_dir and target"
             )
 
+        export_info_path = os.path.join(hmquant_dir, "export_meta_info.json")
+        if not os.path.isfile(export_info_path):
+            logger.fatal(
+                f"Structured artifact description not found: {export_info_path}; "
+                "re-export the model with a current xh2modelzoo version"
+            )
+        try:
+            with open(export_info_path, encoding="utf-8") as file:
+                export_info = json.load(file)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.fatal(f"Cannot parse {export_info_path}: {exc}")
+        if not isinstance(export_info, dict) or not export_info:
+            logger.fatal(
+                f"Invalid export_meta_info.json under {hmquant_dir}: "
+                "expected a non-empty mapping"
+            )
+
         components = {}
-        # Direct-child discovery keeps component names open-ended and avoids
-        # depending on model-specific golden_meta_info.json schemas.
-        for component_name in sorted(os.listdir(hmquant_dir)):
-            component_dir = os.path.join(hmquant_dir, component_name)
-            if not os.path.isdir(component_dir):
+        build_types = {"prefill", "decode", "hmonnx"}
+        supported_types = build_types | {"onnx", "tokenizer", "embedding", "json"}
+        for component_name, entry in export_info.items():
+            if component_name == "lora":
                 continue
-            hmonnx = self.find_component_hmonnx(component_dir)
-            if hmonnx is not None:
-                components[component_name] = hmonnx
+            if not isinstance(component_name, str) or not component_name:
+                logger.fatal("Invalid component name in export_meta_info.json")
+            if not isinstance(entry, dict) or set(entry) != {"path", "type"}:
+                logger.fatal(
+                    f"Invalid export entry {component_name!r}: expected exactly "
+                    "path and type"
+                )
+            relative_path = entry["path"]
+            component_type = entry["type"]
+            if component_type not in supported_types:
+                logger.fatal(
+                    f"Invalid export type for {component_name!r}: "
+                    f"{component_type!r}"
+                )
+            if (
+                not isinstance(relative_path, str)
+                or not relative_path
+                or "\\" in relative_path
+                or os.path.isabs(relative_path)
+                or PureWindowsPath(relative_path).drive
+                or any(part in {"", ".", ".."} for part in relative_path.split("/"))
+            ):
+                logger.fatal(
+                    f"Invalid package-relative path for export entry "
+                    f"{component_name!r}: {relative_path!r}"
+                )
+            artifact_path = os.path.join(hmquant_dir, *relative_path.split("/"))
+            resolved_artifact_path = os.path.realpath(artifact_path)
+            try:
+                confined = os.path.commonpath(
+                    (hmquant_dir, resolved_artifact_path)
+                ) == hmquant_dir
+            except ValueError:
+                confined = False
+            if not confined:
+                logger.fatal(
+                    f"Export entry {component_name!r} resolves outside the "
+                    f"artifact directory: {relative_path!r}"
+                )
+            if os.path.islink(artifact_path) or not os.path.isfile(artifact_path):
+                if component_type == "tokenizer" and os.path.isdir(artifact_path):
+                    continue
+                logger.fatal(
+                    f"Export entry {component_name!r} does not reference an "
+                    f"existing regular file: {artifact_path}"
+                )
+            if component_type in build_types:
+                components[component_name] = {
+                    "path": resolved_artifact_path,
+                    "type": component_type,
+                }
 
         if not components:
-            logger.fatal(f"No HMONNX components found under {hmquant_dir}")
+            logger.fatal(
+                f"No compileable prefill, decode, or hmonnx components are "
+                f"declared in {export_info_path}"
+            )
 
         unknown_components = sorted(set(self.build_components_cfg) - set(components))
         if unknown_components:
@@ -924,25 +1099,7 @@ class XH2LmRunner(object):
             )
         return components
 
-    @staticmethod
-    def find_component_hmonnx(component_dir):
-        patterns = ("*_with_act.onnx", "hmquant_*.onnx", "*.onnx")
-        for pattern in patterns:
-            matches = sorted(
-                path
-                for path in glob.glob(os.path.join(component_dir, pattern))
-                if os.path.isfile(path)
-            )
-            if len(matches) > 1:
-                logger.fatal(
-                    f"Multiple HMONNX files match {pattern!r} under "
-                    f"{component_dir}: {matches}"
-                )
-            if matches:
-                return os.path.abspath(matches[0])
-        return None
-
-    def resolve_component_build_config(self, component_name, inferred_type):
+    def resolve_component_build_config(self, component_name, artifact_type):
         top_level_fields = set(self.build_cfg) - {"components"}
         unknown_top_level = sorted(top_level_fields - set(BUILD_DEFAULTS))
         if unknown_top_level:
@@ -971,44 +1128,19 @@ class XH2LmRunner(object):
             resolved["parallel_jobs"] = default_build_parallel_jobs()
         explicit_type = component_cfg.get("type")
         if explicit_type is None:
-            if inferred_type is None:
-                logger.fatal(
-                    f"Cannot infer build type for component {component_name!r}: "
-                    "the HMONNX contains KV Cache nodes, but its LLM feature "
-                    "sequence length cannot be determined. Configure "
-                    f"build.components.{component_name}.type as prefill or decode"
-                )
-            resolved["type"] = inferred_type
+            resolved["type"] = artifact_type
         else:
             resolved["type"] = explicit_type
-            if inferred_type is not None:
-                normalized_type = (
-                    explicit_type.strip().lower()
-                    if isinstance(explicit_type, str)
-                    else explicit_type
-                )
-                if normalized_type != inferred_type:
-                    logger.fatal(
-                        f"build component {component_name!r} type is configured "
-                        f"as {explicit_type!r}, but its HMONNX graph was detected "
-                        f"as {inferred_type!r}"
-                    )
-            else:
-                normalized_type = (
-                    explicit_type.strip().lower()
-                    if isinstance(explicit_type, str)
-                    else explicit_type
-                )
-                if normalized_type == "hmonnx":
-                    logger.fatal(
-                        f"Cannot infer whether build component {component_name!r} "
-                        "is prefill or decode from its HMONNX graph; configure "
-                        f"build.components.{component_name}.type as prefill or decode"
-                    )
-                logger.warning(
-                    f"Cannot verify the configured type for component "
-                    f"{component_name!r} from its HMONNX graph; using "
-                    f"type={explicit_type!r}"
+            normalized_type = (
+                explicit_type.strip().lower()
+                if isinstance(explicit_type, str)
+                else explicit_type
+            )
+            if normalized_type != artifact_type:
+                logger.fatal(
+                    f"build component {component_name!r} type is configured "
+                    f"as {explicit_type!r}, but export_meta_info.json declares "
+                    f"{artifact_type!r}"
                 )
         self.validate_component_build_config(component_name, resolved)
         return resolved
@@ -1069,16 +1201,6 @@ class XH2LmRunner(object):
             logger.fatal(
                 f"build component {component_name!r} ndevice must be " "one of: 1, 2, 4"
             )
-        if (
-            not isinstance(config["cpp_backend"], str)
-            or not config["cpp_backend"].strip()
-        ):
-            logger.fatal(
-                f"build component {component_name!r} cpp_backend must be "
-                "a non-empty string"
-            )
-        config["cpp_backend"] = config["cpp_backend"].strip()
-
         if config["type"] == "decode" and config["batch"] != 1:
             logger.fatal(
                 f"build component {component_name!r} is decode, so batch "
@@ -1117,25 +1239,42 @@ class XH2LmRunner(object):
                     has_sliding_window_attention = True
 
         # A graph without KV Cache is an ordinary HMONNX component. LLM graphs
-        # are classified from the unique rank-3 feature input: sequence length
-        # one is decode, while a larger static length is prefill. Ambiguous
-        # graphs remain unclassified so callers must provide an explicit type.
+        # are classified from their rank-3 embedding input: sequence length one
+        # is decode, while a larger static length is prefill. Ambiguous graphs
+        # remain unclassified so callers must provide an explicit type.
         if not has_kv_cache:
             return {
                 "type": "hmonnx",
                 "has_sliding_window_attention": False,
             }
 
-        feature_inputs = []
+        rank_three_inputs = []
         for graph_input in model.graph.input:
             tensor_type = graph_input.type.tensor_type
             if not tensor_type.HasField("shape") or len(tensor_type.shape.dim) != 3:
                 continue
-            feature_inputs.append(graph_input)
+            rank_three_inputs.append(graph_input)
+
+        # xh2modelzoo exports the LLM embedding input as ``input_1`` for
+        # compatibility, while some graphs retain the original
+        # ``inputs_embeds`` name.  Other rank-3 inputs may be recurrent or
+        # convolution cache state and must not make the feature input
+        # ambiguous.  Keep the unique-rank-3 fallback for older exporters that
+        # use a different feature input name.
+        named_feature_inputs = [
+            graph_input
+            for graph_input in rank_three_inputs
+            if graph_input.name in {"input_1", "inputs_embeds"}
+        ]
+        feature_input = None
+        if len(named_feature_inputs) == 1:
+            feature_input = named_feature_inputs[0]
+        elif not named_feature_inputs and len(rank_three_inputs) == 1:
+            feature_input = rank_three_inputs[0]
 
         inferred_type = None
-        if len(feature_inputs) == 1:
-            sequence_dim = feature_inputs[0].type.tensor_type.shape.dim[1]
+        if feature_input is not None:
+            sequence_dim = feature_input.type.tensor_type.shape.dim[1]
             if sequence_dim.HasField("dim_value") and sequence_dim.dim_value > 0:
                 inferred_type = "decode" if sequence_dim.dim_value == 1 else "prefill"
 
@@ -1149,7 +1288,6 @@ class XH2LmRunner(object):
         build_kwargs = {
             "ncore": config["ncore"],
             "ndevice": config["ndevice"],
-            "cpp_backend": config["cpp_backend"],
             "enable_common_subgraph": config["enable_common_subgraph"],
             "device_kernel_split": config["device_kernel_split"],
         }
@@ -1203,7 +1341,6 @@ class XH2LmRunner(object):
             "enable_common_subgraph": config["enable_common_subgraph"],
             "ncore": config["ncore"],
             "ndevice": config["ndevice"],
-            "cpp_backend": config["cpp_backend"],
             "batch": config["batch"],
             "device_kernel_split": config["device_kernel_split"],
             "parallel_jobs": config["parallel_jobs"],
@@ -1232,8 +1369,8 @@ class XH2LmRunner(object):
         os.makedirs(self.build_output_dir, exist_ok=True)
         hmquant_dir = self.build_input_dir
         logger.info(
-            f"Build stage started: model={self.model_name!r}, "
-            f"size={self.model_size!r}, target={self.target!r}, "
+            f"Build stage started: model_id={self.model_id!r}, "
+            f"artifact_prefix={self.artifact_prefix!r}, target={self.target!r}, "
             f"input={hmquant_dir!r}, output={self.build_output_dir!r}"
         )
         components = self.discover_build_components()
@@ -1244,7 +1381,9 @@ class XH2LmRunner(object):
         resolved_components = {}
         build_calls = {}
         skipped_components = []
-        for component_name, hmonnx in components.items():
+        for component_name, component in components.items():
+            hmonnx = component["path"]
+            declared_type = component["type"]
             component_cfg = self.build_components_cfg.get(component_name, {})
             enable_build = component_cfg.get("enable_build", True)
             if not isinstance(enable_build, bool):
@@ -1277,7 +1416,7 @@ class XH2LmRunner(object):
             inspection = self.inspect_hmonnx(hmonnx)
             config = self.resolve_component_build_config(
                 component_name,
-                inspection["type"],
+                declared_type,
             )
             prefill_length = None
             if config["type"] == "prefill":
@@ -1293,7 +1432,7 @@ class XH2LmRunner(object):
                     )
                 else:
                     prefill_length = config["prefill_chunk_length"]
-            hmm_name = f"{self.model_name}-{self.model_size}_{component_name}"
+            hmm_name = f"{self.artifact_prefix}_{component_name}"
             hmm_path = os.path.join(
                 self.build_output_dir,
                 f"{hmm_name}.hmm",
@@ -1322,8 +1461,8 @@ class XH2LmRunner(object):
         )
         try:
             # Record the fully resolved build plan before compilation, including
-            # discovered and skipped components, inherited and local settings,
-            # inferred types, compiler-facing prefill lengths, and artifact paths.
+            # Record manifest-declared and skipped components, inherited and
+            # local settings, compiler-facing prefill lengths, and artifact paths.
             with open(effective_build_path, "w", encoding="utf-8") as file:
                 yaml.safe_dump(
                     {"build": {"components": resolved_components}},
@@ -1365,8 +1504,8 @@ def lm_main(args, cfg):
     runner = XH2LmRunner(cfg)
     logger.info(
         f"Large-model task selected: command={command!r}, "
-        f"target={runner.target!r}, model={runner.model_name!r}, "
-        f"size={runner.model_size!r}, output={runner.save_dir!r}"
+        f"target={runner.target!r}, model_id={runner.model_id!r}, "
+        f"output={runner.save_dir!r}"
     )
     if command == "quant":
         runner.quant()

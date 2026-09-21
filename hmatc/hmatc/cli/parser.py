@@ -70,8 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
     golden_debug_group.add_argument("--layers", action="store_true", help="Generate or check per-layer outputs")
 
     parser = argparse.ArgumentParser(description="HouMo Model Assist Tool")
-    subparsers = parser.add_subparsers(dest="command", required=True, help="quant build compare perf demo eval benchmark check gen golden")
+    subparsers = parser.add_subparsers(dest="command", required=True, help="model quant build compare perf demo eval benchmark check gen golden")
 
+    model_parser = subparsers.add_parser(
+        "model", parents=[parent_log], help="List or describe supported large models"
+    )
     quant_parser = subparsers.add_parser("quant", parents=[parent_target, parent_config, parent_cuda, parent_log], help="Quantize a model from config")
     build_cmd_parser = subparsers.add_parser("build", parents=[parent_target, parent_model_cfg, parent_device_id, parent_log], help="Build from config or hmonnx")
     compare_parser = subparsers.add_parser("compare", parents=[parent_target, parent_config, parent_model_cfg, parent_device_id, parent_log], help="Compare ONNX / hmquant / chip outputs")
@@ -93,6 +96,22 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser = subparsers.add_parser("check", parents=[parent_target, parent_layers, parent_device_id, parent_log], help="Check golden data from config or hmm")
     gen_parser = subparsers.add_parser("gen", parents=[parent_target, parent_log], help="Generate default config from ONNX")
     golden_parser = subparsers.add_parser("golden", parents=[parent_target, parent_layers, parent_cuda, parent_log], help="Generate golden data from hmonnx")
+
+    # supported large models
+    model_parser.add_argument(
+        "model_id",
+        nargs="?",
+        help="Describe the specified model ID",
+    )
+    model_parser.add_argument(
+        "--list",
+        dest="list_models",
+        action="store_true",
+        help="List models supported by HMATC",
+    )
+    model_parser.add_argument(
+        "--json", action="store_true", help="Print machine-readable JSON"
+    )
 
     # quant
     quant_hidden_group = quant_parser.add_argument_group("Hidden compatibility options")

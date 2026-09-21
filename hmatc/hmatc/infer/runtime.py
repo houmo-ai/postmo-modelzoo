@@ -26,7 +26,6 @@ from pathlib import Path
 
 import numpy as np
 
-
 _TORCH_BFLOAT16_NAME = "torch.bfloat16"
 
 
@@ -862,8 +861,14 @@ def load_model_group(
     golden_dir=None,
     decode_dummy_tensors=(),
 ):
-    """Load a prefill/decode pair with one shared HMONNX weight pool."""
+    """Load a prefill/decode pair with one shared HMONNX weight pool.
 
+    The caller must explicitly identify decode inputs whose buffers will be
+    bound externally. An empty tuple allocates every decode input normally.
+    """
+
+    if decode_dummy_tensors is None:
+        raise TypeError("decode_dummy_tensors must be explicit; use () for none")
     option = option if isinstance(option, Option) else Option(option or 0)
     manager = option.weight_manager
     if manager is None:
@@ -883,14 +888,6 @@ def load_model_group(
         fast=fast,
         golden=golden,
     )
-    if decode_dummy_tensors is None:
-        prefill_names = manager.get_input_names(prefill)
-        decode_names = set(manager.get_input_names(decode))
-        decode_dummy_tensors = tuple(
-            name
-            for name in prefill_names[1:]
-            if name not in {"valid_length", "current_length"} and name in decode_names
-        )
     prefill_option = Option(manager)
     decode_option = Option(manager).set_dummy_tensors(decode_dummy_tensors)
     if golden_dir:
