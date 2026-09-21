@@ -76,7 +76,9 @@ assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 HOUMO_EXAMPLES_PATH = Path(os.getenv("HOUMO_EXAMPLES_PATH", str(SCRIPT_DIR.parents[3])))
 
 DEFAULT_CONFIG_PATH = SCRIPT_DIR / "config.yaml"
-DEFAULT_I2V_IMAGE = HOUMO_EXAMPLES_PATH / "data" / "pic" / "wan2.2_i2v_input_harvest.jpg"
+DEFAULT_I2V_IMAGE = (
+    HOUMO_EXAMPLES_PATH / "data" / "pic" / "wan2.2_i2v_input_harvest.jpg"
+)
 MODEL_SIZE_TASKS = {"i2v-a14b": "i2v-A14B", "t2v-a14b": "t2v-A14B"}
 PERF_ROOT = "wan2_2"
 
@@ -122,7 +124,9 @@ def parse_args() -> argparse.Namespace:
     # fmt: on
 
     args = parser.parse_args()
-    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
+    default_model_size, default_model_name, model_configs = get_model_configs(
+        args.config_path
+    )
     args.model_name = first_not_none(args.model_name, default_model_name)
     args.model_size = first_not_none(args.model_size, default_model_size)
     args.model_size = args.model_size.strip().lower()
@@ -142,16 +146,32 @@ def parse_args() -> argparse.Namespace:
     hmquant_root = hmm_dir
     size_specific_hmquant_dir = hmquant_root / f"hmquant_{args.model_size}"
     legacy_hmquant_dir = hmquant_root / "hmquant"
-    hmquant_dir = size_specific_hmquant_dir if size_specific_hmquant_dir.is_dir() else legacy_hmquant_dir
+    hmquant_dir = (
+        size_specific_hmquant_dir
+        if size_specific_hmquant_dir.is_dir()
+        else legacy_hmquant_dir
+    )
 
     model_prefix = f"{args.model_name}-{args.model_size}"
     args.t5_hmm = first_not_none(args.t5_hmm, hmm_dir / f"{model_prefix}_t5.hmm")
-    args.vae_encode_hmm = first_not_none(args.vae_encode_hmm, hmm_dir / f"{model_prefix}_vae_encode.hmm")
-    args.vae_decode_hmm = first_not_none(args.vae_decode_hmm, hmm_dir / f"{model_prefix}_vae_decode.hmm")
-    args.low_noise_hmm = first_not_none(args.low_noise_hmm, hmm_dir / f"{model_prefix}_low_noise.hmm")
-    args.high_noise_hmm = first_not_none(args.high_noise_hmm, hmm_dir / f"{model_prefix}_high_noise.hmm")
-    args.t5_frontend = first_not_none(args.t5_frontend, hmquant_dir / "quant_embedding.pt")
-    args.low_noise_frontend = first_not_none(args.low_noise_frontend, hmquant_dir / "low_noise_timestep_embedding.pt")
+    args.vae_encode_hmm = first_not_none(
+        args.vae_encode_hmm, hmm_dir / f"{model_prefix}_vae_encode.hmm"
+    )
+    args.vae_decode_hmm = first_not_none(
+        args.vae_decode_hmm, hmm_dir / f"{model_prefix}_vae_decode.hmm"
+    )
+    args.low_noise_hmm = first_not_none(
+        args.low_noise_hmm, hmm_dir / f"{model_prefix}_low_noise.hmm"
+    )
+    args.high_noise_hmm = first_not_none(
+        args.high_noise_hmm, hmm_dir / f"{model_prefix}_high_noise.hmm"
+    )
+    args.t5_frontend = first_not_none(
+        args.t5_frontend, hmquant_dir / "quant_embedding.pt"
+    )
+    args.low_noise_frontend = first_not_none(
+        args.low_noise_frontend, hmquant_dir / "low_noise_timestep_embedding.pt"
+    )
     args.high_noise_frontend = first_not_none(
         args.high_noise_frontend, hmquant_dir / "high_noise_timestep_embedding.pt"
     )
@@ -159,7 +179,9 @@ def parse_args() -> argparse.Namespace:
 
     if args.single_device is not None:
         if args.single_device < 0:
-            raise ValueError(f"--single-device must be non-negative, got {args.single_device}")
+            raise ValueError(
+                f"--single-device must be non-negative, got {args.single_device}"
+            )
         for device_arg in (
             "t5_device",
             "vae_encode_device",
@@ -252,16 +274,20 @@ class TcimRuntimeModel:
                     self.option = tcim.runtime.Option(self.weight_manager)
                     self.model = tcim.runtime.load(str(model_path), option=self.option)
                     self.input_specs = tuple(
-                        self._read_input_spec(index) for index in range(self.model.get_num_inputs())
+                        self._read_input_spec(index)
+                        for index in range(self.model.get_num_inputs())
                     )
                     self.output_specs = tuple(
-                        self._read_output_spec(index) for index in range(self.model.get_num_outputs())
+                        self._read_output_spec(index)
+                        for index in range(self.model.get_num_outputs())
                     )
         except BaseException:
             self.release()
             raise
         try:
-            normalized_names = [_normalize_tensor_name(spec.name) for spec in self.input_specs]
+            normalized_names = [
+                _normalize_tensor_name(spec.name) for spec in self.input_specs
+            ]
             if len(normalized_names) != len(set(normalized_names)):
                 raise ValueError(
                     f"{name} inputs are ambiguous after suffix normalization: "
@@ -270,12 +296,17 @@ class TcimRuntimeModel:
         except BaseException:
             self.release()
             raise
-        logger.info(f"[HMM] Loaded component={name} device={device_id} model={model_path}", flush=True)
+        logger.info(
+            f"[HMM] Loaded component={name} device={device_id} model={model_path}",
+            flush=True,
+        )
         self.print_protocol()
 
     @property
     def input_shapes(self) -> dict[str, tuple[int, ...]]:
-        return {_normalize_tensor_name(spec.name): spec.shape for spec in self.input_specs}
+        return {
+            _normalize_tensor_name(spec.name): spec.shape for spec in self.input_specs
+        }
 
     def _read_input_spec(self, index: int) -> TensorSpec:
         name = self.model.get_input_name(index)
@@ -291,27 +322,35 @@ class TcimRuntimeModel:
         logger.debug(f"[HMM Protocol] component={self.name}", flush=True)
         for index, spec in enumerate(self.input_specs):
             logger.debug(
-                f"  input[{index}] name={spec.name} shape={spec.shape} " f"dtype={spec.dtype}",
+                f"  input[{index}] name={spec.name} shape={spec.shape} "
+                f"dtype={spec.dtype}",
                 flush=True,
             )
         for index, spec in enumerate(self.output_specs):
             logger.debug(
-                f"  output[{index}] name={spec.name} shape={spec.shape} " f"dtype={spec.dtype}",
+                f"  output[{index}] name={spec.name} shape={spec.shape} "
+                f"dtype={spec.dtype}",
                 flush=True,
             )
 
     def __call__(self, inputs: Mapping[str, object]):
         # Bind inputs by semantic names instead of relying on a fragile fixed
         # positional order; compiler-generated suffixes are normalized above.
-        expected = {_normalize_tensor_name(spec.name): spec for spec in self.input_specs}
+        expected = {
+            _normalize_tensor_name(spec.name): spec for spec in self.input_specs
+        }
         if set(inputs) != set(expected):
-            raise ValueError(f"{self.name} input names mismatch: " f"expected={list(expected)}, got={list(inputs)}")
+            raise ValueError(
+                f"{self.name} input names mismatch: "
+                f"expected={list(expected)}, got={list(inputs)}"
+            )
         with self.perf.scope(f"{PERF_ROOT}.{self.name}.set_input"):
             for semantic_name, spec in expected.items():
                 array = _to_numpy(inputs[semantic_name])
                 if tuple(array.shape) != spec.shape:
                     raise ValueError(
-                        f"{self.name}.{semantic_name} shape mismatch: " f"HMM={spec.shape}, input={tuple(array.shape)}"
+                        f"{self.name}.{semantic_name} shape mismatch: "
+                        f"HMM={spec.shape}, input={tuple(array.shape)}"
                     )
                 array = array.astype(spec.dtype, copy=False)
                 self.model.set_input(spec.name, array)
@@ -363,7 +402,9 @@ def sinusoidal_embedding_1d(dim: int, position: torch.Tensor) -> torch.Tensor:
 
 def _load_pt_state(path: Path) -> dict[str, torch.Tensor]:
     state = torch.load(path, map_location="cpu", weights_only=True)
-    if not isinstance(state, dict) or not all(isinstance(value, torch.Tensor) for value in state.values()):
+    if not isinstance(state, dict) or not all(
+        isinstance(value, torch.Tensor) for value in state.values()
+    ):
         raise TypeError(f"frontend PT must contain a tensor state dict: {path}")
     return state
 
@@ -372,7 +413,9 @@ def _load_token_embedding(path: Path, dtype: torch.dtype) -> nn.Embedding:
     state = _load_pt_state(path)
     weight = state.get("weight")
     if weight is None or weight.ndim != 2:
-        raise ValueError(f"T5 token embedding must contain a 2D 'weight' tensor: {path}")
+        raise ValueError(
+            f"T5 token embedding must contain a 2D 'weight' tensor: {path}"
+        )
     return nn.Embedding.from_pretrained(weight.to(dtype=dtype), freeze=True)
 
 
@@ -418,7 +461,8 @@ class HmmT5:
         self.embedding = _load_token_embedding(frontend_file, dtype).to(device)
         if self.embedding.embedding_dim != embedding_shape[-1]:
             raise ValueError(
-                f"T5 embedding width mismatch: HMM={embedding_shape[-1]}, " f"frontend={self.embedding.embedding_dim}"
+                f"T5 embedding width mismatch: HMM={embedding_shape[-1]}, "
+                f"frontend={self.embedding.embedding_dim}"
             )
 
     def _validate_text_lengths(self, texts: Sequence[str], prompt_name: str) -> None:
@@ -436,29 +480,41 @@ class HmmT5:
             truncation=False,
         )
         lengths = [len(ids) for ids in tokenized["input_ids"]]
-        too_long = [(index, length) for index, length in enumerate(lengths) if length > self.text_len]
+        too_long = [
+            (index, length)
+            for index, length in enumerate(lengths)
+            if length > self.text_len
+        ]
         if too_long:
-            details = ", ".join(f"prompt[{index}]={length}" for index, length in too_long)
+            details = ", ".join(
+                f"prompt[{index}]={length}" for index, length in too_long
+            )
             raise ValueError(
                 f"T5 {prompt_name} exceeds the model limit of {self.text_len} tokens: "
                 f"{details}. Shorten the prompt instead of relying on truncation."
             )
 
-    def __call__(self, texts: Sequence[str], prompt_name: str = "prompt") -> list[torch.Tensor]:
+    def __call__(
+        self, texts: Sequence[str], prompt_name: str = "prompt"
+    ) -> list[torch.Tensor]:
         with self.perf.scope(f"{PERF_ROOT}.t5"):
             with self.perf.scope(f"{PERF_ROOT}.t5.preprocess"):
                 # Check before the tokenizer's static-length truncation can occur.
                 self._validate_text_lengths(texts, prompt_name)
-                ids, mask = self.tokenizer(texts, return_mask=True, add_special_tokens=True)
+                ids, mask = self.tokenizer(
+                    texts, return_mask=True, add_special_tokens=True
+                )
                 ids, mask = ids.to(self.device), mask.to(self.device)
                 lengths = mask.gt(0).sum(dim=1).long().cpu().tolist()
                 embeddings = self.embedding(ids.long()).to(dtype=self.dtype)
                 mask4d = mask.view(mask.shape[0], 1, 1, -1)
-                bias = torch.zeros(mask4d.shape, device=self.device, dtype=self.dtype).masked_fill(
-                    mask4d == 0, -65504.0
-                )
+                bias = torch.zeros(
+                    mask4d.shape, device=self.device, dtype=self.dtype
+                ).masked_fill(mask4d == 0, -65504.0)
             context = self.runtime({"inputs_embeds": embeddings, "mask_bias": bias})
-            return [item[:length] for item, length in zip(context, lengths, strict=True)]
+            return [
+                item[:length] for item, length in zip(context, lengths, strict=True)
+            ]
 
 
 class DiTTimeFrontend(nn.Module):
@@ -483,7 +539,9 @@ class DiTTimeFrontend(nn.Module):
         saved_state = _load_pt_state(frontend_file)
         missing = [key for key in self.REQUIRED_KEYS if key not in saved_state]
         if missing:
-            raise KeyError(f"missing timestep frontend weights in {frontend_file}: {missing}")
+            raise KeyError(
+                f"missing timestep frontend weights in {frontend_file}: {missing}"
+            )
         state = {key: saved_state[key].float() for key in self.REQUIRED_KEYS}
         first_weight = state["time_embedding.0.weight"]
         second_weight = state["time_embedding.2.weight"]
@@ -491,34 +549,47 @@ class DiTTimeFrontend(nn.Module):
         self.dim = int(first_weight.shape[0])
         self.freq_dim = int(first_weight.shape[1])
         if tuple(second_weight.shape) != (self.dim, self.dim):
-            raise ValueError(f"unexpected time_embedding.2 shape: {second_weight.shape}")
+            raise ValueError(
+                f"unexpected time_embedding.2 shape: {second_weight.shape}"
+            )
         if tuple(projection_weight.shape) != (self.dim * 6, self.dim):
-            raise ValueError(f"unexpected time_projection.1 shape: {projection_weight.shape}")
+            raise ValueError(
+                f"unexpected time_projection.1 shape: {projection_weight.shape}"
+            )
         e_shape = runtime.input_shapes.get("e")
         e0_shape = runtime.input_shapes.get("e0")
         if e_shape is None or e0_shape is None:
             raise KeyError(f"{runtime.name} must expose e/e0 inputs")
         if e_shape[-1] != self.dim or tuple(e0_shape[-2:]) != (6, self.dim):
             raise ValueError(
-                f"{runtime.name} timestep inputs do not match frontend: " f"e={e_shape}, e0={e0_shape}, dim={self.dim}"
+                f"{runtime.name} timestep inputs do not match frontend: "
+                f"e={e_shape}, e0={e0_shape}, dim={self.dim}"
             )
         self.time_embedding = nn.Sequential(
             nn.Linear(self.freq_dim, self.dim),
             nn.SiLU(),
             nn.Linear(self.dim, self.dim),
         )
-        self.time_projection = nn.Sequential(nn.SiLU(), nn.Linear(self.dim, self.dim * 6))
+        self.time_projection = nn.Sequential(
+            nn.SiLU(), nn.Linear(self.dim, self.dim * 6)
+        )
         self.load_state_dict(state, strict=True)
         self.eval().requires_grad_(False).to(device=device, dtype=torch.float32)
         self.device = device
 
-    def forward(self, timestep: torch.Tensor, seq_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self, timestep: torch.Tensor, seq_len: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         # The compiled DiT expects one embedding per sequence position.
         timestep = timestep.to(self.device)
         if timestep.dim() == 1:
             timestep = timestep.expand(timestep.size(0), seq_len)
         batch = timestep.size(0)
-        sinusoid = sinusoidal_embedding_1d(self.freq_dim, timestep.flatten()).unflatten(0, (batch, seq_len)).float()
+        sinusoid = (
+            sinusoidal_embedding_1d(self.freq_dim, timestep.flatten())
+            .unflatten(0, (batch, seq_len))
+            .float()
+        )
         e = self.time_embedding(sinusoid)
         e0 = self.time_projection(e).unflatten(2, (6, self.dim))
         return e.half(), e0.half()
@@ -538,7 +609,10 @@ class HmmDiT:
         self.perf = runtime.perf
         expected = {"latent", "context", "e", "e0"}
         if set(runtime.input_shapes) != expected:
-            raise ValueError(f"{runtime.name} expects HMM inputs {sorted(expected)}, " f"got {runtime.input_shapes}")
+            raise ValueError(
+                f"{runtime.name} expects HMM inputs {sorted(expected)}, "
+                f"got {runtime.input_shapes}"
+            )
         self.seq_len = int(runtime.input_shapes["e"][1])
         if runtime.input_shapes["e0"][1] != self.seq_len:
             raise ValueError(f"{runtime.name} e/e0 sequence mismatch")
@@ -552,7 +626,8 @@ class HmmDiT:
             actual = (latent.shape[0] + y.shape[0], *latent.shape[1:])
         if actual != expected:
             raise ValueError(
-                f"{self.runtime.name}.latent shape mismatch after conditioning: " f"HMM={expected}, input={actual}"
+                f"{self.runtime.name}.latent shape mismatch after conditioning: "
+                f"HMM={expected}, input={actual}"
             )
 
     def _context(self, context: torch.Tensor) -> torch.Tensor:
@@ -588,7 +663,9 @@ class HmmDiT:
             self.validate_latent_condition(latent, y)
             runtime_latent = latent.to(self.device, dtype=torch.float16)
             if y is not None:
-                runtime_latent = torch.cat([runtime_latent, y.to(self.device, dtype=torch.float16)], dim=0)
+                runtime_latent = torch.cat(
+                    [runtime_latent, y.to(self.device, dtype=torch.float16)], dim=0
+                )
             context_input = self._context(context)
             e, e0 = self.time_frontend(timestep, self.seq_len)
             inputs = {
@@ -614,7 +691,10 @@ class HmmVAE:
         self.perf = runtime.perf
         self.clamp = clamp
         if set(runtime.input_shapes) != {input_name}:
-            raise ValueError(f"{runtime.name} must expose only {input_name!r}, " f"got {runtime.input_shapes}")
+            raise ValueError(
+                f"{runtime.name} must expose only {input_name!r}, "
+                f"got {runtime.input_shapes}"
+            )
 
     def __call__(self, tensor):
         # VAE execution is on the configured HOUMO device; only the returned
@@ -665,7 +745,9 @@ class Wan22HmmPipeline:
         self._input_shapes: dict[str, dict[str, tuple[int, ...]]] = {}
         self._output_shapes: dict[str, tuple[tuple[int, ...], ...]] = {}
         self._loader = (
-            concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="wan22-hmm-loader")
+            concurrent.futures.ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="wan22-hmm-loader"
+            )
             if self.single_device
             else None
         )
@@ -699,7 +781,9 @@ class Wan22HmmPipeline:
                 flush=True,
             )
         else:
-            initial_components.extend(("vae_decode", "low_noise_model", "high_noise_model"))
+            initial_components.extend(
+                ("vae_decode", "low_noise_model", "high_noise_model")
+            )
 
         try:
             for name in initial_components:
@@ -708,7 +792,9 @@ class Wan22HmmPipeline:
             if args.boundary is not None and not 0.0 <= args.boundary <= 1.0:
                 raise ValueError(f"--boundary must be in [0, 1], got {args.boundary}")
             train_steps = int(cfg.num_train_timesteps)
-            self.boundary_override = None if args.boundary is None else float(args.boundary) * train_steps
+            self.boundary_override = (
+                None if args.boundary is None else float(args.boundary) * train_steps
+            )
             self.config_boundary = float(cfg.boundary) * train_steps
         except BaseException:
             self.release()
@@ -742,7 +828,9 @@ class Wan22HmmPipeline:
             elif name == "low_noise_model":
                 self.low_noise = HmmDiT(runtime, self.frontend_files[name], self.device)
             elif name == "high_noise_model":
-                self.high_noise = HmmDiT(runtime, self.frontend_files[name], self.device)
+                self.high_noise = HmmDiT(
+                    runtime, self.frontend_files[name], self.device
+                )
             else:
                 raise KeyError(f"unsupported HMM component: {name}")
             self._validate_model_set()
@@ -772,8 +860,14 @@ class Wan22HmmPipeline:
                 raise RuntimeError(f"HMM components were not loaded: {sorted(missing)}")
         low_shapes = self._input_shapes.get("low_noise_model")
         high_shapes = self._input_shapes.get("high_noise_model")
-        if low_shapes is not None and high_shapes is not None and low_shapes != high_shapes:
-            raise ValueError(f"high/low DiT HMM signatures differ: low={low_shapes}, high={high_shapes}")
+        if (
+            low_shapes is not None
+            and high_shapes is not None
+            and low_shapes != high_shapes
+        ):
+            raise ValueError(
+                f"high/low DiT HMM signatures differ: low={low_shapes}, high={high_shapes}"
+            )
         noise_shapes = high_shapes or low_shapes
         decode_shapes = self._input_shapes.get("vae_decode")
         if noise_shapes is None or decode_shapes is None:
@@ -781,18 +875,29 @@ class Wan22HmmPipeline:
         dit_latent = noise_shapes["latent"]
         vae_latent = decode_shapes["latent"]
         if tuple(dit_latent[1:]) != tuple(vae_latent[1:]):
-            raise ValueError(f"DiT/VAE latent dimensions differ: DiT={dit_latent}, VAE={vae_latent}")
+            raise ValueError(
+                f"DiT/VAE latent dimensions differ: DiT={dit_latent}, VAE={vae_latent}"
+            )
         if self.args.task.startswith("i2v"):
             if dit_latent[0] <= vae_latent[0]:
-                raise ValueError(f"i2v DiT must contain condition channels: {dit_latent} vs {vae_latent}")
+                raise ValueError(
+                    f"i2v DiT must contain condition channels: {dit_latent} vs {vae_latent}"
+                )
             encode_outputs = self._output_shapes.get("vae_encode")
             if encode_outputs is not None and encode_outputs != (vae_latent,):
-                raise ValueError(f"VAE encode/decode latent dimensions differ: {encode_outputs} vs {vae_latent}")
+                raise ValueError(
+                    f"VAE encode/decode latent dimensions differ: {encode_outputs} vs {vae_latent}"
+                )
         elif dit_latent != vae_latent:
-            raise ValueError(f"t2v DiT latent must match VAE latent: {dit_latent} vs {vae_latent}")
+            raise ValueError(
+                f"t2v DiT latent must match VAE latent: {dit_latent} vs {vae_latent}"
+            )
 
     def _noise_input_shapes(self) -> dict[str, tuple[int, ...]]:
-        return self._input_shapes.get("high_noise_model") or self._input_shapes["low_noise_model"]
+        return (
+            self._input_shapes.get("high_noise_model")
+            or self._input_shapes["low_noise_model"]
+        )
 
     def _latent_shape(self) -> tuple[int, ...]:
         decode_shapes = self._input_shapes.get("vae_decode")
@@ -806,7 +911,9 @@ class Wan22HmmPipeline:
         return encode_outputs[0]
 
     def _prepare_decoder(self) -> None:
-        logger.info("[HMM] Releasing conditioning models before loading vae_decode", flush=True)
+        logger.info(
+            "[HMM] Releasing conditioning models before loading vae_decode", flush=True
+        )
         self._release_component("t5")
         if self.args.task.startswith("i2v"):
             self._release_component("vae_encode")
@@ -817,7 +924,9 @@ class Wan22HmmPipeline:
             return
         if self._loader is None:
             raise RuntimeError("single-device HMM loader is not available")
-        logger.info("[HMM] Prefetching vae_decode while high-noise inference runs", flush=True)
+        logger.info(
+            "[HMM] Prefetching vae_decode while high-noise inference runs", flush=True
+        )
         self._decoder_future = self._loader.submit(self._prepare_decoder)
 
     def _wait_for_decoder(self) -> None:
@@ -833,7 +942,10 @@ class Wan22HmmPipeline:
         if self.low_noise is not None:
             return
         self._wait_for_decoder()
-        logger.info("[HMM] Releasing high_noise_model before loading low_noise_model", flush=True)
+        logger.info(
+            "[HMM] Releasing high_noise_model before loading low_noise_model",
+            flush=True,
+        )
         self._release_component("high_noise_model")
         self._load_component("low_noise_model")
 
@@ -841,7 +953,9 @@ class Wan22HmmPipeline:
         if self.args.task.startswith("i2v"):
             _, frame_num, height, width = self._input_shapes["vae_encode"]["video"]
         else:
-            _, latent_frames, latent_height, latent_width = self._noise_input_shapes()["latent"]
+            _, latent_frames, latent_height, latent_width = self._noise_input_shapes()[
+                "latent"
+            ]
             stride = tuple(int(value) for value in self.cfg.vae_stride)
             frame_num = (latent_frames - 1) * stride[0] + 1
             height = latent_height * stride[1]
@@ -849,9 +963,14 @@ class Wan22HmmPipeline:
         size = (int(width), int(height))
         frame_num = int(frame_num)
         if self.args.size is not None and tuple(self.args.size) != size:
-            raise ValueError(f"--size={tuple(self.args.size)} does not match HMM size={size}")
+            raise ValueError(
+                f"--size={tuple(self.args.size)} does not match HMM size={size}"
+            )
         if self.args.frame_num is not None and self.args.frame_num != frame_num:
-            raise ValueError(f"--frame-num={self.args.frame_num} does not match HMM " f"frame count={frame_num}")
+            raise ValueError(
+                f"--frame-num={self.args.frame_num} does not match HMM "
+                f"frame count={frame_num}"
+            )
         return size, frame_num
 
     def _scheduler(self, steps, shift, solver):
@@ -878,9 +997,13 @@ class Wan22HmmPipeline:
             )[0]
             return scheduler, timesteps, None
         if solver == "euler":
-            sigmas = torch.linspace(1.0, 0.0, steps + 1, device=self.device, dtype=torch.float32)
+            sigmas = torch.linspace(
+                1.0, 0.0, steps + 1, device=self.device, dtype=torch.float32
+            )
             sigmas = shift * sigmas / (1 + (shift - 1) * sigmas)
-            timesteps = (sigmas[:-1] * int(self.cfg.num_train_timesteps)).to(dtype=torch.int64)
+            timesteps = (sigmas[:-1] * int(self.cfg.num_train_timesteps)).to(
+                dtype=torch.int64
+            )
             return None, timesteps, sigmas
         raise NotImplementedError(f"unsupported sample solver: {solver}")
 
@@ -917,7 +1040,9 @@ class Wan22HmmPipeline:
             flush=True,
         )
         active_expert = None
-        for step_index, timestep in enumerate(tqdm(timesteps, desc="Wan2.2 HMM sampling")):
+        for step_index, timestep in enumerate(
+            tqdm(timesteps, desc="Wan2.2 HMM sampling")
+        ):
             high_noise_step = timestep.item() >= boundary
             if high_noise_step:
                 if self.high_noise is None:
@@ -935,7 +1060,9 @@ class Wan22HmmPipeline:
                 expert = self.low_noise
             if active_expert is not None and expert is not active_expert:
                 if self.single_device:
-                    tqdm.write(f"[DiT] Switched expert: high_noise_model -> {expert.runtime.name}")
+                    tqdm.write(
+                        f"[DiT] Switched expert: high_noise_model -> {expert.runtime.name}"
+                    )
                 else:
                     tqdm.write(
                         f"[DiT] Switching expert: {active_expert.runtime.name} -> "
@@ -990,14 +1117,22 @@ class Wan22HmmPipeline:
         # frames are zero placeholders and are completed by diffusion sampling.
         width, height = size
         image = _resize_with_letterbox(image, width, height)
-        image = torch.from_numpy(np.asarray(image, dtype=np.float32).copy()).permute(2, 0, 1) / 127.5 - 1
+        image = (
+            torch.from_numpy(np.asarray(image, dtype=np.float32).copy()).permute(
+                2, 0, 1
+            )
+            / 127.5
+            - 1
+        )
         expected_latent = self._latent_shape()
         latent_channels, latent_frames, lat_h, lat_w = expected_latent
         patch = self.cfg.patch_size
         seq_len = latent_frames * lat_h * lat_w // (patch[1] * patch[2])
         noise_seq_len = int(self._noise_input_shapes()["e"][1])
         if seq_len != noise_seq_len:
-            raise ValueError(f"DiT sequence mismatch: HMM={noise_seq_len}, " f"derived={seq_len}")
+            raise ValueError(
+                f"DiT sequence mismatch: HMM={noise_seq_len}, " f"derived={seq_len}"
+            )
         generator = torch.Generator(device=self.device).manual_seed(seed)
         latent = torch.randn(
             expected_latent,
@@ -1025,10 +1160,25 @@ class Wan22HmmPipeline:
             raise RuntimeError("I2V conditioning models are not resident")
         encoded = self.vae_encoder(video)
         y = torch.cat([mask, encoded.to(self.device)], dim=0)
-        context = [item.to(self.device) for item in self.t5([prompt], "positive prompt")]
-        context_null = [item.to(self.device) for item in self.t5([negative_prompt], "negative prompt")]
+        context = [
+            item.to(self.device) for item in self.t5([prompt], "positive prompt")
+        ]
+        context_null = [
+            item.to(self.device)
+            for item in self.t5([negative_prompt], "negative prompt")
+        ]
 
-        latent = self._sample(latent, y, context, context_null, steps, shift, solver, guide_scale, generator)
+        latent = self._sample(
+            latent,
+            y,
+            context,
+            context_null,
+            steps,
+            shift,
+            solver,
+            guide_scale,
+            generator,
+        )
         self._wait_for_decoder()
         if self.vae_decoder is None:
             raise RuntimeError("vae_decode failed to load")
@@ -1059,11 +1209,17 @@ class Wan22HmmPipeline:
             width // stride[2],
         )
         if latent_shape != expected_latent:
-            raise ValueError(f"VAE latent mismatch: HMM={expected_latent}, derived={latent_shape}")
-        seq_len = math.ceil(latent_shape[2] * latent_shape[3] / (patch[1] * patch[2]) * latent_shape[1])
+            raise ValueError(
+                f"VAE latent mismatch: HMM={expected_latent}, derived={latent_shape}"
+            )
+        seq_len = math.ceil(
+            latent_shape[2] * latent_shape[3] / (patch[1] * patch[2]) * latent_shape[1]
+        )
         noise_seq_len = int(self._noise_input_shapes()["e"][1])
         if seq_len != noise_seq_len:
-            raise ValueError(f"DiT sequence mismatch: HMM={noise_seq_len}, " f"derived={seq_len}")
+            raise ValueError(
+                f"DiT sequence mismatch: HMM={noise_seq_len}, " f"derived={seq_len}"
+            )
         generator = torch.Generator(device=self.device).manual_seed(seed)
         latent = torch.randn(
             latent_shape,
@@ -1073,10 +1229,25 @@ class Wan22HmmPipeline:
         )
         if self.t5 is None:
             raise RuntimeError("T5 conditioning model is not resident")
-        context = [item.to(self.device) for item in self.t5([prompt], "positive prompt")]
-        context_null = [item.to(self.device) for item in self.t5([negative_prompt], "negative prompt")]
+        context = [
+            item.to(self.device) for item in self.t5([prompt], "positive prompt")
+        ]
+        context_null = [
+            item.to(self.device)
+            for item in self.t5([negative_prompt], "negative prompt")
+        ]
 
-        latent = self._sample(latent, None, context, context_null, steps, shift, solver, guide_scale, generator)
+        latent = self._sample(
+            latent,
+            None,
+            context,
+            context_null,
+            steps,
+            shift,
+            solver,
+            guide_scale,
+            generator,
+        )
         self._wait_for_decoder()
         if self.vae_decoder is None:
             raise RuntimeError("vae_decode failed to load")
@@ -1088,7 +1259,9 @@ class Wan22HmmPipeline:
             try:
                 self._decoder_future.result()
             except BaseException as error:
-                logger.warning(f"Background HMM preparation failed during cleanup: {error}")
+                logger.warning(
+                    f"Background HMM preparation failed during cleanup: {error}"
+                )
         if self._loader is not None:
             self._loader.shutdown(wait=True)
             self._loader = None
@@ -1143,8 +1316,12 @@ def main(args):
     model_paths = _build_model_paths(args)
     frontend_files = {
         "t5": _required_path(args.t5_frontend, "T5 frontend weights"),
-        "low_noise_model": _required_path(args.low_noise_frontend, "low-noise timestep frontend weights"),
-        "high_noise_model": _required_path(args.high_noise_frontend, "high-noise timestep frontend weights"),
+        "low_noise_model": _required_path(
+            args.low_noise_frontend, "low-noise timestep frontend weights"
+        ),
+        "high_noise_model": _required_path(
+            args.high_noise_frontend, "high-noise timestep frontend weights"
+        ),
     }
     tokenizer_path = _required_path(args.tokenizer_path, "T5 tokenizer", directory=True)
     cfg = WAN_CONFIGS[args.task]
@@ -1162,7 +1339,9 @@ def main(args):
     for device_id in sorted(component_device_ids):
         if device_id < 0:
             raise ValueError(f"HOUMO device id must be non-negative, got {device_id}")
-        device_managers[device_id] = tcim.runtime.DevManager([device_id], "Xh2HalBackend")
+        device_managers[device_id] = tcim.runtime.DevManager(
+            [device_id], "Xh2HalBackend"
+        )
     pipeline = None
     try:
         pipeline = Wan22HmmPipeline(
@@ -1175,12 +1354,17 @@ def main(args):
         )
         size, frame_num = pipeline.resolve_video_shape()
         logger.info(
-            f"[HMM] task={args.task} size={size} frame_num={frame_num} " "preprocess_device=cpu",
+            f"[HMM] task={args.task} size={size} frame_num={frame_num} "
+            "preprocess_device=cpu",
             flush=True,
         )
         with pipeline.perf.scope(PERF_ROOT):
             negative_prompt = args.negative_prompt or cfg.sample_neg_prompt
-            prompt = args.prompt or (DEFAULT_PROMPT_I2V if args.task.startswith("i2v") else DEFAULT_PROMPT_T2V)
+            prompt = args.prompt or (
+                DEFAULT_PROMPT_I2V
+                if args.task.startswith("i2v")
+                else DEFAULT_PROMPT_T2V
+            )
             steps, shift, guide_scale = _sampling_args(args, cfg)
             if args.task.startswith("i2v"):
                 image_path = _required_path(args.image, "i2v input image")

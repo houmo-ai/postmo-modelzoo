@@ -65,7 +65,9 @@ def task_from_model_size(model_size: str) -> str:
         return MODEL_SIZE_TASKS[normalized]
     except KeyError as exc:
         supported = ", ".join(sorted(MODEL_SIZE_TASKS))
-        raise ValueError(f"Unsupported Wan2.2 model_size {model_size!r}; expected one of: {supported}") from exc
+        raise ValueError(
+            f"Unsupported Wan2.2 model_size {model_size!r}; expected one of: {supported}"
+        ) from exc
 
 
 def get_default_model_dir(model_config: dict) -> str:
@@ -73,7 +75,9 @@ def get_default_model_dir(model_config: dict) -> str:
 
     repositories = model_config.get("modelscope_repo", [])
     if not repositories or not isinstance(repositories[0], str):
-        raise ValueError("model configuration must define a non-empty modelscope_repo list")
+        raise ValueError(
+            "model configuration must define a non-empty modelscope_repo list"
+        )
     repository_name = repositories[0].rstrip("/").rsplit("/", maxsplit=1)[-1]
     if not repository_name:
         raise ValueError(f"invalid first modelscope_repo value: {repositories[0]!r}")
@@ -103,7 +107,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--debug", action="store_true")
     # fmt: on
     args = parser.parse_args()
-    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
+    default_model_size, default_model_name, model_configs = get_model_configs(
+        args.config_path
+    )
     args.model_name = first_not_none(args.model_name, default_model_name)
     args.model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
@@ -114,7 +120,8 @@ def parse_args() -> argparse.Namespace:
         )
     args.model_dir = first_not_none(args.model_dir, get_default_model_dir(model_config))
     args.output_dir = first_not_none(
-        args.output_dir, os.path.join("output", HOUMO_TARGET, f"hmquant_{args.model_size}")
+        args.output_dir,
+        os.path.join("output", HOUMO_TARGET, f"hmquant_{args.model_size}"),
     )
     args.task = task_from_model_size(args.model_size)
     return args
@@ -126,7 +133,14 @@ def find_workflow_config(task: str) -> str:
     except KeyError as exc:
         raise ValueError(f"Unsupported Wan2.2 task: {task!r}") from exc
 
-    workflow_path = find_configs_merak_dir() / "workflows" / "xh2a" / "other_models" / "wan2_2" / workflow_name
+    workflow_path = (
+        find_configs_merak_dir()
+        / "workflows"
+        / "xh2a"
+        / "other_models"
+        / "wan2_2"
+        / workflow_name
+    )
     if not workflow_path.is_file():
         raise FileNotFoundError(f"Wan2.2 workflow config not found: {workflow_path}")
     return str(workflow_path)
@@ -162,7 +176,9 @@ def _resolve_task_lora(model_dir: Path, task: str, noise_model: str) -> Path:
     lora_root = model_dir / "split_files" / "loras"
     prefix = _task_lora_prefix(task)
     role = "high_noise" if noise_model == "high_noise_model" else "low_noise"
-    candidates = sorted(path for path in lora_root.glob(f"{prefix}*.safetensors") if role in path.name)
+    candidates = sorted(
+        path for path in lora_root.glob(f"{prefix}*.safetensors") if role in path.name
+    )
     if len(candidates) != 1:
         raise FileNotFoundError(
             f"Expected one LoRA for task={task}, component={noise_model} under "
@@ -244,7 +260,9 @@ def merge_lora_weights(args: argparse.Namespace, logger) -> tuple[Path, ...]:
 
     for noise_model, expected_file in expected_files.items():
         if not expected_file.is_file():
-            raise FileNotFoundError(f"LoRA merge did not produce {noise_model} checkpoint: {expected_file}")
+            raise FileNotFoundError(
+                f"LoRA merge did not produce {noise_model} checkpoint: {expected_file}"
+            )
         logger.info("PTQ will use merged %s checkpoint: %s", noise_model, expected_file)
     return tuple(expected_files[component] for component in noise_models)
 
@@ -297,7 +315,9 @@ def main() -> None:
         config_overrides=overrides,
     )
     if args.dump_golden:
-        golden_meta = workflow.dump_golden(export_result=export_result, device=args.device)
+        golden_meta = workflow.dump_golden(
+            export_result=export_result, device=args.device
+        )
         logger.info("Golden metadata: %s", golden_meta)
     export_tokenizer_config(args.model_dir, output_dir, logger)
 

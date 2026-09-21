@@ -24,7 +24,13 @@ import argparse
 from loguru import logger
 
 from hmatc.exec.xh2_exec import Xh2Exec
-from utils.common import find_hmonnx_file, first_not_none, get_model_configs, get_platform, get_parallel_jobs
+from utils.common import (
+    find_hmonnx_file,
+    first_not_none,
+    get_model_configs,
+    get_platform,
+    get_parallel_jobs,
+)
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
@@ -53,12 +59,17 @@ def get_args() -> argparse.Namespace:
     args = parser.parse_args()
     # fmt: on
 
-    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
+    default_model_size, default_model_name, model_configs = get_model_configs(
+        args.config_path
+    )
     args.model_name = first_not_none(args.model_name, default_model_name)
     args.model_size = first_not_none(args.model_size, default_model_size)
     args.model_size = args.model_size.strip().lower()
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
-    args.model_dir = first_not_none(args.model_dir, os.path.join("output", HOUMO_TARGET, f"hmquant_{args.model_size}"))
+    args.model_dir = first_not_none(
+        args.model_dir,
+        os.path.join("output", HOUMO_TARGET, f"hmquant_{args.model_size}"),
+    )
     args.ncore = first_not_none(args.ncore, model_config.get("ncore", HOUMO_CORE_NUM))
     args.ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
 
@@ -69,9 +80,16 @@ if __name__ == "__main__":
     args = get_args()
     logger.info(args)
 
-    assert get_platform() == "x86_64", "Only supported for compilation on the x86_64 platform."
+    assert (
+        get_platform() == "x86_64"
+    ), "Only supported for compilation on the x86_64 platform."
 
     model_specs = [
+        {
+            "name": "t5",
+            "suffix": "t5",
+            "build_kwargs": {},
+        },
         {
             "name": "high_noise_model",
             "suffix": "high_noise",
@@ -87,19 +105,16 @@ if __name__ == "__main__":
             },
         },
         {
-            "name": "t5",
-            "suffix": "t5",
-            "build_kwargs": {},
-        },
-        {
             "name": "vae_decode",
             "suffix": "vae_decode",
-            "build_kwargs": {},
+            "build_kwargs": {"mlir_compile_extra_args": {"subgraph-level": 3}},
         },
         {
             "name": "vae_encode",
             "suffix": "vae_encode",
-            "build_kwargs": {},
+            "build_kwargs": {
+                "enable_common_subgraph": args.enable_common_subgraph,
+            },
         },
     ]
 
@@ -107,7 +122,9 @@ if __name__ == "__main__":
         if args.component and spec["name"] not in args.component:
             continue
         if args.model_size == "t2v-a14b" and spec["name"] == "vae_encode":
-            logger.info("Skip VAE encode compilation for T2V model_size=%s", args.model_size)
+            logger.info(
+                "Skip VAE encode compilation for T2V model_size=%s", args.model_size
+            )
             continue
         model_dir = os.path.join(args.model_dir, spec["name"])
         build_kwargs = {

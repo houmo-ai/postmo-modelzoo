@@ -9,12 +9,8 @@ model_configs:
       model_size: "35b-a3b"
       ncore: 2
       quant_type: "w8a8"
-      context_length: "2k"
+      context_length: "256k"
       ndevice: 1
       batch: 1
       prefill_length: 256
-      max_size_w: 896
-      max_size_h: 896
-      max_size_t: 2
       workflow_config: "./configs/qwen_agentworld_35b_a3b_full.yaml"
-

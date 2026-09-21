@@ -53,7 +53,9 @@ from xhmodel_merak.xh_other_model.models.wan2_2.wan2_2_converter import (  # noq
 from wan.configs import WAN_CONFIGS  # noqa: E402
 from wan.modules.model import WanModel  # noqa: E402
 
-LORA_WEIGHT_RE = re.compile(r"^(?P<module>.+)\.lora_(?P<side>A|B|down|up)(?:\.[^.]+)?\.weight$")
+LORA_WEIGHT_RE = re.compile(
+    r"^(?P<module>.+)\.lora_(?P<side>A|B|down|up)(?:\.[^.]+)?\.weight$"
+)
 PREFIXES = (
     "base_model.model.",
     "model.diffusion_model.",
@@ -97,14 +99,19 @@ def _read_json(path: Path) -> dict:
 def _load_adapter_tensors(adapter_path: Path) -> dict[str, torch.Tensor]:
     if adapter_path.is_file():
         return load_file(str(adapter_path), device="cpu")
-    candidates = [adapter_path / "adapter_model.safetensors", adapter_path / "pytorch_lora_weights.safetensors"]
+    candidates = [
+        adapter_path / "adapter_model.safetensors",
+        adapter_path / "pytorch_lora_weights.safetensors",
+    ]
     for candidate in candidates:
         if candidate.is_file():
             return load_file(str(candidate), device="cpu")
     shards = sorted(adapter_path.glob("*.safetensors"))
     if len(shards) == 1:
         return load_file(str(shards[0]), device="cpu")
-    raise FileNotFoundError(f"Cannot find a unique LoRA safetensors file in {adapter_path}")
+    raise FileNotFoundError(
+        f"Cannot find a unique LoRA safetensors file in {adapter_path}"
+    )
 
 
 def _strip_prefixes(module_path: str) -> str:
@@ -128,10 +135,14 @@ def _find_target_key(base_state: dict[str, torch.Tensor], module_path: str) -> s
     if len(matches) == 1:
         return matches[0]
     preview = ", ".join(matches[:5]) if matches else "no suffix matches"
-    raise KeyError(f"Cannot resolve LoRA target module {module_path!r}; candidates: {preview}")
+    raise KeyError(
+        f"Cannot resolve LoRA target module {module_path!r}; candidates: {preview}"
+    )
 
 
-def _extract_lora_pairs(tensors: dict[str, torch.Tensor]) -> dict[str, dict[str, torch.Tensor]]:
+def _extract_lora_pairs(
+    tensors: dict[str, torch.Tensor],
+) -> dict[str, dict[str, torch.Tensor]]:
     pairs: dict[str, dict[str, torch.Tensor]] = {}
     for key, tensor in tensors.items():
         match = LORA_WEIGHT_RE.match(key)
@@ -149,12 +160,18 @@ def _extract_lora_pairs(tensors: dict[str, torch.Tensor]) -> dict[str, dict[str,
     return pairs
 
 
-def _orient_lora(a: torch.Tensor, b: torch.Tensor, base_shape: tuple[int, ...], module_path: str):
+def _orient_lora(
+    a: torch.Tensor, b: torch.Tensor, base_shape: tuple[int, ...], module_path: str
+):
     if len(base_shape) != 2:
-        raise ValueError(f"Only 2-D Linear weights are supported for {module_path}, got {base_shape}")
+        raise ValueError(
+            f"Only 2-D Linear weights are supported for {module_path}, got {base_shape}"
+        )
     out_dim, in_dim = base_shape
     if a.ndim != 2 or b.ndim != 2:
-        raise ValueError(f"LoRA tensors must be 2-D for {module_path}, got {tuple(a.shape)} and {tuple(b.shape)}")
+        raise ValueError(
+            f"LoRA tensors must be 2-D for {module_path}, got {tuple(a.shape)} and {tuple(b.shape)}"
+        )
     if a.shape[1] == in_dim and b.shape[0] == out_dim and a.shape[0] == b.shape[1]:
         return a, b
     if a.shape[0] == in_dim and b.shape[1] == out_dim and a.shape[1] == b.shape[0]:
@@ -165,14 +182,18 @@ def _orient_lora(a: torch.Tensor, b: torch.Tensor, base_shape: tuple[int, ...], 
     )
 
 
-def _adapter_scale(adapter_path: Path, tensors: dict[str, torch.Tensor], module_path: str, rank: int) -> float:
+def _adapter_scale(
+    adapter_path: Path, tensors: dict[str, torch.Tensor], module_path: str, rank: int
+) -> float:
     # ComfyUI LoRA stores alpha next to each module, while PEFT stores one
     # lora_alpha in adapter_config.json. Support both forms.
     alpha_tensor = tensors.get(f"{module_path}.alpha")
     if alpha_tensor is not None:
         alpha = float(alpha_tensor.detach().cpu().reshape(-1)[0].item())
     else:
-        config_path = adapter_path / "adapter_config.json" if adapter_path.is_dir() else None
+        config_path = (
+            adapter_path / "adapter_config.json" if adapter_path.is_dir() else None
+        )
         if config_path is not None and config_path.is_file():
             config = _read_json(config_path)
             alpha = float(config.get("lora_alpha", rank))
@@ -188,7 +209,9 @@ def _apply_adapter(base_state: dict[str, torch.Tensor], adapter_dir: Path) -> in
     for module_path, sides in sorted(pairs.items()):
         target_key = _find_target_key(base_state, module_path)
         base_weight = base_state[target_key]
-        a, b = _orient_lora(sides["A"], sides["B"], tuple(base_weight.shape), module_path)
+        a, b = _orient_lora(
+            sides["A"], sides["B"], tuple(base_weight.shape), module_path
+        )
         rank = int(a.shape[0])
         scale = _adapter_scale(adapter_dir, tensors, module_path, rank)
         delta = torch.matmul(b.float(), a.float()).mul_(scale)
@@ -204,7 +227,9 @@ def _task_lora_prefix(task: str) -> str:
         return "wan2.2_i2v_lightx2v_4steps_lora_v1_"
     if task_name.startswith("t2v"):
         return "wan2.2_t2v_lightx2v_4steps_lora_v1.1_"
-    raise ValueError(f"No packaged 4-step LoRA mapping for task {task!r}; supported task families are i2v and t2v")
+    raise ValueError(
+        f"No packaged 4-step LoRA mapping for task {task!r}; supported task families are i2v and t2v"
+    )
 
 
 def _resolve_task_lora(model_dir: Path, task: str, noise_model: str) -> Path:
@@ -213,7 +238,9 @@ def _resolve_task_lora(model_dir: Path, task: str, noise_model: str) -> Path:
         raise FileNotFoundError(f"LoRA directory does not exist: {lora_dir}")
     prefix = _task_lora_prefix(task)
     role = "high_noise" if noise_model == "high_noise_model" else "low_noise"
-    candidates = sorted(path for path in lora_dir.glob(f"{prefix}*.safetensors") if role in path.name)
+    candidates = sorted(
+        path for path in lora_dir.glob(f"{prefix}*.safetensors") if role in path.name
+    )
     if not candidates:
         raise FileNotFoundError(
             f"Cannot find task-specific LoRA for task={task!r}, noise_model={noise_model!r} under {lora_dir}"
@@ -226,14 +253,21 @@ def _resolve_task_lora(model_dir: Path, task: str, noise_model: str) -> Path:
     return candidates[0]
 
 
-def _convert_output_dtype(state: dict[str, torch.Tensor], dtype_name: str) -> dict[str, torch.Tensor]:
+def _convert_output_dtype(
+    state: dict[str, torch.Tensor], dtype_name: str
+) -> dict[str, torch.Tensor]:
     if dtype_name == "keep":
         return state
     dtype = getattr(torch, dtype_name)
-    return {key: value.to(dtype) if torch.is_floating_point(value) else value for key, value in state.items()}
+    return {
+        key: value.to(dtype) if torch.is_floating_point(value) else value
+        for key, value in state.items()
+    }
 
 
-def _resolve_unmerged_noise_model_path(model_dir: Path, task: str, noise_model: str) -> Path:
+def _resolve_unmerged_noise_model_path(
+    model_dir: Path, task: str, noise_model: str
+) -> Path:
     """Resolve the base checkpoint for the requested task and noise role.
 
     The packaged ``split_files/diffusion_models`` directory contains both I2V
@@ -267,7 +301,9 @@ def _resolve_unmerged_noise_model_path(model_dir: Path, task: str, noise_model: 
         split_candidates = sorted(
             path
             for path in split_dir.iterdir()
-            if path.suffix == ".safetensors" and path.name.startswith(task_prefix) and role in path.name
+            if path.suffix == ".safetensors"
+            and path.name.startswith(task_prefix)
+            and role in path.name
         )
         if split_candidates:
             if len(split_candidates) > 1:
@@ -279,40 +315,69 @@ def _resolve_unmerged_noise_model_path(model_dir: Path, task: str, noise_model: 
     return model_dir / subfolder
 
 
-def _load_base_state(model_dir: Path, task: str, device: torch.device, noise_model: str):
+def _load_base_state(
+    model_dir: Path, task: str, device: torch.device, noise_model: str
+):
     source_path = _resolve_unmerged_noise_model_path(model_dir, task, noise_model)
     if source_path.is_file():
         return load_file(str(source_path), device="cpu"), source_path
     if not source_path.is_dir():
-        raise FileNotFoundError(f"Cannot find base {noise_model} checkpoint: {source_path}")
+        raise FileNotFoundError(
+            f"Cannot find base {noise_model} checkpoint: {source_path}"
+        )
     model = WanModel.from_pretrained(str(model_dir), subfolder=source_path.name)
     model.eval().requires_grad_(False).to(torch.float16).to(device)
-    return {key: value.detach().cpu() for key, value in model.state_dict().items()}, source_path
+    return {
+        key: value.detach().cpu() for key, value in model.state_dict().items()
+    }, source_path
 
 
 def main() -> None:
     args = parse_args()
     model_dir = Path(args.model_dir).expanduser().resolve()
-    output_dir = Path(args.output_dir).expanduser().resolve() if args.output_dir else model_dir / "merged"
+    output_dir = (
+        Path(args.output_dir).expanduser().resolve()
+        if args.output_dir
+        else model_dir / "merged"
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     noise_models = args.noise_model or ["high_noise_model"]
-    explicit_lora_paths = [Path(path).expanduser().resolve() for path in args.lora_dir] if args.lora_dir else None
+    explicit_lora_paths = (
+        [Path(path).expanduser().resolve() for path in args.lora_dir]
+        if args.lora_dir
+        else None
+    )
 
-    Wan22Converter(str(model_dir), Wan22ConvertConfig(task=args.task, use_resolved_float_loader=True))
+    Wan22Converter(
+        str(model_dir),
+        Wan22ConvertConfig(task=args.task, use_resolved_float_loader=True),
+    )
     device = torch.device(args.device)
     for noise_model in noise_models:
-        base_state, source_path = _load_base_state(model_dir, args.task, device, noise_model)
-        lora_paths = explicit_lora_paths or [_resolve_task_lora(model_dir, args.task, noise_model)]
+        base_state, source_path = _load_base_state(
+            model_dir, args.task, device, noise_model
+        )
+        lora_paths = explicit_lora_paths or [
+            _resolve_task_lora(model_dir, args.task, noise_model)
+        ]
         total_pairs = 0
         for adapter_path in lora_paths:
             total_pairs += _apply_adapter(base_state, adapter_path)
         base_state = _convert_output_dtype(base_state, args.output_dtype)
 
         adapter_tag = "_".join(path.stem for path in lora_paths)
-        output_file = output_dir / f"wan2_2_{noise_model}_{adapter_tag}_merged.safetensors"
+        output_file = (
+            output_dir / f"wan2_2_{noise_model}_{adapter_tag}_merged.safetensors"
+        )
         if output_file.exists() and not args.overwrite:
-            raise FileExistsError(f"Output exists, pass --overwrite to replace: {output_file}")
-        save_file(base_state, str(output_file), metadata={"format": "pt", "source": str(source_path)})
+            raise FileExistsError(
+                f"Output exists, pass --overwrite to replace: {output_file}"
+            )
+        save_file(
+            base_state,
+            str(output_file),
+            metadata={"format": "pt", "source": str(source_path)},
+        )
         print(f"Merged {total_pairs} LoRA target(s) for {noise_model}: {output_file}")
 
 

@@ -103,6 +103,12 @@ def get_args() -> argparse.Namespace:
         default=None,
         help="number of cores",
     )
+    parser.add_argument(
+        "--quant_type",
+        type=str,
+        default=None,
+        help="quantization type",
+    )
     args = parser.parse_args()
     return args
 
@@ -128,6 +134,9 @@ if __name__ == "__main__":
             "model_size": model_config.get("model_size", model_size),
             "ncore": ncore,
             "ndevice": ndevice,
+            "quant_type": first_not_none(
+                args.quant_type, model_config.get("quant_type", "w8a8")
+            ),
         },
         "modelscope_repo": {
             "repo_ids": model_config.get("modelscope_repo", []),

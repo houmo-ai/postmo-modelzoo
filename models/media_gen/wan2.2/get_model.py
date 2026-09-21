@@ -115,7 +115,9 @@ def get_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = get_args()
 
-    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
+    default_model_size, default_model_name, model_configs = get_model_configs(
+        args.config_path
+    )
 
     model_name = first_not_none(args.model_name, default_model_name)
     model_size = first_not_none(args.model_size, default_model_size)
@@ -176,7 +178,9 @@ if __name__ == "__main__":
     if args.file_type == "raw":
         root = Path(args.download_dir).expanduser().resolve()
         repo_ids = model_config.get("modelscope_repo", [])
-        if len(repo_ids) < 2 or not all(isinstance(repo_id, str) and repo_id.strip() for repo_id in repo_ids):
+        if len(repo_ids) < 2 or not all(
+            isinstance(repo_id, str) and repo_id.strip() for repo_id in repo_ids
+        ):
             raise ValueError(
                 f"model configuration for {model_name}-{model_size} must define at least two valid "
                 "modelscope_repo entries to copy tokenizer files"
@@ -186,7 +190,9 @@ if __name__ == "__main__":
         source = root / source_repo / "google"
         target = root / target_repo / "google"
         if not source.is_dir():
-            raise FileNotFoundError(f"downloaded tokenizer directory not found for {model_size}: {source}")
+            raise FileNotFoundError(
+                f"downloaded tokenizer directory not found for {model_size}: {source}"
+            )
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, target, dirs_exist_ok=True)
         print(f"Copied tokenizer directory: {source} -> {target}", flush=True)

@@ -22,7 +22,7 @@ Qwen-AgentWorld 是一个纯文本（language-only）大语言模型，不包含
 
 - `model_name=qwen-agentworld`
 - `model_size=35b-a3b`
-- `context_length=2k`
+- `context_length=256k`
 - `prefill_length=256`
 - `ndevice=1`
 
