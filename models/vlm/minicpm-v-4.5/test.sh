@@ -14,6 +14,12 @@ SKIP_DOWNLOAD="false"
 MODEL_NAME="minicpm-v-4.5"
 MODEL_SIZE="8b"
 NDEVICE=1
+
+show_model_help() {
+    echo "                          Name/size is fixed to minicpm-v-4.5-8b."
+    echo "  --ndevice               Number of devices for get_model.py, build.py, demo.py, and llm_perf. Default: 1."
+}
+
 parse_args "$@"
 cd "${SCRIPT_DIR}"
 

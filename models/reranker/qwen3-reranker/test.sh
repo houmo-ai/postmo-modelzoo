@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="qwen3-reranker"
 MODEL_SIZE="8b"
+
+show_model_help() {
+    echo "                          Name/size is fixed to qwen3-reranker-8b."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

@@ -13,6 +13,11 @@ SKIP_DOWNLOAD="false"
 MODEL_NAME="sam3"
 MODEL_SIZE="0.8b"
 VENV_DIR="sam3_venv"
+
+show_model_help() {
+    echo "                          Name/size is fixed to sam3-0.8b."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

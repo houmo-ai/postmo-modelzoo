@@ -22,21 +22,17 @@ MODEL_PATH=""
 SKIP_DOWNLOAD="false"
 SYSTEM_PROMPT_ARGS=()
 
-show_help() {
-    echo "Usage: $0 [options]"
-    echo "Options:"
-    echo "  -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all."
-    echo "                          Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build."
+show_model_help() {
+    echo "                          Optional -name/-size override get_model.py when set; defaults come from --config."
     echo "  -c, --config            Configuration file path relative to the Gemma4 directory."
-    echo "                          Default: ./configs/gemma4_e2b.yml."
-    echo "  --model                 Model directory passed to demo.py."
-    echo "  --ndevice               Override the download device count and set the maximum devices for demo.py."
+    echo "                          Default: ./configs/gemma4_e2b.yml. Choices: configs/gemma4_e2b.yml, gemma4_e4b.yml,"
+    echo "                          gemma4_26b-a4b.yml, gemma4_26b-a4b-mtp.yml, gemma4_31b.yml."
+    echo "  --model                 Model directory passed to demo.py. Demo step only."
+    echo "  --ndevice               Override get_model.py device count and demo.py --ndevice."
     echo "  --context_length        Override the context length used by get_model.py."
     echo "  --prefill_length        Override the prefill length used by get_model.py."
-    echo "  --skip_download         If specified, all dependencies must have been fully downloaded previously without this flag. Already downloaded dependencies won't be re-downloaded regardless of this parameter."
-    echo "  --system_prompt         System prompt passed through to demos that support it."
-    echo "  -h, --help              Show this help message."
-    exit 0
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
 }
 
 parse_args() {

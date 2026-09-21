@@ -12,6 +12,13 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="qwen3-omni"
 MODEL_SIZE="30b-a3b"
+
+show_model_help() {
+    echo "                          Name/size is fixed to qwen3-omni-30b-a3b."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

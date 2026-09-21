@@ -21,6 +21,14 @@ NDEVICE=1
 CONFIG_PATH="${SCRIPT_DIR}/config.yaml"
 MODEL_DIR="${SCRIPT_DIR}/Ornith-1.0-35B"
 
+show_model_help() {
+    echo "                          Name/size is fixed to ornith1.0-35b."
+    echo "  --ndevice               Number of devices for build.py and demo.py. Default: 1."
+    echo "  --quant_type            If the value starts with w4, ptq.py receives --bits 4. Quant step only."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

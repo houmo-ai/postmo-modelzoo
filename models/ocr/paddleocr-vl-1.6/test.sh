@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="paddleocr-vl-1.6"
 MODEL_SIZE="0.9b"
+
+show_model_help() {
+    echo "                          Name/size is fixed to paddleocr-vl-1.6-0.9b."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

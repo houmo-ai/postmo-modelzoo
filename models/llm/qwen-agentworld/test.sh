@@ -15,6 +15,12 @@ MODEL_NAME="qwen-agentworld"
 MODEL_SIZE="35b-a3b"
 NDEVICE=1
 
+show_model_help() {
+    echo "                          Name/size is fixed to qwen-agentworld-35b-a3b."
+    echo "  --ndevice               Number of devices for llm_perf. Default: 1. Demo step only when llm_perf is installed."
+    echo "  --quant_type            Quantization type passed to get_model.py. Quant and demo-only download."
+}
+
 parse_args "$@"
 
 case "${MODEL_NAME}:${MODEL_SIZE}" in

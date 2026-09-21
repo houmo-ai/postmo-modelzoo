@@ -15,6 +15,13 @@ MODEL_NAME="minicpm-v-4.6"
 MODEL_SIZE="1.3b"
 NDEVICE=1
 
+show_model_help() {
+    echo "                          Name/size is fixed to minicpm-v-4.6-1.3b."
+    echo "  --ndevice               Number of devices for build.py, demo.py, and llm_perf. Default: 1."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

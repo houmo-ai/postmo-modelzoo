@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="gte"
 MODEL_SIZE="1.5b"
+
+show_model_help() {
+    echo "                          GTE name/size is fixed to gte-1.5b."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

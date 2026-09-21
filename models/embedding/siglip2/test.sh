@@ -13,6 +13,12 @@ SKIP_DOWNLOAD="false"
 MODEL_NAME="siglip2"
 MODEL_SIZE="large-patch16-256"
 NDEVICE=1
+
+show_model_help() {
+    echo "                          Name/size is fixed to siglip2-large-patch16-256."
+    echo "  --ndevice               Number of devices passed to build.py. Default: 1. Build step only."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

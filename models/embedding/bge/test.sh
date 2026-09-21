@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="bge"
 MODEL_SIZE="0.5b"
+
+show_model_help() {
+    echo "                          BGE name/size is fixed to bge-0.5b."
+}
+
 parse_args "$@"
 
 check_houmo_target "xh2"

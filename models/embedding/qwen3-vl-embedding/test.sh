@@ -12,6 +12,11 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="qwen3-vl-embedding"
 MODEL_SIZE="8b"
+
+show_model_help() {
+    echo "                          Name is fixed to qwen3-vl-embedding. Sizes: 2b, 8b. Default: 8b."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

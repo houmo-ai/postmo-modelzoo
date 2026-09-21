@@ -12,6 +12,13 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="laguna-s-2.1"
 MODEL_SIZE="118b-a8b"
+
+show_model_help() {
+    echo "                          Name/size is fixed to laguna-s-2.1-118b-a8b."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"

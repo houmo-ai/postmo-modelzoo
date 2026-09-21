@@ -12,6 +12,13 @@ STEP="demo"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="glm-ocr"
 MODEL_SIZE="0.9b"
+
+show_model_help() {
+    echo "                          Name/size is fixed to glm-ocr-0.9b."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt passed to demo.py. Demo step only."
+}
+
 parse_args "$@"
 
 cd "${SCRIPT_DIR}"
