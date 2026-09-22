@@ -34,7 +34,7 @@ qwen3
 qwen3_30b_a3b
 qwen3_asr
 qwen3_embedding
-qwen3_forcealigner
+qwen3_forcedaligner
 qwen3_next
 qwen3_omni
 qwen3_reranker

@@ -1,8 +1,8 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen3_forcealigner_types.py
+# File: qwen3_forcedaligner_types.py
 # Description:
-#   Runtime-independent request, stage, and result types for Qwen3 ForceAligner.
+#   Runtime-independent request, stage, and result types for Qwen3 ForcedAligner.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,7 +18,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Model-local, runtime-independent Qwen3 ForceAligner types."""
+"""Model-local, runtime-independent Qwen3 ForcedAligner types."""
 
 from dataclasses import dataclass
 from pathlib import Path

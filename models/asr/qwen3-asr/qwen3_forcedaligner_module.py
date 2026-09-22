@@ -1,6 +1,6 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen3_forcealigner_module.py
+# File: qwen3_forcedaligner_module.py
 # Description:
 #   Qwen3 Forced Aligner encoder and one-shot Prefill Module implementation.
 #
@@ -39,11 +39,11 @@ from postmo_engine.core import (
 )
 from postmo_engine.perf import PerfTracker
 
-from qwen3_forcealigner_signature import (
-    parse_qwen3_forcealigner_encode_signature,
-    parse_qwen3_forcealigner_prefill_signature,
+from qwen3_forcedaligner_signature import (
+    parse_qwen3_forcedaligner_encode_signature,
+    parse_qwen3_forcedaligner_prefill_signature,
 )
-from qwen3_forcealigner_types import (
+from qwen3_forcedaligner_types import (
     Qwen3ForceAlignEncodeInputs,
     Qwen3ForceAlignEncodeOutputs,
     Qwen3ForceAlignPrefillInputs,
@@ -51,7 +51,7 @@ from qwen3_forcealigner_types import (
 )
 
 
-class Qwen3ForceAlignerModule(PostMoModule):
+class Qwen3ForcedAlignerModule(PostMoModule):
     """Execute the batch-one encoder and one-shot full-sequence aligner."""
 
     def __init__(
@@ -68,22 +68,11 @@ class Qwen3ForceAlignerModule(PostMoModule):
         self.backend = backend
         self.perf = backend.perf
         self.session_state = ModuleSessionState()
-        self.encode_signature = parse_qwen3_forcealigner_encode_signature(
-            backend.model_info(encode_path)
-        )
-        self.prefill_signature = parse_qwen3_forcealigner_prefill_signature(
-            backend.model_info(prefill_path)
-        )
-        if (
-            self.encode_signature.embeddings.shape[2]
-            != self.prefill_signature.embedding_size
-        ):
+        self.encode_signature = parse_qwen3_forcedaligner_encode_signature(backend.model_info(encode_path))
+        self.prefill_signature = parse_qwen3_forcedaligner_prefill_signature(backend.model_info(prefill_path))
+        if self.encode_signature.embeddings.shape[2] != self.prefill_signature.embedding_size:
             raise ValueError("encoder and aligner embedding widths differ")
-        self.weight_manager = (
-            weight_manager
-            if weight_manager is not None
-            else backend.create_weight_manager(0)
-        )
+        self.weight_manager = weight_manager if weight_manager is not None else backend.create_weight_manager(0)
         self.encode_model = backend.load_model(
             encode_path,
             model_category="asr",
@@ -129,18 +118,12 @@ class Qwen3ForceAlignerModule(PostMoModule):
             raise
         self.session_state = ModuleSessionState()
 
-    def encode(
-        self, inputs: Qwen3ForceAlignEncodeInputs
-    ) -> Qwen3ForceAlignEncodeOutputs:
+    def encode(self, inputs: Qwen3ForceAlignEncodeInputs) -> Qwen3ForceAlignEncodeOutputs:
         self._require_valid_session()
         if not isinstance(inputs, Qwen3ForceAlignEncodeInputs):
             raise TypeError("inputs must be Qwen3ForceAlignEncodeInputs")
         length = inputs.feature_length
-        if (
-            isinstance(length, bool)
-            or not isinstance(length, Integral)
-            or not 0 < length <= self.encode_feature_length
-        ):
+        if isinstance(length, bool) or not isinstance(length, Integral) or not 0 < length <= self.encode_feature_length:
             raise ValueError("feature_length must be an integer within encoder capacity")
         signature = self.encode_signature
         features = np.asarray(inputs.features)
@@ -154,15 +137,11 @@ class Qwen3ForceAlignerModule(PostMoModule):
                 self.encode_model,
                 {
                     signature.features.name: padded,
-                    signature.feature_length.name: np.full(
-                        signature.feature_length.shape, length, dtype="int32"
-                    ),
+                    signature.feature_length.name: np.full(signature.feature_length.shape, length, dtype="int32"),
                 },
             )
             self.backend.run(self.encode_model)
-            embeddings = np.asarray(
-                self.backend.get_output(self.encode_model, signature.embeddings.name)
-            )
+            embeddings = np.asarray(self.backend.get_output(self.encode_model, signature.embeddings.name))
             output = Qwen3ForceAlignEncodeOutputs(
                 embeddings=embeddings,
                 feature_length=int(length),
@@ -173,9 +152,7 @@ class Qwen3ForceAlignerModule(PostMoModule):
             self._mark_invalid()
             raise
 
-    def prefill(
-        self, inputs: Qwen3ForceAlignPrefillInputs
-    ) -> Qwen3ForceAlignPrefillOutputs:
+    def prefill(self, inputs: Qwen3ForceAlignPrefillInputs) -> Qwen3ForceAlignPrefillOutputs:
         self._require_valid_session()
         if not isinstance(inputs, Qwen3ForceAlignPrefillInputs):
             raise TypeError("inputs must be Qwen3ForceAlignPrefillInputs")
@@ -187,11 +164,7 @@ class Qwen3ForceAlignerModule(PostMoModule):
         if embeddings.ndim != 3 or embeddings.shape[0] != 1:
             raise ValueError("Prefill embeddings must have shape [1, T, embedding_size]")
         length = inputs.input_length
-        if (
-            isinstance(length, bool)
-            or not isinstance(length, Integral)
-            or not 0 < length <= self.prefill_length
-        ):
+        if isinstance(length, bool) or not isinstance(length, Integral) or not 0 < length <= self.prefill_length:
             raise ValueError("Prefill sequence length must be within graph capacity")
         if embeddings.shape[1] != length:
             raise ValueError("input_length does not match the embedding sequence")
@@ -210,18 +183,12 @@ class Qwen3ForceAlignerModule(PostMoModule):
                 self.prefill_model,
                 {
                     signature.embeddings.name: padded,
-                    signature.past_length.name: np.zeros(
-                        signature.past_length.shape, dtype="int32"
-                    ),
-                    signature.current_length.name: np.full(
-                        signature.current_length.shape, length, dtype="int32"
-                    ),
+                    signature.past_length.name: np.zeros(signature.past_length.shape, dtype="int32"),
+                    signature.current_length.name: np.full(signature.current_length.shape, length, dtype="int32"),
                 },
             )
             self.backend.run(self.prefill_model)
-            logits = np.asarray(
-                self.backend.get_output(self.prefill_model, signature.logits.name)
-            )
+            logits = np.asarray(self.backend.get_output(self.prefill_model, signature.logits.name))
             if logits.shape != signature.logits.shape:
                 raise ValueError("runtime aligner output does not match graph signature")
             output = Qwen3ForceAlignPrefillOutputs(

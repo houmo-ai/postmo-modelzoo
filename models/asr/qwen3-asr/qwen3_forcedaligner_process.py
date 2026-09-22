@@ -1,8 +1,8 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen3_forcealigner_process.py
+# File: qwen3_forcedaligner_process.py
 # Description:
-#   CPU-side Qwen3 ForceAligner preparation, embedding fusion, and output parsing.
+#   CPU-side Qwen3 ForcedAligner preparation, embedding fusion, and output parsing.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,14 +18,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""CPU-side processing for the model-local Qwen3 ForceAligner stages."""
+"""CPU-side processing for the model-local Qwen3 ForcedAligner stages."""
 
 from pathlib import Path
 
 import numpy as np
 
 from postmo_engine.core import PostMoProcessor, UnsupportedFeatureError
-from qwen3_forcealigner_types import (
+from qwen3_forcedaligner_types import (
     Qwen3ForceAlignedWord,
     Qwen3ForceAlignEncodeInputs,
     Qwen3ForceAlignEncodeOutputs,
@@ -60,20 +60,14 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
         perf=None,
     ):
         if embedding_size <= 0 or encode_feature_length <= 0 or prefill_length <= 0:
-            raise ValueError(
-                "embedding_size, encode_feature_length, and prefill_length must be positive"
-            )
+            raise ValueError("embedding_size, encode_feature_length, and prefill_length must be positive")
         from qwen_asr.core.transformers_backend import Qwen3ASRProcessor
         from qwen_asr.inference.qwen3_forced_aligner import Qwen3ForceAlignProcessor
         from transformers import AutoConfig
 
-        self.processor = Qwen3ASRProcessor.from_pretrained(
-            processor_path, fix_mistral_regex=True
-        )
+        self.processor = Qwen3ASRProcessor.from_pretrained(processor_path, fix_mistral_regex=True)
         self.tokenizer = self.processor.tokenizer
-        self.config = AutoConfig.from_pretrained(
-            processor_path, trust_remote_code=True
-        )
+        self.config = AutoConfig.from_pretrained(processor_path, trust_remote_code=True)
         if int(self.config.thinker_config.text_config.hidden_size) != embedding_size:
             raise ValueError("processor hidden size does not match embedding_size")
         self.aligner_processor = Qwen3ForceAlignProcessor()
@@ -127,9 +121,7 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
                     ) from error
             waveform = waveform.mean(dim=0) if waveform.shape[0] > 1 else waveform[0]
             if sample_rate != SAMPLE_RATE:
-                waveform = torchaudio.functional.resample(
-                    waveform, orig_freq=sample_rate, new_freq=SAMPLE_RATE
-                )
+                waveform = torchaudio.functional.resample(waveform, orig_freq=sample_rate, new_freq=SAMPLE_RATE)
             audio_array = _as_numpy(waveform).astype(np.float32, copy=False)
 
         if audio_array.size == 0:
@@ -139,18 +131,12 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
             audio_array = audio_array / peak
         return np.ascontiguousarray(audio_array, dtype=np.float32)
 
-    def preprocess(
-        self, request: Qwen3ForceAlignRequest
-    ) -> Qwen3ForceAlignPreparedRequest:
+    def preprocess(self, request: Qwen3ForceAlignRequest) -> Qwen3ForceAlignPreparedRequest:
         if not isinstance(request, Qwen3ForceAlignRequest):
             raise TypeError("request must be a Qwen3ForceAlignRequest")
         audio = self._load_audio(request.audio)
-        words, aligner_text = self.aligner_processor.encode_timestamp(
-            request.text, request.language
-        )
-        inputs = self.processor(
-            text=[aligner_text], audio=[audio], return_tensors="pt", padding=True
-        )
+        words, aligner_text = self.aligner_processor.encode_timestamp(request.text, request.language)
+        inputs = self.processor(text=[aligner_text], audio=[audio], return_tensors="pt", padding=True)
         features = _as_numpy(inputs["input_features"])
         input_ids = _as_numpy(inputs["input_ids"]).astype(np.int64, copy=False)
         attention_mask = _as_numpy(inputs["feature_attention_mask"])
@@ -167,17 +153,13 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
             raise ValueError("audio features exceed encode_feature_length capacity")
         return Qwen3ForceAlignPreparedRequest(
             input_ids=np.ascontiguousarray(input_ids),
-            features=np.array(
-                features[:, :, :feature_length], dtype=np.float32, order="C", copy=True
-            ),
+            features=np.array(features[:, :, :feature_length], dtype=np.float32, order="C", copy=True),
             feature_length=feature_length,
             words=tuple(words),
             audio_length_s=audio.size / SAMPLE_RATE,
         )
 
-    def build_encode_inputs(
-        self, prepared: Qwen3ForceAlignPreparedRequest
-    ) -> Qwen3ForceAlignEncodeInputs:
+    def build_encode_inputs(self, prepared: Qwen3ForceAlignPreparedRequest) -> Qwen3ForceAlignEncodeInputs:
         features = np.asarray(prepared.features, dtype=np.float32)
         if (
             features.ndim != 3
@@ -185,22 +167,14 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
             or not 0 < prepared.feature_length <= self.encode_feature_length
             or features.shape[2] != prepared.feature_length
         ):
-            raise ValueError(
-                "encode features must be unpadded [1, mel, feature_length] within capacity"
-            )
-        return Qwen3ForceAlignEncodeInputs(
-            np.ascontiguousarray(features), prepared.feature_length
-        )
+            raise ValueError("encode features must be unpadded [1, mel, feature_length] within capacity")
+        return Qwen3ForceAlignEncodeInputs(np.ascontiguousarray(features), prepared.feature_length)
 
     @staticmethod
     def audio_output_length(input_length: int) -> int:
         remainder = input_length % 100
         feature_length = (remainder - 1) // 2 + 1
-        return int(
-            ((feature_length - 1) // 2 + 1 - 1) // 2
-            + 1
-            + (input_length // 100) * 13
-        )
+        return int(((feature_length - 1) // 2 + 1 - 1) // 2 + 1 + (input_length // 100) * 13)
 
     def merge_encode(
         self,
@@ -251,9 +225,7 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
             input_length=input_length,
         )
 
-    def build_prefill_inputs(
-        self, prepared: Qwen3ForceAlignPrefillInputs
-    ) -> Qwen3ForceAlignPrefillInputs:
+    def build_prefill_inputs(self, prepared: Qwen3ForceAlignPrefillInputs) -> Qwen3ForceAlignPrefillInputs:
         return prepared
 
     def postprocess(
@@ -275,9 +247,7 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
         output_ids = np.argmax(logits[:, :input_length, :], axis=-1)
         timestamp_ids = output_ids[input_ids == int(self.config.timestamp_token_id)]
         timestamp_ms = timestamp_ids * self.config.timestamp_segment_time
-        parsed = self.aligner_processor.parse_timestamp(
-            list(prepared.words), timestamp_ms
-        )
+        parsed = self.aligner_processor.parse_timestamp(list(prepared.words), timestamp_ms)
         return tuple(
             Qwen3ForceAlignedWord(
                 text=item["text"],
@@ -288,15 +258,13 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
         )
 
     def build_decode_inputs(self, token_id: int):
-        raise UnsupportedFeatureError("Qwen3 ForceAligner does not support decode")
+        raise UnsupportedFeatureError("Qwen3 ForcedAligner does not support decode")
 
     def sample_prefill_outputs(self, outputs: Qwen3ForceAlignPrefillOutputs, context):
-        raise UnsupportedFeatureError(
-            "use postprocess(prepared, outputs) for Qwen3 ForceAligner"
-        )
+        raise UnsupportedFeatureError("use postprocess(prepared, outputs) for Qwen3 ForcedAligner")
 
     def sample_decode_outputs(self, outputs, context):
-        raise UnsupportedFeatureError("Qwen3 ForceAligner does not support decode")
+        raise UnsupportedFeatureError("Qwen3 ForcedAligner does not support decode")
 
     def decode_text(
         self,
@@ -305,4 +273,4 @@ class Qwen3ForceAlignProcess(PostMoProcessor):
         *,
         final: bool = False,
     ) -> str:
-        raise UnsupportedFeatureError("Qwen3 ForceAligner does not support text decode")
+        raise UnsupportedFeatureError("Qwen3 ForcedAligner does not support text decode")

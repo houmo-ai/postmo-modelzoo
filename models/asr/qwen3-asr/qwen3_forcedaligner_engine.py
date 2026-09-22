@@ -1,6 +1,6 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen3_forcealigner_engine.py
+# File: qwen3_forcedaligner_engine.py
 # Description:
 #   Model-local Qwen3 ForcedAligner request orchestration.
 #
@@ -31,18 +31,19 @@ from postmo_engine.core import (
     StopReason,
 )
 from postmo_engine.perf import PerfTracker
-from qwen3_forcealigner_module import Qwen3ForceAlignerModule
-from qwen3_forcealigner_process import Qwen3ForceAlignProcess
-from qwen3_forcealigner_types import Qwen3ForceAlignOutputChunk, Qwen3ForceAlignRequest
+from qwen3_asr_assets import create_weight_manager, resolve_model_assets
+from qwen3_forcedaligner_module import Qwen3ForcedAlignerModule
+from qwen3_forcedaligner_process import Qwen3ForceAlignProcess
+from qwen3_forcedaligner_types import Qwen3ForceAlignOutputChunk, Qwen3ForceAlignRequest
 
 
-class Qwen3ForceAlignerEngine(PostMoEngine):
+class Qwen3ForcedAlignerEngine(PostMoEngine):
     """Run encode and prefill once per forced-alignment request."""
 
     def __init__(
         self,
         process: Qwen3ForceAlignProcess,
-        module: Qwen3ForceAlignerModule,
+        module: Qwen3ForcedAlignerModule,
         *,
         perf=None,
     ):
@@ -54,22 +55,25 @@ class Qwen3ForceAlignerEngine(PostMoEngine):
         self._active = False
 
     @classmethod
-    def from_paths(
+    def from_model_dir(
         cls,
-        encode_path,
-        prefill_path,
-        embedding_path,
-        processor_path,
+        model_dir,
         *,
+        model_name: str | None = None,
+        model_size: str | None = None,
+        encode_path=None,
+        prefill_path=None,
+        embedding_path=None,
+        processor_path=None,
         ndevice: int = 1,
         batch: int = 1,
         perf: bool | PerfTracker = False,
         backend: PostMoBackend | None = None,
-    ) -> Qwen3ForceAlignerEngine:
+    ) -> Qwen3ForcedAlignerEngine:
         if isinstance(batch, bool) or not isinstance(batch, int) or batch != 1:
-            raise ValueError("Qwen3ForceAlignerEngine only supports batch=1")
+            raise ValueError("Qwen3ForcedAlignerEngine only supports batch=1")
         if isinstance(ndevice, bool) or not isinstance(ndevice, int) or ndevice not in (1, 2):
-            raise ValueError("Qwen3ForceAlignerEngine only supports ndevice=1 or 2")
+            raise ValueError("Qwen3ForcedAlignerEngine only supports ndevice=1 or 2")
         if backend is not None:
             tracker = backend.perf
             if isinstance(perf, PerfTracker) and perf is not tracker:
@@ -79,16 +83,24 @@ class Qwen3ForceAlignerEngine(PostMoEngine):
         with tracker.scope("asr.init"):
             if backend is None:
                 backend = TcimBackend(perf=tracker)
-            from hmatc.python.get_hm_devices import get_hm_devices
-
-            weight_manager = backend.create_weight_manager(
-                device_ids=tuple(get_hm_devices(ndevice))
+            encode_path, prefill_path, _, embedding_path, processor_path = resolve_model_assets(
+                model_dir,
+                backend,
+                model_name=model_name,
+                model_size=model_size,
+                encode_path=encode_path,
+                prefill_path=prefill_path,
+                decode_path=None,
+                embedding_path=embedding_path,
+                processor_path=processor_path,
+                ndevice=ndevice,
+                require_decode=False,
             )
-            module = Qwen3ForceAlignerModule(
+            module = Qwen3ForcedAlignerModule(
                 backend,
                 encode_path,
                 prefill_path,
-                weight_manager=weight_manager,
+                weight_manager=create_weight_manager(backend, ndevice),
                 perf=tracker,
             )
             process = Qwen3ForceAlignProcess(
@@ -106,16 +118,18 @@ class Qwen3ForceAlignerEngine(PostMoEngine):
 
     def generate(self, request: Qwen3ForceAlignRequest) -> Iterator[OutputChunk]:
         if self._active:
-            raise RuntimeError("Qwen3ForceAlignerEngine already has an active request")
+            raise RuntimeError("Qwen3ForcedAlignerEngine already has an active request")
         self._active = True
         e2e_open = False
         completed = False
         try:
             self.clear_session()
-            self.perf.reset(preserve_prefixes=(
-                "asr.init",
-                "asr.load",
-            ))
+            self.perf.reset(
+                preserve_prefixes=(
+                    "asr.init",
+                    "asr.load",
+                )
+            )
             e2e_span = self.perf.start_span("asr.e2e")
             e2e_open = True
             if not isinstance(request, Qwen3ForceAlignRequest):
@@ -180,4 +194,4 @@ class Qwen3ForceAlignerEngine(PostMoEngine):
                 self._active = False
 
 
-__all__ = ["Qwen3ForceAlignerEngine"]
+__all__ = ["Qwen3ForcedAlignerEngine"]

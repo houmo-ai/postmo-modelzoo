@@ -102,7 +102,7 @@ asr_qwen3-asr:
   example_case:
     - asr_qwen3-asr_test:
         test_type: models_tests
-        script: "qwen3_asr or qwen3_forcealigner"
+        script: "qwen3_asr or qwen3_forcedaligner"
         args: all
   test:
     - asr_qwen3-asr_test

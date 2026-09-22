@@ -395,14 +395,14 @@ def test_embedding_qwen3_embedding_get_model(setup_logging) -> None:
     _get_model_func("qwen3-embedding", setup_logging)
 
 
-@pytest.mark.qwen3_forcealigner
+@pytest.mark.qwen3_forcedaligner
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_asr_qwen3_forcealigner_get_model")
-def test_asr_qwen3_forcealigner_get_model(setup_logging) -> None:
-    """test_asr_qwen3_forcealigner_get_model"""
-    _get_model_func("qwen3-forcealigner", setup_logging)
+@pytest.mark.dependency(name="test_get_models.py::test_asr_qwen3_forcedaligner_get_model")
+def test_asr_qwen3_forcedaligner_get_model(setup_logging) -> None:
+    """test_asr_qwen3_forcedaligner_get_model"""
+    _get_model_func("qwen3-forcedaligner", setup_logging)
 
 
 @pytest.mark.qwen3_next

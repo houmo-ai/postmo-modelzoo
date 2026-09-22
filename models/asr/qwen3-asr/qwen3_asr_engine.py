@@ -33,6 +33,7 @@ from postmo_engine.core import (
 )
 from postmo_engine.perf import PerfTracker
 from postmo_engine.sampling import SamplingContext, SamplingParams
+from qwen3_asr_assets import create_weight_manager, resolve_model_assets
 from qwen3_asr_module import Qwen3AsrModule
 from qwen3_asr_process import Qwen3AsrProcess
 from qwen3_asr_types import Qwen3AsrRequest
@@ -59,14 +60,17 @@ class Qwen3AsrEngine(PostMoEngine):
         self._active = False
 
     @classmethod
-    def from_paths(
+    def from_model_dir(
         cls,
-        encode_path,
-        prefill_path,
-        decode_path,
-        embedding_path,
-        processor_path,
+        model_dir,
         *,
+        model_name: str | None = None,
+        model_size: str | None = None,
+        encode_path=None,
+        prefill_path=None,
+        decode_path=None,
+        embedding_path=None,
+        processor_path=None,
         ndevice: int = 1,
         batch: int = 1,
         sampling_params: SamplingParams | None = None,
@@ -86,15 +90,25 @@ class Qwen3AsrEngine(PostMoEngine):
         with tracker.scope("asr.init"):
             if backend is None:
                 backend = TcimBackend(perf=tracker)
-            from hmatc.python.get_hm_devices import get_hm_devices
-
-            weight_manager = backend.create_weight_manager(device_ids=tuple(get_hm_devices(ndevice)))
+            encode_path, prefill_path, decode_path, embedding_path, processor_path = resolve_model_assets(
+                model_dir,
+                backend,
+                model_name=model_name,
+                model_size=model_size,
+                encode_path=encode_path,
+                prefill_path=prefill_path,
+                decode_path=decode_path,
+                embedding_path=embedding_path,
+                processor_path=processor_path,
+                ndevice=ndevice,
+                require_decode=True,
+            )
             module = Qwen3AsrModule(
                 backend,
                 encode_path,
                 prefill_path,
                 decode_path,
-                weight_manager=weight_manager,
+                weight_manager=create_weight_manager(backend, ndevice),
                 perf=tracker,
             )
             process = Qwen3AsrProcess(

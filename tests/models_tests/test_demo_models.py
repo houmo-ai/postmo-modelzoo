@@ -359,13 +359,13 @@ def test_embedding_qwen3_embedding_demo(setup_logging) -> None:
     _demo_func("qwen3-embedding", setup_logging)
 
 
-@pytest.mark.qwen3_forcealigner
+@pytest.mark.qwen3_forcedaligner
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.demo
-def test_asr_qwen3_forcealigner_demo(setup_logging) -> None:
-    """test_asr_qwen3_forcealigner_demo"""
-    _demo_func("qwen3-forcealigner", setup_logging)
+def test_asr_qwen3_forcedaligner_demo(setup_logging) -> None:
+    """test_asr_qwen3_forcedaligner_demo"""
+    _demo_func("qwen3-forcedaligner", setup_logging)
 
 
 @pytest.mark.qwen3_next

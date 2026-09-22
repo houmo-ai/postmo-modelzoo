@@ -102,7 +102,7 @@ def get_args() -> argparse.Namespace:
         dest="model_name",
         type=str,
         default="qwen3-asr",
-        choices=["qwen3-asr", "qwen3-forcealigner"],
+        choices=["qwen3-asr", "qwen3-forcedaligner"],
         help="device number",
     )
     parser.add_argument(
@@ -125,21 +125,15 @@ def get_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = get_args()
 
-    default_model_size, default_model_name, model_configs = get_model_configs(
-        args.config_path
-    )
+    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
     model_name = first_not_none(args.model_name, default_model_name)
     model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(model_name, {}).get(model_size, {})
     ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
     ncore = first_not_none(args.ncore, model_config.get("ncore", HOUMO_CORE_NUM))
-    context_length = first_not_none(
-        args.context_length, model_config.get("context_length", "2k")
-    )
+    context_length = first_not_none(args.context_length, model_config.get("context_length", "2k"))
 
-    shutil.copy2(
-        os.path.join(HOUMO_EXAMPLES_PATH, "data", "audio", "audio.mp3"), "./audio.mp3"
-    )
+    shutil.copy2(os.path.join(HOUMO_EXAMPLES_PATH, "data", "audio", "audio.mp3"), "./audio.mp3")
 
     model_cfgs = {
         "target": HOUMO_TARGET,
@@ -151,9 +145,7 @@ if __name__ == "__main__":
             "ncore": ncore,
             "ndevice": ndevice,
             "context_len": context_length,
-            "quant_type": first_not_none(
-                args.quant_type, model_config.get("quant_type", "w8a8")
-            ),
+            "quant_type": first_not_none(args.quant_type, model_config.get("quant_type", "w8a8")),
         },
         "modelscope_repo": {
             "repo_ids": model_config.get("modelscope_repo", []),

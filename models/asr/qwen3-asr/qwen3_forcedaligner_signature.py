@@ -1,6 +1,6 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen3_forcealigner_signature.py
+# File: qwen3_forcedaligner_signature.py
 # Description:
 #   Qwen3 Forced Aligner encoder and Prefill graph signature validation.
 #
@@ -28,7 +28,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-
 _DTYPE_ALIASES = {
     "FP16": "float16",
     "FP32": "float32",
@@ -40,12 +39,8 @@ _DTYPE_ALIASES = {
     "UINT8": "uint8",
     "UINT16": "uint16",
 }
-_COMPILED_CACHE = re.compile(
-    r"model_layers_(?P<layer>\d+)_(?:.*_)?(?P<kind>[kv])cache_input"
-)
-_EXPORTED_CACHE = re.compile(
-    r"past_(?P<kind>key|value)_cache_(?P<layer>\d+)"
-)
+_COMPILED_CACHE = re.compile(r"model_layers_(?P<layer>\d+)_(?:.*_)?(?P<kind>[kv])cache_input")
+_EXPORTED_CACHE = re.compile(r"past_(?P<kind>key|value)_cache_(?P<layer>\d+)")
 
 
 @dataclass(frozen=True)
@@ -130,7 +125,7 @@ def _cache_identity(name: str) -> tuple[int, str] | None:
     return None
 
 
-def parse_qwen3_forcealigner_encode_signature(
+def parse_qwen3_forcedaligner_encode_signature(
     model_info: str,
 ) -> Qwen3ForceAlignEncodeSignature:
     inputs, outputs = _specs(model_info)
@@ -140,22 +135,14 @@ def parse_qwen3_forcealigner_encode_signature(
     if len(inputs) != 2 or len(outputs) != 1:
         raise ValueError("encoder must expose input_features, feature_lens, and one output")
     embeddings = next(iter(outputs.values()))
-    if (
-        len(features.shape) != 3
-        or features.shape[0] != 1
-        or features.dtype not in ("float16", "float32")
-    ):
+    if len(features.shape) != 3 or features.shape[0] != 1 or features.dtype not in ("float16", "float32"):
         raise ValueError("encoder features must be floating point [1, mel, time]")
-    if (
-        len(embeddings.shape) != 3
-        or embeddings.shape[0] != 1
-        or embeddings.dtype not in ("float16", "float32")
-    ):
+    if len(embeddings.shape) != 3 or embeddings.shape[0] != 1 or embeddings.dtype not in ("float16", "float32"):
         raise ValueError("encoder output must be floating point [1, time, embedding_size]")
     return Qwen3ForceAlignEncodeSignature(features, feature_length, embeddings)
 
 
-def parse_qwen3_forcealigner_prefill_signature(
+def parse_qwen3_forcedaligner_prefill_signature(
     model_info: str,
 ) -> Qwen3ForceAlignPrefillSignature:
     inputs, outputs = _specs(model_info)
@@ -165,11 +152,7 @@ def parse_qwen3_forcealigner_prefill_signature(
     logits = _require(outputs, "hidden_states", "last_hidden_state", "logits")
     _validate_length(past_length)
     _validate_length(current_length)
-    if (
-        len(embeddings.shape) != 3
-        or embeddings.shape[0] != 1
-        or embeddings.dtype not in ("float16", "float32")
-    ):
+    if len(embeddings.shape) != 3 or embeddings.shape[0] != 1 or embeddings.dtype not in ("float16", "float32"):
         raise ValueError("aligner embeddings must be floating point [1, time, embedding_size]")
     if (
         len(logits.shape) != 3
@@ -180,9 +163,7 @@ def parse_qwen3_forcealigner_prefill_signature(
         raise ValueError("aligner output must be full-sequence floating point [1, time, vocab]")
 
     cache_items = [
-        (name, spec, identity)
-        for name, spec in inputs.items()
-        if (identity := _cache_identity(name)) is not None
+        (name, spec, identity) for name, spec in inputs.items() if (identity := _cache_identity(name)) is not None
     ]
     if not cache_items or len(inputs) != len(cache_items) + 3:
         raise ValueError("aligner graph must expose embeddings, runtime lengths, and KV caches")
@@ -194,15 +175,8 @@ def parse_qwen3_forcealigner_prefill_signature(
     capacity = caches[0].shape[2] if len(caches[0].shape) == 4 else 0
     for name, spec, (layer, kind) in cache_items:
         partner = (layer, "v" if kind == "k" else "k")
-        if (
-            partner not in identity_set
-            or len(spec.shape) != 4
-            or spec.shape[0] != 1
-            or spec.shape[2] != capacity
-        ):
+        if partner not in identity_set or len(spec.shape) != 4 or spec.shape[0] != 1 or spec.shape[2] != capacity:
             raise ValueError(f"invalid KV cache pair: {name}")
     if capacity <= 0 or embeddings.shape[1] > capacity:
         raise ValueError("aligner sequence length exceeds KV cache capacity")
-    return Qwen3ForceAlignPrefillSignature(
-        embeddings, past_length, current_length, logits, caches
-    )
+    return Qwen3ForceAlignPrefillSignature(embeddings, past_length, current_length, logits, caches)

@@ -503,17 +503,17 @@ def test_embedding_qwen3_embedding_compile(setup_logging) -> None:
     _compile_func("qwen3-embedding", setup_logging)
 
 
-@pytest.mark.qwen3_forcealigner
+@pytest.mark.qwen3_forcedaligner
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.compile
 @pytest.mark.dependency(
-    name="test_compile_models.py::test_asr_qwen3_forcealigner_compile",
-    depends_on=["test_quant_models.py::test_asr_qwen3_forcealigner_quant"],
+    name="test_compile_models.py::test_asr_qwen3_forcedaligner_compile",
+    depends_on=["test_quant_models.py::test_asr_qwen3_forcedaligner_quant"],
 )
-def test_asr_qwen3_forcealigner_compile(setup_logging) -> None:
-    """test_asr_qwen3_forcealigner_compile"""
-    _compile_func("qwen3-forcealigner", setup_logging)
+def test_asr_qwen3_forcedaligner_compile(setup_logging) -> None:
+    """test_asr_qwen3_forcedaligner_compile"""
+    _compile_func("qwen3-forcedaligner", setup_logging)
 
 
 @pytest.mark.qwen3_next
