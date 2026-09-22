@@ -161,6 +161,15 @@ python3 ptq.py \
   --lora
 ```
 
+Qwen3.8-27B DFlash2 量化，可增加 `--dflash`：
+
+```bash
+python3 ptq.py \
+  --model_name qwen3.8 \
+  --model_size 27b \
+  --dflash
+```
+
 常用可选参数：
 
 ```bash
@@ -197,6 +206,7 @@ python3 ptq.py \
 - `--quant_config_path`：显式 workflow yaml；不传时根据 `workflow_config` 自动生成。
 - `--mtp`：使用自动生成的 `_mtp.yaml` workflow。
 - `--lora`：使用自动生成的 `_lora.yaml` workflow，并导出 LoRA adapter 相关 hmonnx。
+- `--dflash`：使用自动生成的 `_dflash.yaml` workflow（仅支持 `qwen3.8-27b`）。
 - `--output_dir`：最终 hmquant 产物输出目录，默认 `./output/${HOUMO_TARGET}/hmquant`。
 - `--work_dir`：quant/export 中间输出目录，默认 `./work_dirs`。
 - `--device`：quant、export、golden 和 quick test 使用的设备，默认 `cuda`。
@@ -233,6 +243,12 @@ MTP 编译：
 python3 build.py --model_name qwen3.6 --model_size 35b-a3b --mtp
 ```
 
+Qwen3.8-27B DFlash2 编译：
+
+```bash
+python3 build.py --model_name qwen3.8 --model_size 27b --dflash
+```
+
 LoRA 编译：
 
 ```bash
@@ -252,6 +268,12 @@ LoRA 编译会在 `output/${HOUMO_TARGET}/hmquant/lora/` 下查找 adapter。若
 - `${model_name}-${model_size}_prefill_mtp.hmm`
 - `${model_name}-${model_size}_decode_mtp.hmm`
 
+DFlash2 编译还会生成：
+
+- `${model_name}-${model_size}_dflash_draft_context.hmm`
+- `${model_name}-${model_size}_dflash_draft_context_decode.hmm`
+- `${model_name}-${model_size}_dflash_draft_decode.hmm`
+
 LoRA 编译还会生成：
 
 - `${model_name}-${model_size}_${adapter_name}_prefill_lora_input/`
@@ -269,6 +291,13 @@ MTP 演示：
 
 ```bash
 python3 python/demo_mtp.py --model_name qwen3.6 --model_size 35b-a3b
+```
+
+Qwen3.8-27B DFlash2 演示（纯文本或图片输入均可）：
+
+```bash
+python3 python/demo_dflash.py --model_name qwen3.8 --model_size 27b
+python3 python/demo_dflash.py --model_name qwen3.8 --model_size 27b --image_path /path/to/image.jpg
 ```
 
 LoRA 演示：
@@ -325,10 +354,11 @@ Usage: test.sh [options]
   -name, --model_name     Model name. Choices: qwen3.5, qwen3.6, qwen3.8.
   -size, --model_size     Model size supported by the selected model name.
   --mtp                   Enable MTP mode; defaults to qwen3.8-27b when model is omitted.
+  --dflash                Enable DFlash2 mode (qwen3.8-27b); demo uses python/demo_dflash.py.
   --lora                  Enable LoRA mode; only supports qwen3.6-35b-a3b.
   --ndevice               Number of devices. Default: 1.
   --context_length        Context length, such as 128k, 256k, or an integer token count.
-                          Default: MTP 128k; otherwise config.yaml for the selected model.
+                          Default: MTP 128k; DFlash2 8k; otherwise config.yaml for the selected model.
   --quant_type            Quantization type passed to model download.
   --skip_download         Skip model download.
   --system_prompt         System prompt passed to the Python demo.
@@ -361,6 +391,9 @@ bash test.sh -s all --model_name qwen3.5 --model_size 0.8b
 # MTP 完整流程
 bash test.sh -s all --mtp --model_name qwen3.6 --model_size 35b-a3b --context_length 128k
 
+# Qwen3.8-27B DFlash2 完整流程
+bash test.sh -s all --dflash --model_name qwen3.8 --model_size 27b
+
 # LoRA 完整流程
 bash test.sh -s all --lora --model_name qwen3.6 --model_size 35b-a3b
 
@@ -374,9 +407,9 @@ bash test.sh -s demo --skip_download --lora --model_name qwen3.6 --model_size 35
 当前脚本行为说明：
 
 - 当前 MTP 支持范围：Qwen3.6 MTP 使用 `128k` context；Qwen3.8 MTP 使用 `128k` context、单芯片。未指定 `--context_length` 时，MTP 默认 `128k`，非 MTP 使用 `config.yaml` 中该模型的 `context_length`（例如 Qwen3.8-27B 为 `128k`，Qwen3.6-35B-A3B 为 `256k`）。显式传入时会以 `128k`/`256k` 形式传给模型下载，并在编译阶段转换为对应的 `131072`/`262144` token 数。
-- `quant`：下载原始模型并调用 `ptq.py` 执行量化导出；启用 `--mtp` 时会把 `--mtp` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_mtp.yaml` workflow；启用 `--lora` 时会把 `--lora` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_lora.yaml` workflow。
-- `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora` 并逐个编译 LoRA adapter。
-- `demo`：下载预编译模型后执行 `python/demo.py`；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`。
+- `quant`：下载原始模型并调用 `ptq.py` 执行量化导出；启用 `--mtp` 时会把 `--mtp` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_mtp.yaml` workflow；启用 `--lora` 时会把 `--lora` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_lora.yaml` workflow；启用 `--dflash` 时会把 `--dflash` 同步传给 `ptq.py`。
+- `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora` 并逐个编译 LoRA adapter；当 `--dflash` 启用时调用 `build.py --dflash`。
+- `demo`：下载预编译模型后执行 `python/demo.py`；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`；当 `--dflash` 启用时执行 `python/demo_dflash.py`。
 - 非 MTP `demo`：先执行 Python demo，再生成 C++ demo 使用的 embedding 文件并编译 C++ demo；单设备时执行 C++ demo，环境中存在 `llm_perf` 时继续执行性能测试。
 - LoRA `demo`：跳过 prefix caching、C++ demo 和 `llm_perf`。
 - Python 和 C++ demo 会扫描输出目录中的 `${model_name}-${model_size}_visual_m${gear}.hmm` 并加载可用的 dynamic vision gears；`llm_perf` 使用当前已发布的最大 gear，并保留 `visual.hmm` 兼容回退。没有可用视觉模型时脚本会报错退出。

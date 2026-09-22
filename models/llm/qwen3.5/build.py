@@ -111,6 +111,7 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--enable_xh2_stable_output", dest="enable_xh2_stable_output", action="store_true", default=False, help="enable stable output")
     parser.add_argument("--mtp", dest="mtp", action="store_true", default=False, help="enable mtp optimization")
     parser.add_argument("--lora", dest="lora", action="store_true", default=False, help="enable lora mode")
+    parser.add_argument("--dflash", dest="dflash", action="store_true", default=False, help="enable dflash2 mode")
     # fmt: on
 
     args = parser.parse_args()
@@ -122,6 +123,16 @@ def get_args() -> argparse.Namespace:
     args.batch = first_not_none(args.batch, model_config.get("batch", 1))
     args.ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
     args.prefill_length = first_not_none(args.prefill_length, model_config.get("prefill_length", 256))
+    if args.dflash:
+        default_hmquant = os.path.join("output", HOUMO_TARGET, "hmquant")
+        if args.context_length is None:
+            args.context_length = parse_context_length("8k")
+        if args.model_dir == default_hmquant:
+            # The 8K producer (ptq.py) and the demo consumer (test.sh) both use
+            # hmquant_dflash2_8k; only an explicit 256K context switches to the
+            # independent hmquant_dflash2_256k directory.
+            dflash_suffix = "_256k" if args.context_length == 262144 else "_8k"
+            args.model_dir = os.path.join("output", HOUMO_TARGET, f"hmquant_dflash2{dflash_suffix}")
     if args.context_length is None:
         args.context_length = parse_context_length(model_config.get("context_length", "256k"))
     if args.context_length < 2048:
@@ -229,9 +240,12 @@ class ModelDirs:
     visual: list[str]
     mtp_draft_prefill: str | None = None
     mtp_draft_decode: str | None = None
+    dflash_draft_context: str | None = None
+    dflash_draft_context_decode: str | None = None
+    dflash_draft_decode: str | None = None
 
 
-def discover_model_dirs(model_dir: str, include_mtp: bool = False) -> ModelDirs:
+def discover_model_dirs(model_dir: str, include_mtp: bool = False, include_dflash: bool = False) -> ModelDirs:
     prefill_dir = _first_existing_dir(model_dir, ["prefill"])
 
     decode_dirs = sorted(
@@ -250,12 +264,23 @@ def discover_model_dirs(model_dir: str, include_mtp: bool = False) -> ModelDirs:
         mtp_draft_prefill = _first_existing_dir(model_dir, ["mtp_draft_prefill", "draft_prefill"])
         mtp_draft_decode = _first_existing_dir(model_dir, ["mtp_draft_decode", "draft_decode"])
 
+    dflash_draft_context = None
+    dflash_draft_context_decode = None
+    dflash_draft_decode = None
+    if include_dflash:
+        dflash_draft_context = _first_existing_dir(model_dir, ["dflash_draft_context"])
+        dflash_draft_context_decode = _first_existing_dir(model_dir, ["dflash_draft_context_decode"])
+        dflash_draft_decode = _first_existing_dir(model_dir, ["dflash_draft_decode"])
+
     return ModelDirs(
         prefill=prefill_dir,
         decode=decode_dirs[0],
         visual=visual_dirs,
         mtp_draft_prefill=mtp_draft_prefill,
         mtp_draft_decode=mtp_draft_decode,
+        dflash_draft_context=dflash_draft_context,
+        dflash_draft_context_decode=dflash_draft_context_decode,
+        dflash_draft_decode=dflash_draft_decode,
     )
 
 
@@ -375,6 +400,46 @@ def append_mtp_build_tasks(
     )
 
 
+def append_dflash_build_tasks(
+    build_tasks: list[dict],
+    model_dirs: ModelDirs,
+    model_name: str,
+    model_size: str,
+    llm_flash_attention: int,
+    ndevice: int,
+    context_length: int,
+) -> None:
+    """Append the three DFlash2 draft build tasks (context/context_decode/decode)."""
+    build_tasks.extend(
+        [
+            {
+                "is_prefill": True,
+                "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_context),
+                "hmm_name": f"{model_name}-{model_size}_dflash_draft_context",
+                "flash_attn": llm_flash_attention,
+                "context_length": context_length,
+                "ndevice": ndevice,
+            },
+            {
+                "is_prefill": True,
+                "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_context_decode),
+                "hmm_name": f"{model_name}-{model_size}_dflash_draft_context_decode",
+                "flash_attn": llm_flash_attention,
+                "context_length": context_length,
+                "ndevice": ndevice,
+            },
+            {
+                "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_decode),
+                "hmm_name": f"{model_name}-{model_size}_dflash_draft_decode",
+                "llm_batch": 1,
+                "flash_attn": llm_flash_attention,
+                "context_length": context_length,
+                "ndevice": ndevice,
+            },
+        ]
+    )
+
+
 def build_lora_adapters(
     lora_build_dirs: list[str],
     lora_backup_dirs: list[tuple[str, str]],
@@ -462,7 +527,7 @@ if __name__ == "__main__":
             current_model_dirs = (
                 discover_lora_model_dirs(model_dir)
                 if args.lora
-                else discover_model_dirs(model_dir, include_mtp=False)
+                else discover_model_dirs(model_dir, include_mtp=args.mtp, include_dflash=args.dflash)
             )
             build_tasks = []
 
@@ -495,6 +560,28 @@ if __name__ == "__main__":
 
             if args.lora:
                 enable_lora_build_params(build_tasks)
+
+            if args.mtp and not args.lora:
+                append_mtp_build_tasks(
+                    build_tasks,
+                    current_model_dirs,
+                    model_name,
+                    model_size,
+                    llm_flash_attention,
+                    ndevice,
+                    args.context_length,
+                )
+
+            if args.dflash and not args.lora:
+                append_dflash_build_tasks(
+                    build_tasks,
+                    current_model_dirs,
+                    model_name,
+                    model_size,
+                    llm_flash_attention,
+                    ndevice,
+                    args.context_length,
+                )
 
             for build_kwargs in build_tasks:
                 print(f'\n===> {build_kwargs["hmm_name"]} build start...')
@@ -541,7 +628,7 @@ if __name__ == "__main__":
             model_dirs = (
                 discover_lora_model_dirs(model_dir)
                 if args.lora
-                else discover_model_dirs(model_dir, include_mtp=args.mtp)
+                else discover_model_dirs(model_dir, include_mtp=args.mtp, include_dflash=args.dflash)
             )
         test_tasks = [
             (f"{model_name}-{model_size}_prefill", model_dirs.prefill),

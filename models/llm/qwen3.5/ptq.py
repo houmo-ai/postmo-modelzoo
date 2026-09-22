@@ -83,8 +83,6 @@ def _move_hmquant_to_output(export_output_dir: str, target_dir: str) -> None:
     target.mkdir(parents=True)
 
     for item in source_dir.iterdir():
-        if item.name == "golden_meta_info.json":
-            continue
         destination_name = item.name
         shutil.move(str(item), str(target / destination_name))
 
@@ -109,6 +107,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bits", type=int, default=None, help="quantization bits, set this param to override config.yaml")
     parser.add_argument("--mtp", dest="mtp", action="store_true", default=False, help="enable mtp optimization")
     parser.add_argument("--lora", dest="lora", action="store_true", default=False, help="enable lora workflow")
+    parser.add_argument("--dflash", dest="dflash", action="store_true", default=False, help="enable DFlash2 workflow for qwen3.8-27b")
+    parser.add_argument("--context_length", type=str, default=None, help="DFlash2 workflow context length; supports 8k or 256k")
     args = parser.parse_args()
 
     default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
@@ -116,8 +116,25 @@ def parse_args() -> argparse.Namespace:
     args.model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
 
+    dflash_context_length = None
+    if args.dflash:
+        context_length_aliases = {
+            "8k": "8k",
+            "8192": "8k",
+            "256k": "256k",
+            "262144": "256k",
+        }
+        requested_context_length = str(args.context_length or "8k").lower()
+        dflash_context_length = context_length_aliases.get(requested_context_length)
+        if dflash_context_length is None:
+            raise ValueError(
+                "DFlash2 --context_length only supports 8k/8192 or 256k/262144."
+            )
+    args.dflash_context_length = dflash_context_length
+
     args.model_dir = os.path.abspath(first_not_none(args.model_dir, get_default_model_dir(model_config)))
     args.lora_mtp_config_path = None
+
     if args.quant_config_path is None:
         workflow_config = model_config.get("workflow_config", "")
         configs_merak_dir = find_configs_merak_dir()
@@ -130,9 +147,21 @@ def parse_args() -> argparse.Namespace:
             workflow_config = workflow_config.removesuffix("_full.yaml") + "_lora.yaml"
         elif args.mtp and workflow_config:
             workflow_config = workflow_config.removesuffix(".yaml") + "_mtp.yaml"
-        args.quant_config_path = os.path.join(configs_merak_dir, workflow_config)
+        elif args.dflash:
+            if not workflow_config:
+                raise FileNotFoundError(
+                    f"DFlash2 requires a base workflow_config for {args.model_name}.{args.model_size}"
+                )
+            dflash_suffix = "_dflash2_256k_fa" if args.dflash_context_length == "256k" else "_dflash2_8k"
+            workflow_config = workflow_config.removesuffix(".yaml") + dflash_suffix + ".yaml"
+        args.quant_config_path = os.path.join(find_configs_merak_dir(), workflow_config)
     if not os.path.isfile(args.quant_config_path):
         raise FileNotFoundError(f"Workflow config not found: {args.quant_config_path}")
+
+    default_output_dir = f"./output/{HOUMO_TARGET}/hmquant"
+    if args.dflash and args.output_dir == default_output_dir:
+        dflash_suffix = "_256k" if args.dflash_context_length == "256k" else "_8k"
+        args.output_dir = f"./output/{HOUMO_TARGET}/hmquant_dflash2{dflash_suffix}"
 
     # fmt: on
     return args
@@ -165,7 +194,13 @@ def main() -> None:
         print(yaml.safe_dump(workflow.workflow_config.data, allow_unicode=True, sort_keys=False))
 
     # quant
-    quant_output_dir = f"{args.work_dir}/qwen3.5_quant"
+    if args.dflash:
+        dflash_suffix = "_256k" if args.dflash_context_length == "256k" else ""
+        quant_output_dir = f"{args.work_dir}/qwen3.8_27b_dflash2{dflash_suffix}_quant"
+        export_output_dir = f"{args.work_dir}/qwen3.8_27b_dflash2{dflash_suffix}_export"
+    else:
+        quant_output_dir = f"{args.work_dir}/qwen3.5_quant"
+        export_output_dir = f"{args.work_dir}/qwen3.5_export"
     if args.export_from_quanted_model:
         quant_result = workflow.quant(
             output_dir=quant_output_dir,
@@ -175,7 +210,7 @@ def main() -> None:
         )
     else:
         config_overrides = {}
-        if args.bits:
+        if args.bits and not args.dflash:
             config_overrides["quant.bits"] = args.bits
         quant_result = workflow.quant(
             output_dir=quant_output_dir,
@@ -185,7 +220,6 @@ def main() -> None:
     print(f"quant_result: {quant_result}")
 
     # export
-    export_output_dir = f"{args.work_dir}/qwen3.5_export"
     _remove_output_dir_if_needed(export_output_dir, args.overwrite)
     config_overrides = {}
     export_result = workflow.export(

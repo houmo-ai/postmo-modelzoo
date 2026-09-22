@@ -158,6 +158,7 @@
     "test_sh_params": [
         ["--model_name", "qwen3.8", "--model_size", "27b"],
         ["--model_name", "qwen3.8", "--model_size", "27b", "--mtp"],
+        ["--model_name", "qwen3.8", "--model_size", "27b", "--dflash"],
         ["--model_name", "qwen3.6", "--model_size", "35b-a3b"]
     ],
     "enable_demo_test": true,

@@ -1,6 +1,6 @@
 # Qwen3.5 / Qwen3.6 Python Engine 示例
 
-本目录提供三个基于 `utils/python/houmo_engine` 的 Python 推理示例，分别用于标准生成、Qwen3.6 MTP 推测生成以及文本/视觉前缀缓存。
+本目录提供基于 `utils/python/postmo_engine` 的 Python 推理示例。
 
 [TOC]
 
@@ -10,9 +10,10 @@
 | --- | --- | --- | --- | --- |
 | `demo.py` | 标准生成 | 文本、图片 | Qwen3.5、Qwen3.6 | 支持单次推理、交互模式和多轮历史 |
 | `demo_mtp.py` | MTP 推测生成 | 文本 | Qwen3.6 | 使用 draft/verify 流程加速生成，并输出 MTP 统计信息 |
+| `demo_dflash.py` | DFLASH2 推测生成 | 文本 图像| Qwen3.8 | 使用 draft/verify 流程加速生成，并输出 MTP 统计信息 |
 | `demo_prefix_caching.py` | 文本/视觉前缀缓存 | 文本，或图片和多个问题 | Qwen3.5、Qwen3.6 | 文本和图片请求均可复用公共 prompt 前缀；相同图片还可复用视觉特征 |
 
-三个示例均通过源码方式使用 Houmo Python Engine，不需要安装额外的 Python package。脚本会把仓库中的 `utils/python` 加入当前进程的 `sys.path`。
+四个示例均通过源码方式使用 Houmo Python Engine，脚本会把仓库中的 `utils/python` 加入当前进程的 `sys.path`。
 
 当前示例仅支持 `batch=1`，并仅适用于 xh2。
 
@@ -83,20 +84,16 @@ python3 demo.py \
   --model_name qwen3.6 \
   --model_size 35b-a3b
 ```
-
 直接使用 `output/${HOUMO_TARGET}/hmquant` 中的 HMONNX 模型推理：
-
 ```bash
 python3 demo.py \
   --backend hmonnx \
   --model_name qwen3.6 \
   --model_size 35b-a3b
 ```
-
 `--backend hmonnx` 会自动发现 `hmquant/prefill`、非 MTP 的 `hmquant/decode*` 和
 `hmquant/vis*` 目录中的 `.onnx`；也可使用 `--prefill_path`、`--decode_path` 和
-`--vision_path` 显式覆盖。
-
+`--vision_path` 显式覆盖.
 指定问题和图片：
 
 ```bash
@@ -220,7 +217,7 @@ python3 demo_mtp.py \
 
 ## 5 文本/视觉前缀缓存示例
 
-`demo_prefix_caching.py` 支持纯文本和图片输入，适用于“连续提交多个具有公共开头的问题”场景。前缀缓存扩展只定义在该 Demo 内，不修改公共 `houmo_engine` 的已有 Engine、Process 或 Module。
+`demo_prefix_caching.py` 支持纯文本和图片输入，适用于“连续提交多个具有公共开头的问题”场景。前缀缓存扩展只定义在该 Demo 内，不修改公共 `postmo_engine` 的已有 Engine、Process 或 Module。
 
 纯文本和图片请求均支持 prompt prefix cache。图片请求在图片路径完全一致时还会复用 vision embedding。
 
@@ -374,3 +371,10 @@ python3 demo.py \
 - 需要交互输入或保留多轮会话历史时使用 `demo.py`。
 - 已准备 Qwen3.6 MTP 模型并希望验证推测生成时使用 `demo_mtp.py`。
 - 连续提交多个具有长公共前缀的文本问题，或针对同一图片回答多个相似问题，并希望验证 prompt prefix cache 时使用 `demo_prefix_caching.py`；图片请求还可验证 vision embedding 复用。
+- Qwen3.8-27B DFlash2 HMM 运行使用 `demo_dflash.py`，运行前需要先编译出 DFlash2 各段 HMM，`demo_dflash.py` 会自动在 `output/${HOUMO_TARGET}` 下查找：
+
+```bash
+python3 demo_dflash.py --model_name qwen3.8 --model_size 27b
+```
+
+如需显式指定模型路径，可通过 `--prefill_path`、`--decode_path`、`--draft_context_path`、`--draft_context_decode_path`、`--draft_decode_path`、`--embedding_path`、`--tokenizer_dir` 覆盖。embedding 与 tokenizer 默认从 `output/${HOUMO_TARGET}/hmquant` 读取；若使用 256k DFlash2 编译产物，可加 `--context_length 256k` 优先读取 `hmquant_dflash2_256k`。DFlash2 采用 draft/verify 投机解码（7 个 draft tokens、verify block 8、sliding window 2048），运行后打印 acceptance rate 等统计信息。

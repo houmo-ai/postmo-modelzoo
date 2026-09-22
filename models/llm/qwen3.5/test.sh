@@ -15,10 +15,11 @@ show_model_help() {
     echo "                          Default size: 35b-a3b."
     echo "  --mtp                   Enable MTP. If name/size are omitted, defaults to qwen3.8-27b."
     echo "                          Used by get_model.py, ptq.py, build.py, and python/demo_mtp.py."
-    echo "  --lora                  Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
+    echo "  --dflash                Enable DFlash2 mode (qwen3.8-27b). Demo uses python/demo_dflash.py."
+    echo "  --lora                   Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
     echo "  --ndevice               Number of devices for python demos, cpp demo, and llm_perf. Default: 1."
     echo "  --context_length        Context length for get_model.py and build.py, such as 128k, 256k, or a token count."
-    echo "                          Default: MTP 128k; otherwise config.yaml for the selected model."
+    echo "                          Default: MTP 128k; DFlash2 8k; otherwise config.yaml for the selected model."
     echo "  --quant_type            Quantization type passed to get_model.py. Quant and demo-only download."
     echo "  --system_prompt, --system-prompt"
     echo "                          System prompt for python/demo.py and python/demo_mtp.py. Demo step only."
@@ -31,6 +32,7 @@ MODEL_NAME="qwen3.6"
 MODEL_SIZE="35b-a3b"
 NDEVICE=1
 MTP="false"
+DFLASH="false"
 LOAD_MODE=""
 
 MODEL_NAME_EXPLICIT="false"
@@ -60,6 +62,20 @@ if [ "${MTP}" = "true" ] && [ "${LORA}" != "true" ]; then
         MODEL_SIZE="27b"
     fi
 fi
+
+if [ "${DFLASH}" = "true" ] && { [ "${MTP}" = "true" ] || [ "${LORA}" = "true" ]; }; then
+    echo "Error: DFlash2 mode cannot be combined with MTP or LoRA." >&2
+    exit 1
+fi
+
+if [ "${DFLASH}" = "true" ]; then
+    if [ "${MODEL_NAME_EXPLICIT}" = "false" ]; then
+        MODEL_NAME="qwen3.8"
+    fi
+    if [ "${MODEL_SIZE_EXPLICIT}" = "false" ]; then
+        MODEL_SIZE="27b"
+    fi
+    fi
 
 context_length_tokens() {
     local value="${1,,}"
@@ -160,6 +176,12 @@ if should_run_step "quant"; then
     if [ "${MTP}" = "true" ]; then
         PTQ_ARGS+=(--mtp)
     fi
+    if [ "${DFLASH}" = "true" ]; then
+        PTQ_ARGS+=(--dflash)
+        if [ -n "${CONTEXT_LENGTH}" ]; then
+            PTQ_ARGS+=(--context_length "${CONTEXT_LENGTH}")
+        fi
+    fi
     python3 ptq.py "${PTQ_ARGS[@]}"
 fi
 
@@ -171,6 +193,9 @@ if should_run_step "build"; then
     fi
     if [ "${MTP}" = "true" ]; then
         BUILD_ARGS+=(--mtp)
+    fi
+    if [ "${DFLASH}" = "true" ]; then
+        BUILD_ARGS+=(--dflash)
     fi
     if [ -n "${CONTEXT_LENGTH}" ]; then
         BUILD_ARGS+=(--context_length "${CONTEXT_LENGTH_TOKENS}")
@@ -188,6 +213,9 @@ if should_run_step "demo"; then
         if [ "${LORA}" = "true" ]; then
             GET_MODEL_ARGS+=(--lora)
         fi
+        if [ "${DFLASH}" = "true" ]; then
+            GET_MODEL_ARGS+=(--dflash)
+        fi
         if [ -n "${QUANT_TYPE}" ]; then
             GET_MODEL_ARGS+=(--quant_type "${QUANT_TYPE}")
         fi
@@ -199,7 +227,13 @@ if should_run_step "demo"; then
 
     echo "Execute demo."
     demo_args=(--model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}")
-    if [ "${MTP}" = "true" ]; then
+    if [ "${DFLASH}" = "true" ]; then
+        echo "Execute DFlash2 demo (${MODEL_NAME}-${MODEL_SIZE})."
+        if [ -n "${CONTEXT_LENGTH}" ]; then
+            demo_args+=(--context_length "${CONTEXT_LENGTH_DOWNLOAD}")
+        fi
+        python3 python/demo_dflash.py "${demo_args[@]}" --perf
+    elif [ "${MTP}" = "true" ]; then
         if [ "${LORA}" = "true" ]; then
             demo_args+=(--lora)
         fi

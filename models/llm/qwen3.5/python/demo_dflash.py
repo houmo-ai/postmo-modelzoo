@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 HOUMO AI
+#
+# File: demo_dflash.py
+# Description:
+#   Run Qwen3.8-27B DFlash2 speculative decoding through the PostMo Engine.
+#   Inference on HOUMO AI device.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Run the Qwen3.8-27B DFlash2 demo (text and image) on HOUMO AI device."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import re
+import sys
+from pathlib import Path
+
+MODEL_DIR = Path(__file__).resolve().parents[1]
+IMODELZOO_ROOT = Path(__file__).resolve().parents[4]
+HOUMO_EXAMPLES_PATH = Path(os.getenv("HOUMO_EXAMPLES_PATH", str(IMODELZOO_ROOT)))
+ENGINE_SRC = HOUMO_EXAMPLES_PATH / "utils" / "python"
+sys.path.insert(0, str(MODEL_DIR))
+sys.path.insert(0, str(ENGINE_SRC))
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logger = logging.getLogger(__name__)
+
+HOUMO_TARGET = os.getenv("HOUMO_TARGET", "xh2")
+DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
+DEFAULT_OUTPUT_DIR = MODEL_DIR / "output" / HOUMO_TARGET
+DEFAULT_IMAGE_PATHS = [str(HOUMO_EXAMPLES_PATH / "data" / "pic" / "beach.jpeg")]
+VISION_GEARS = (96, 196, 384, 704, 1536)
+
+
+class HmQwen38Dflash:
+    """User-facing Qwen3.8-27B DFlash2 wrapper around one QwenDflashEngine."""
+
+    def __init__(
+        self,
+        *,
+        prefill_path,
+        decode_path,
+        draft_context_path,
+        draft_context_decode_path,
+        draft_decode_path,
+        embedding_path,
+        tokenizer_path,
+        model_name: str | None = None,
+        model_size: str | None = None,
+        ndevice: int = 1,
+        perf: bool = False,
+        vision_paths: dict[int, str] | None = None,
+    ):
+        from qwen_dflash_engine import QwenDflashEngine
+
+        self.engine = QwenDflashEngine(
+            prefill_path,
+            decode_path,
+            draft_context_path,
+            draft_context_decode_path,
+            draft_decode_path,
+            embedding_path,
+            tokenizer_path,
+            ndevice=ndevice,
+            perf=perf,
+            vision_paths=vision_paths,
+        )
+
+    def generate(
+        self,
+        prompt: str,
+        *,
+        max_new_tokens: int | None = None,
+        images=None,
+    ):
+        yield from self.engine.generate(
+            prompt, max_new_tokens=max_new_tokens, images=images
+        )
+
+    def print_perf(self) -> None:
+        _print_dflash_perf(self.engine)
+
+
+def _infer_vision_gear(path: str) -> int | None:
+    parts = [Path(path).stem, *[parent.name for parent in Path(path).parents[:2]]]
+    for part in parts:
+        match = re.search(r"(?:^|[_-])m(\d+)(?:$|[_-])", part, flags=re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _discover_vision_paths(model_prefix: str, model_dir: Path) -> dict[int, str]:
+    paths: dict[int, str] = {}
+    candidates = sorted(model_dir.glob(f"{model_prefix}_visual_m*.hmm"))
+    for path in candidates:
+        gear = _infer_vision_gear(str(path))
+        if gear in VISION_GEARS:
+            paths.setdefault(gear, str(path))
+    if paths:
+        return dict(sorted(paths.items()))
+    static = sorted(
+        path
+        for path in model_dir.glob(f"{model_prefix}_visual_*.hmm")
+        if _infer_vision_gear(str(path)) is None
+    )
+    if len(static) == 1:
+        return {VISION_GEARS[-1]: str(static[0])}
+    fallback = model_dir / f"{model_prefix}_visual.hmm"
+    if fallback.is_file():
+        return {VISION_GEARS[-1]: str(fallback)}
+    return {}
+
+
+def _read_question():
+    try:
+        return input("Input your instruction here: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+
+
+def _parse_bool(value: str | bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    normalized = value.lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(f"expected a boolean value, got {value!r}")
+
+
+def get_args() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--config",
+        dest="config_path",
+        type=str,
+        default=str(DEFAULT_CONFIG_PATH),
+        help="path to config.yaml",
+    )
+    parser.add_argument(
+        "--model_name",
+        dest="model_name",
+        type=str,
+        default=None,
+        help="model name",
+    )
+    parser.add_argument(
+        "--model_size",
+        dest="model_size",
+        type=str,
+        default=None,
+        help="model size",
+    )
+    parser.add_argument(
+        "--question",
+        dest="question",
+        type=str,
+        default="请介绍一下存算一体技术的优势",
+        help="question or instruction sent to the model",
+    )
+    parser.add_argument(
+        "--prefill_path",
+        dest="prefill_path",
+        type=str,
+        default=None,
+        help="path to the main prefill HMM model",
+    )
+    parser.add_argument(
+        "--decode_path",
+        dest="decode_path",
+        type=str,
+        default=None,
+        help="path to the decode HMM model",
+    )
+    parser.add_argument(
+        "--draft_context_path",
+        dest="draft_context_path",
+        type=str,
+        default=None,
+        help="path to the DFlash2 draft_context HMM model",
+    )
+    parser.add_argument(
+        "--draft_context_decode_path",
+        dest="draft_context_decode_path",
+        type=str,
+        default=None,
+        help="path to the DFlash2 draft_context_decode HMM model",
+    )
+    parser.add_argument(
+        "--draft_decode_path",
+        dest="draft_decode_path",
+        type=str,
+        default=None,
+        help="path to the DFlash2 draft_decode HMM model",
+    )
+    parser.add_argument(
+        "--embedding_path",
+        dest="embedding_path",
+        type=str,
+        default=None,
+        help="path to the embedding weights",
+    )
+    parser.add_argument(
+        "--tokenizer_dir",
+        dest="tokenizer_dir",
+        type=str,
+        default=None,
+        help="path to the tokenizer configuration",
+    )
+    parser.add_argument(
+        "--image_path",
+        dest="image_path",
+        nargs="+",
+        action="extend",
+        default=None,
+        help="image paths",
+    )
+    parser.add_argument(
+        "--ndevice",
+        dest="ndevice",
+        type=int,
+        default=None,
+        help="number of Houmo devices used for inference",
+    )
+    parser.add_argument(
+        "--max-new-tokens",
+        dest="max_new_tokens",
+        type=int,
+        default=None,
+        help="maximum generated tokens including the prefill token",
+    )
+    parser.add_argument(
+        "--context_length",
+        dest="context_length",
+        type=str,
+        default="8k",
+        help="context length of the DFlash2 resource, such as 8k or 256k; "
+        "informational only, the embedding/tokenizer are always read from "
+        "output/<target>/hmquant (default: 8k)",
+    )
+    parser.add_argument(
+        "--perf",
+        dest="perf",
+        type=_parse_bool,
+        default=True,
+        help="enable performance reporting",
+        nargs="?",
+        const=True,
+    )
+    parser.add_argument(
+        "--it",
+        type=_parse_bool,
+        default=False,
+        help="enable interactive mode",
+        nargs="?",
+        const=True,
+    )
+    return parser
+
+
+def _load_model_config(args: argparse.Namespace):
+    import yaml
+
+    with Path(args.config_path).open("r", encoding="utf-8") as stream:
+        config = yaml.safe_load(stream)
+    args.model_name = args.model_name or config["default_model_name"]
+    args.model_size = args.model_size or config["default_model_size"]
+    try:
+        return config["model_configs"][args.model_name][args.model_size]
+    except KeyError as error:
+        raise ValueError(f"unsupported model configuration: {args.model_name}-{args.model_size}") from error
+
+
+def _resolve_model_paths(args: argparse.Namespace, model_config) -> None:
+    args.ndevice = args.ndevice or int(model_config.get("ndevice", 1))
+    model_prefix = f"{args.model_name}-{args.model_size}"
+    # The DFlash2 qwen3.8-27b model is extracted flat under the output root.
+    model_dir = DEFAULT_OUTPUT_DIR
+    # The DFlash2 producer (ptq.py) writes the embedding and tokenizer into
+    # output/${HOUMO_TARGET}/hmquant regardless of context length; the demo
+    # always reads them from that directory (--context_length is informational).
+    quant_dir = model_dir / "hmquant"
+    if args.prefill_path is None:
+        args.prefill_path = str(model_dir / f"{model_prefix}_prefill.hmm")
+    if args.decode_path is None:
+        args.decode_path = str(model_dir / f"{model_prefix}_decode.hmm")
+    if args.draft_context_path is None:
+        args.draft_context_path = str(model_dir / f"{model_prefix}_dflash_draft_context.hmm")
+    if args.draft_context_decode_path is None:
+        args.draft_context_decode_path = str(
+            model_dir / f"{model_prefix}_dflash_draft_context_decode.hmm"
+        )
+    if args.draft_decode_path is None:
+        args.draft_decode_path = str(model_dir / f"{model_prefix}_dflash_draft_decode.hmm")
+    if args.embedding_path is None:
+        args.embedding_path = str(quant_dir / "quant_embedding.pt")
+    if args.tokenizer_dir is None:
+        tokenizer_candidates = [
+            quant_dir / "hf_config",
+            model_dir / "tokenizer",
+            model_dir / "hf_config",
+        ]
+        tokenizer_dir = next((d for d in tokenizer_candidates if d.is_dir()), None)
+        if tokenizer_dir is not None:
+            args.tokenizer_dir = str(tokenizer_dir)
+        else:
+            repo_ids = model_config.get("modelscope_repo", [])
+            tokenizer_name = repo_ids[0].rsplit("/", maxsplit=1)[-1] if repo_ids else model_prefix
+            args.tokenizer_dir = str(MODEL_DIR / tokenizer_name)
+    if args.image_path:
+        args.vision_paths = _discover_vision_paths(model_prefix, model_dir)
+        if not args.vision_paths:
+            raise FileNotFoundError(f"no vision HMM found for {model_prefix}")
+    else:
+        args.vision_paths = {}
+
+
+def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
+    model_config = _load_model_config(args)
+    _resolve_model_paths(args, model_config)
+    return args
+
+
+def _perf_metrics(report) -> dict:
+    for path, metrics in getattr(report, "metrics", {}).items():
+        if path == "llm_dflash":
+            return metrics
+    return {}
+
+
+def _scope_speed(display: str, metrics: dict) -> tuple[float | None, str]:
+    parts = display.split(".")
+    stage = parts[0]
+    if len(parts) > 1 and parts[-1] != "run":
+        return None, ""
+    if stage == "prefill":
+        tokens = metrics.get("input_tokens")
+        unit = "tokens/s"
+    elif stage == "decode":
+        tokens = metrics.get("decode_tokens")
+        unit = "tokens/s"
+    elif stage == "draft":
+        tokens = metrics.get("draft_tokens")
+        unit = "tokens/s"
+    elif stage == "verify":
+        tokens = metrics.get("verify_tokens")
+        unit = "tokens/s"
+    elif stage == "vision":
+        tokens = metrics.get("num_images")
+        unit = "images/s"
+    else:
+        return None, ""
+    if tokens is None or tokens <= 0:
+        return None, ""
+    return float(tokens), unit
+
+
+def _print_dflash_perf(engine) -> None:
+    report = engine.perf.summary()
+    metrics = _perf_metrics(report)
+    stats = engine.stats()
+
+    root = "llm_dflash"
+    scopes = sorted(
+        (path for path in report.scopes if path.startswith(root + ".")),
+        key=lambda p: (p.count("."), p),
+    )
+    speed_cols = []
+    for path in scopes:
+        display = path[len(root) + 1 :]
+        speed, unit = _scope_speed(display, metrics)
+        if speed is not None:
+            speed_cols.append((f"{speed:.2f} {unit}", unit))
+        else:
+            speed_cols.append(("", ""))
+
+    print("Performance Summary: llm_dflash\n")
+    print("Timing")
+    header = f"{'Scope':<33}{'Count':>6}{'Total(ms)':>12}{'Avg(ms)':>11}{'Min(ms)':>10}{'Max(ms)':>10}  Speed"
+    print(header)
+    print("-" * len(header))
+    for idx, path in enumerate(scopes):
+        s = report.scopes[path]
+        display = path[len(root) + 1 :]
+        avg = s.avg_ms if s.count else 0.0
+        speed_text = f"{speed_cols[idx][0]:<20}" if speed_cols[idx][0] else "-"
+        print(
+            f"{display:<33}{s.count or 0:>6}{s.total_ms:>12.3f}{avg:>11.3f}"
+            f"{s.min_ms or 0:>10.3f}{s.max_ms or 0:>10.3f}  {speed_text}"
+        )
+
+    output_tokens = int(metrics.get("output_tokens", 0))
+    input_tokens = int(metrics.get("input_tokens", 0))
+    decode_tokens = int(metrics.get("decode_tokens", 0))
+    draft_tokens = int(metrics.get("draft_tokens", 0))
+
+    e2e_ms = report.scopes.get(f"{root}.e2e")
+    ttft_ms = report.scopes.get(f"{root}.ttft")
+    e2e_val = e2e_ms.total_ms if e2e_ms else None
+    ttft_val = ttft_ms.total_ms if ttft_ms else None
+    e2e_tps = (output_tokens * 1000 / e2e_val) if (e2e_val and output_tokens) else None
+
+    print("\nOverall Performance Metrics")
+    print(f"Input Tokens: {input_tokens}")
+    print(f"Output Tokens: {output_tokens}")
+    print(f"Decode Tokens: {decode_tokens}")
+    print(f"Proposed Tokens: {draft_tokens}")
+    if ttft_val is not None:
+        print(f"TTFT (Time To First Token): {ttft_val:.3f} ms")
+    if e2e_val is not None:
+        print(f"E2E Latency (End-to-End): {e2e_val:.3f} ms")
+    if e2e_tps is not None:
+        print(f"E2E TPS (Throughput): {e2e_tps:.2f} tokens/s")
+    print(f"DFlash2 Acceptance Rate: {stats['acceptance_rate']:.2f}%")
+    print(f"DFlash2 Accepted Per Round: {stats['accepted_per_round']:.2f} tokens/round")
+
+
+def _run_once(model: HmQwen38Dflash, args: argparse.Namespace, question: str) -> None:
+    print(f"\033[1;95m\nQ: {question}\nA: ", end="", flush=True)
+    for delta in model.generate(
+        question,
+        max_new_tokens=args.max_new_tokens,
+        images=args.image_path,
+    ):
+        print(f"\033[1;95m{delta}", end="", flush=True)
+    print("\033[0m")
+    if args.perf:
+        model.print_perf()
+
+
+def _run_interactive(model: HmQwen38Dflash, args: argparse.Namespace) -> None:
+    while True:
+        question = _read_question()
+        if question is None or question.lower() in {"", "stop", "exit", "quit"}:
+            break
+        _run_once(model, args, question)
+
+
+def main():
+    args = _resolve_args(get_args().parse_args())
+    model = HmQwen38Dflash(
+        prefill_path=args.prefill_path,
+        decode_path=args.decode_path,
+        draft_context_path=args.draft_context_path,
+        draft_context_decode_path=args.draft_context_decode_path,
+        draft_decode_path=args.draft_decode_path,
+        embedding_path=args.embedding_path,
+        tokenizer_path=args.tokenizer_dir,
+        model_name=args.model_name,
+        model_size=args.model_size,
+        ndevice=args.ndevice,
+        perf=args.perf,
+        vision_paths=args.vision_paths,
+    )
+
+    if args.it:
+        _run_interactive(model, args)
+    else:
+        _run_once(model, args, args.question)
+
+
+if __name__ == "__main__":
+    main()

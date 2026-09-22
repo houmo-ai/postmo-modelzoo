@@ -131,6 +131,13 @@ def get_args() -> argparse.Namespace:
         default=False,
         help="whether to download LoRA raw files",
     )
+    parser.add_argument(
+        "--dflash",
+        dest="dflash",
+        action="store_true",
+        default=False,
+        help="whether to download a DFlash2 model (qwen3.8-27b)",
+    )
     args = parser.parse_args()
     return args
 
@@ -161,6 +168,8 @@ def _get_resource_model_size(model_size: str, args: argparse.Namespace) -> str:
         return f"{model_size}-mtp"
     if args.lora:
         return f"{model_size}-lora"
+    if args.dflash:
+        return f"{model_size}-dflash2"
     return model_size
 
 
@@ -175,8 +184,13 @@ if __name__ == "__main__":
     model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(model_name, {}).get(model_size, {})
 
+    if args.dflash:
+        default_dir = args.extract_dir or args.download_dir
+        dflash_context_length = "256k" if (default_dir and "_256k" in default_dir) else "8k"
+
     context_length = first_not_none(
-        args.context_length, model_config.get("context_length", "256k")
+        args.context_length,
+        dflash_context_length if args.dflash else model_config.get("context_length", "256k"),
     )
     batch = first_not_none(args.batch, model_config.get("batch", 1))
     ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
