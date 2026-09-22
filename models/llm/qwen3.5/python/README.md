@@ -84,6 +84,19 @@ python3 demo.py \
   --model_size 35b-a3b
 ```
 
+直接使用 `output/${HOUMO_TARGET}/hmquant` 中的 HMONNX 模型推理：
+
+```bash
+python3 demo.py \
+  --backend hmonnx \
+  --model_name qwen3.6 \
+  --model_size 35b-a3b
+```
+
+`--backend hmonnx` 会自动发现 `hmquant/prefill`、非 MTP 的 `hmquant/decode*` 和
+`hmquant/vis*` 目录中的 `.onnx`；也可使用 `--prefill_path`、`--decode_path` 和
+`--vision_path` 显式覆盖。
+
 指定问题和图片：
 
 ```bash

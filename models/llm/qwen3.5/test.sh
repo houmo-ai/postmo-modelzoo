@@ -9,25 +9,20 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
-show_help() {
-    echo "Usage: $0 [options]"
-    echo "Options:"
-    echo "  -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all."
-    echo "                          Supports comma-separated values or repeated flags."
-    echo "  -name, --model_name     Model name. Choices: qwen3.5, qwen3.6, qwen3.8."
-    echo "  -size, --model_size     Model size supported by the selected model name."
-    echo "  --mtp                   Enable MTP mode; defaults to qwen3.8-27b when model is omitted."
-    echo "  --lora                  Enable LoRA mode; only supports qwen3.6-35b-a3b."
-    echo "  --ndevice               Number of devices. Default: 1."
-    echo "  --context_length        Context length, such as 128k, 256k, or an integer token count."
+show_model_help() {
+    echo "                          Names: qwen3.5, qwen3.6, qwen3.8. Default: qwen3.6."
+    echo "                          Sizes: qwen3.5 0.8b/2b/4b/9b/122b-a10b; qwen3.6 27b/35b-a3b; qwen3.8 27b."
+    echo "                          Default size: 35b-a3b."
+    echo "  --mtp                   Enable MTP. If name/size are omitted, defaults to qwen3.8-27b."
+    echo "                          Used by get_model.py, ptq.py, build.py, and python/demo_mtp.py."
+    echo "  --lora                  Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
+    echo "  --ndevice               Number of devices for python demos, cpp demo, and llm_perf. Default: 1."
+    echo "  --context_length        Context length for get_model.py and build.py, such as 128k, 256k, or a token count."
     echo "                          Default: MTP 128k; otherwise config.yaml for the selected model."
-    echo "  --quant_type            Quantization type passed to model download."
-    echo "  --skip_download         Skip model download."
-    echo "  --system_prompt         System prompt passed to the Python demo."
-    echo "  --do-argmax             Use Argmax in the standard and prefix-caching demos."
-    echo "                          MTP postprocessing always uses Argmax."
-    echo "  -h, --help              Show this help message."
-    exit 0
+    echo "  --quant_type            Quantization type passed to get_model.py. Quant and demo-only download."
+    echo "  --system_prompt, --system-prompt"
+    echo "                          System prompt for python/demo.py and python/demo_mtp.py. Demo step only."
+    echo "  --do-argmax             Argmax for python/demo.py and python/demo_prefix_caching.py. Not passed to MTP demo."
 }
 
 STEP="demo"

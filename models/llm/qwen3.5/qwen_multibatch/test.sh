@@ -17,35 +17,26 @@ BATCH=4
 NDEVICE=1
 REQUEST_COUNT=8
 
-show_multibatch_help() {
-    cat <<'EOF'
-Usage: test.sh [options]
-  -s, --step              Step to run. Default: demo. Choices: demo, build, all.
-  -name, --model_name     Model name. Fixed: qwen3.5.
-  -size, --model_size     Model size. Fixed: 9b.
-  -b, --batch             Compiled graph batch size. Fixed: 4.
-  --request               Total demo request count. Default: 8.
-  --ndevice               Number of devices. Fixed: 1.
-  --context_length        Context length used by build.py.
-  --prefill_length        Prefill length used by build.py.
-  --quant_type            Quantization type used to download the HMM.
-  --skip_download         Reuse locally prepared model files.
-  --do-argmax             Pass --do-argmax through to demo.py. Default sampling is unchanged.
-  -h, --help              Show this help message.
-EOF
+show_model_help() {
+    echo "                          Name/size is fixed to qwen3.5-9b. Graph batch is fixed to 4."
+    echo "                          Quant is not supported. MTP and LoRA are rejected."
+    echo "  -b, --batch             Compiled graph batch size. Fixed: 4."
+    echo "  --request               Total demo request count. Default: 8. Demo step only. Must be a positive integer."
+    echo "  --ndevice               Number of devices. Fixed: 1."
+    echo "  --context_length        Context length passed to build.py. Build step only."
+    echo "  --prefill_length        Prefill length passed to build.py. Build step only."
+    echo "  --quant_type            Quantization type passed to get_model.py. Demo-only download."
+    echo "  --do-argmax             Passed to demo.py. Demo step only."
 }
 
 # The shared parser reserves --batch for model graph configuration. This demo
 # uses --request for the total number of requests.
 PARSER_ARGS=()
 while [[ $# -gt 0 ]]; do
-    if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-        show_multibatch_help
-        exit 0
-    elif [[ "$1" == "--request" ]]; then
+    if [[ "$1" == "--request" ]]; then
         if [[ $# -lt 2 ]]; then
             echo "Error: Missing value for parameter '--request'." >&2
-            exit 1
+            show_help
         fi
         REQUEST_COUNT="$2"
         shift 2

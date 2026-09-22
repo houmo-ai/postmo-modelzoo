@@ -39,6 +39,7 @@ sys.path.insert(0, str(MODEL_DIR))
 HOUMO_TARGET = os.environ.get("HOUMO_TARGET", "xh2")
 DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
 DEFAULT_OUTPUT_DIR = MODEL_DIR / "output" / HOUMO_TARGET
+DEFAULT_HMONNX_DIR = DEFAULT_OUTPUT_DIR / "hmquant"
 DEFAULT_IMAGE_PATHS = [str(HOUMO_EXAMPLES_PATH / "data" / "pic" / "beach.jpeg")]
 VISION_GEARS = (96, 196, 384, 704, 1536)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -65,16 +66,42 @@ def _infer_vision_gear(path: str) -> int | None:
     return None
 
 
-def _discover_vision_paths(model_prefix: str) -> dict[int, str]:
+def _find_hmonnx_model(directory: Path, role: str) -> str:
+    paths = sorted(directory.glob("hmquant_*.onnx")) or sorted(directory.glob("*.onnx"))
+    if len(paths) != 1:
+        raise ValueError(f"{role} directory must contain one HMONNX model: {directory}")
+    return str(paths[0])
+
+
+def _discover_hmonnx_path(role: str) -> str:
+    directories = [DEFAULT_HMONNX_DIR / "prefill"] if role == "prefill" else sorted(
+        path
+        for path in DEFAULT_HMONNX_DIR.glob("decode*")
+        if path.is_dir() and not any(key in path.name for key in ("mtp", "draft"))
+    )
+    if len(directories) != 1 or not directories[0].is_dir():
+        raise ValueError(f"hmquant directory must contain one {role} directory: {DEFAULT_HMONNX_DIR}")
+    return _find_hmonnx_model(directories[0], role)
+
+
+def _discover_vision_paths(model_prefix: str, backend: str) -> dict[int, str]:
     paths: dict[int, str] = {}
-    for path in sorted(DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_visual_m*.hmm")):
+    if backend == "hmonnx":
+        candidates = sorted(DEFAULT_HMONNX_DIR.glob("vis*/**/*.onnx"))
+    else:
+        candidates = sorted(DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_visual_m*.hmm"))
+    for path in candidates:
         gear = _infer_vision_gear(str(path))
         if gear in VISION_GEARS:
             if gear in paths:
                 raise ValueError(f"duplicate vision gear m{gear}")
             paths[gear] = str(path)
     if paths:
-        return paths
+        return dict(sorted(paths.items()))
+    if backend == "hmonnx":
+        if len(candidates) == 1:
+            return {VISION_GEARS[-1]: str(candidates[0])}
+        raise FileNotFoundError(f"no vision HMONNX found under {DEFAULT_HMONNX_DIR}")
     static = sorted(
         path
         for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_visual_*.hmm")
@@ -88,9 +115,9 @@ def _discover_vision_paths(model_prefix: str) -> dict[int, str]:
     raise FileNotFoundError(f"no vision HMM found for {model_prefix} under {DEFAULT_OUTPUT_DIR}")
 
 
-def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
+def _resolve_vision_paths(path_args, model_prefix: str, backend: str) -> dict[int, str]:
     if path_args is None:
-        return _discover_vision_paths(model_prefix)
+        return _discover_vision_paths(model_prefix, backend)
     specs = [item for group in path_args for value in group for item in value.split(",") if item]
     expanded: list[tuple[int | None, str]] = []
     for spec in specs:
@@ -98,11 +125,12 @@ def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
         if explicit:
             expanded.append((int(explicit.group(1)), explicit.group(2).strip()))
         elif Path(spec).is_dir():
+            pattern = "*.onnx" if backend == "hmonnx" else f"{model_prefix}_visual_m*.hmm"
             directory_paths = [
                 (_infer_vision_gear(str(path)), str(path))
-                for path in sorted(Path(spec).rglob(f"{model_prefix}_visual_m*.hmm"))
+                for path in sorted(Path(spec).rglob(pattern))
             ]
-            if not directory_paths:
+            if not directory_paths and backend == "hmm":
                 static_paths = [
                     path
                     for path in sorted(Path(spec).rglob(f"{model_prefix}_visual_*.hmm"))
@@ -147,6 +175,13 @@ class HmQwen35:
         from postmo_engine.sampling import SamplingParams
 
         self._request_sequence = 0
+        backend = None
+        if args.backend == "hmonnx":
+            from postmo_engine.backend import RuntimeBackend, hmonnx_runtime
+            from postmo_engine.perf import PerfTracker
+
+            tracker = PerfTracker.create(enabled=args.perf, aggregate_parents=False)
+            backend = RuntimeBackend(perf=tracker, runtime=hmonnx_runtime)
         self.engine = Qwen35Engine.from_model_dir(
             args.model_dir,
             model_name=args.model_name,
@@ -174,6 +209,7 @@ class HmQwen35:
             ),
             perf=args.perf,
             aggregate_parents=False,
+            backend=backend,
             checkpoint_dir=args.checkpoint_preprocess_dir,
         )
 
@@ -224,6 +260,12 @@ def get_args() -> argparse.ArgumentParser:
     )
     parser.add_argument("--model_name", dest="model_name", type=str, default=None, help="model name")
     parser.add_argument("--model_size", dest="model_size", type=str, default=None, help="model size")
+    parser.add_argument(
+        "--backend",
+        choices=("hmm", "hmonnx"),
+        default="hmm",
+        help="runtime backend (default: hmm)",
+    )
     parser.add_argument("--question", dest="question", type=str, default="描述这些图片", help="question or instruction")
     parser.add_argument("--system_prompt", dest="system_prompt", type=str, default=None, help="system prompt")
     parser.add_argument(
@@ -337,15 +379,19 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
     args.ndevice = args.ndevice or int(model_config.get("ndevice", 1))
     args.model_dir = DEFAULT_OUTPUT_DIR
     prefix = f"{args.model_name}-{args.model_size}"
-    suffix = "hmms" if args.ndevice > 1 else "hmm"
-    args.prefill_path = args.prefill_path or str(args.model_dir / f"{prefix}_prefill.{suffix}")
-    args.decode_path = args.decode_path or str(args.model_dir / f"{prefix}_decode.{suffix}")
+    if args.backend == "hmonnx":
+        args.prefill_path = args.prefill_path or _discover_hmonnx_path("prefill")
+        args.decode_path = args.decode_path or _discover_hmonnx_path("decode")
+    else:
+        suffix = "hmms" if args.ndevice > 1 else "hmm"
+        args.prefill_path = args.prefill_path or str(args.model_dir / f"{prefix}_prefill.{suffix}")
+        args.decode_path = args.decode_path or str(args.model_dir / f"{prefix}_decode.{suffix}")
     args.embedding_path = args.embedding_path or str(args.model_dir / "hmquant" / "quant_embedding.pt")
     if args.tokenizer_dir is None:
         repos = model_config.get("modelscope_repo", [])
         name = repos[0].rsplit("/", 1)[-1] if repos else prefix
         args.tokenizer_dir = str(MODEL_DIR / name)
-    args.vision_paths = _resolve_vision_paths(args.vision_path, prefix)
+    args.vision_paths = _resolve_vision_paths(args.vision_path, prefix, args.backend)
     if args.lora and not (args.model_name == "qwen3.6" and args.model_size == "35b-a3b"):
         raise ValueError("LoRA mode is only provided for qwen3.6-35b-a3b")
     args.lora_path = _discover_lora_path(args.model_name, args.model_size) if args.lora else None

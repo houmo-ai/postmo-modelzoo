@@ -15,6 +15,16 @@ MODEL_NAME="qwen3.8-pipeline"
 MODEL_SIZE="27b"
 NDEVICE=2
 
+show_model_help() {
+    echo "                          Name/size is fixed to qwen3.8-pipeline-27b."
+    echo "                          Quant is not supported. --step all is treated as demo. Build cannot be combined with other steps."
+    echo "                          MTP, LoRA, and multi-batch are rejected."
+    echo "  --ndevice               Number of devices. Fixed: 2. Demo uses 2; build.py is called with --ndevice 1 --split_num 2."
+    echo "  --context_length        Context length passed to build.py. Build step only."
+    echo "  --prefill_length        Prefill length passed to build.py. Build step only."
+    echo "  --do-argmax             Passed to demo.py. Demo step only."
+}
+
 parse_args "$@"
 check_houmo_target "xh2"
 

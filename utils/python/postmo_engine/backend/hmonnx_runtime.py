@@ -38,7 +38,11 @@ class Device(Enum):
 
 
 def _is_torch_tensor(value):
-    return value.__class__.__module__.startswith("torch") and hasattr(value, "detach")
+    try:
+        import torch
+    except ImportError:
+        return False
+    return torch.is_tensor(value)
 
 
 def _is_backend_cache_tensor(value):
@@ -82,13 +86,22 @@ def _copy_tensor_value(target, source, name):
     target_dtype = getattr(target_value, "dtype", None)
     source_dtype = getattr(source_value, "dtype", None)
     if target_dtype is not None and source_dtype is not None:
-        if _to_numpy_dtype(target_dtype) != _to_numpy_dtype(source_dtype):
+        target_numpy_dtype = _to_numpy_dtype(target_dtype)
+        source_numpy_dtype = _to_numpy_dtype(source_dtype)
+        dtype_pair = {target_numpy_dtype, source_numpy_dtype}
+        supported_cast = dtype_pair in (
+            {np.dtype(np.float16), np.dtype(np.float32)},
+            {np.dtype(np.int32), np.dtype(np.int64)},
+        )
+        if target_numpy_dtype != source_numpy_dtype and not supported_cast:
             raise RuntimeError(f"bound output {name} dtype mismatch: " f"expected {target_dtype}, got {source_dtype}")
     if _same_tensor_buffer(target_value, source_value):
         return
 
     if isinstance(target_value, np.ndarray):
         source_array = Tensor(source_value).numpy()
+        if source_array.dtype != target_value.dtype:
+            source_array = source_array.astype(target_value.dtype, copy=False)
         np.copyto(target_value, source_array, casting="no")
         return
     if hasattr(target_value, "copy_"):
