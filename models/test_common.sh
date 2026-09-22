@@ -500,7 +500,7 @@ require_python_package() {
 
 check_step_python_packages() {
     if should_run_step "quant"; then
-        require_python_package "hmquant" "quant" || return 1
+        require_python_package "(hmquant|xhquanttool)" "quant" || return 1
     fi
 
     if should_run_step "build"; then
