@@ -12,9 +12,17 @@
         "xh2": [2]
     },
     "support_flow": {
-        "xh2": ["get_model", "quant", "compile", "demo"]
+        "xh2": ["get_model", "quant", "compile", "demo", "perf"]
     },
     "support_hmatc": null,
+    "perf_metrics": {
+        "xh2": {
+            "x86_64": {
+                "decode": 84.47,
+                "end2end": 12.98
+            }
+        }
+    },
     "get_model_params": {
         "xh2": {
             "type": ["raw", "hmm"],
@@ -49,7 +57,7 @@
             "processor_path": ["cached_models/MOSS-Transcribe-Diarize"],
             "model_name": ["moss-transcribe-diarize"],
             "model_size": ["0.9b"],
-            "encoder_path": [
+            "encode_path": [
                 "cached_results/hmm_xh2/moss-transcribe-diarize-0.9b_encode.hmm"
             ],
             "prefill_path": [
@@ -64,7 +72,9 @@
             "lm_head_path": [
                 "cached_results/hmm_xh2/hmquant/lm_head.pt"
             ],
+            "do-argmax": ["true"],
             "ndevice": [null]
         }
-    }
+    },
+    "perf_params": "demo"
 }

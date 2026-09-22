@@ -1,32 +1,37 @@
 # MOSS-Transcribe-Diarize
 
-本示例展示如何把 MOSS-Transcribe-Diarize 0.9B 模型量化和编译，部署到后摩芯片的设备上。
+本示例展示如何把 MOSS-Transcribe-Diarize 模型量化和编译，部署到后摩芯片的设备上。
 
 [TOC]
 
 ## 1 模型说明
 
-本例使用的模型实现来源于：
+本例使用的模型实现来源于 ModelScope 的预训练模型：
 
-- 模型名称: MOSS-Transcribe-Diarize 0.9B
-- 来源: https://www.modelscope.cn/models/openmoss/MOSS-Transcribe-Diarize
-- 参考仓库: https://github.com/OpenMOSS/MOSS-Transcribe-Diarize
-- 许可: Apache License 2.0 (https://github.com/OpenMOSS/MOSS-Transcribe-Diarize)
+- 模型名称: MOSS-Transcribe-Diarize
+- 来源: [openmoss/MOSS-Transcribe-Diarize](https://www.modelscope.cn/models/openmoss/MOSS-Transcribe-Diarize)
+- 许可: Apache License 2.0 ([LICENSE](https://github.com/OpenMOSS/MOSS-Transcribe-Diarize/blob/main/LICENSE))
 
 预训练模型在运行时下载，工程发布**不包含**该模型。
 
 本例只适用于xh2。
+
+### 默认配置
 
 当前目录使用 `config.yaml` 作为默认值单一真值来源。当前默认模型为：
 
 - `model_name=moss-transcribe-diarize`
 - `model_size=0.9b`
 - `context_length=2k`
+- `ncore=2`
 - `ndevice=1`
+- `max_audio_length=3000`
 - `quant_type=w8a8_sefp`
 - `workflow_config=workflows/xh2a/llm_models/moss_transcribe_diarize/0_9b/moss_transcribe_diarize.yaml`
 
-模型导出 `encode`、`prefill`、`decode` 三张图。encode 为固定 30s Whisper 窗；Host 侧完成 log-mel、音/文融合和 greedy `lm_head`。
+子模型说明：
+
+- `moss-transcribe-diarize 0.9b`: 导出 `encode`、`prefill`、`decode` 三张图。encode 为固定 30s Whisper 窗；Host 侧完成 log-mel、音/文融合和 `lm_head`。
 
 ### 资源要求
 
@@ -38,9 +43,13 @@
 
 - `moss-transcribe-diarize 0.9b`: 需要 GPU，显存最小 40GB
 
+**编译时 host 内存要求：**
+
+- `moss-transcribe-diarize 0.9b`: 暂无数据
+
 ## 2 快速开始
 
-目前 MOSS-Transcribe-Diarize 模型提供 python 脚本编译方式。芯片模型只能在 linux 环境下量化和编译。
+目前 MOSS-Transcribe-Diarize 模型仅提供python脚本编译方式。芯片模型只能在linux环境下量化和编译。
 
 ### 2.1 环境准备
 
@@ -56,16 +65,16 @@ pip3 install -r requirements.txt
 
 通过 get_model.py 下载模型，可通过参数选择下载原始模型或芯片模型。
 
-如果仅查看演示结果，可直接下载预编译模型：
-
-```bash
-python3 get_model.py --type hmm
-```
-
-下载后的原始模型默认保存在当前目录下的 MOSS-Transcribe-Diarize：
+如果需要自己量化，可选择下载原始模型，下载后的原始模型默认保存在当前目录下的 `MOSS-Transcribe-Diarize`：
 
 ```bash
 python3 get_model.py --type raw
+```
+
+如果仅查看演示结果，可选择下载芯片模型：
+
+```bash
+python3 get_model.py --type hmm
 ```
 
 演示脚本默认读取仓库内的测试音频：
@@ -76,13 +85,13 @@ python3 get_model.py --type raw
 
 ### 2.3 量化
 
-量化需要使用 GPU，并在宿主机安装与 CUDA 兼容的 CUDA 和驱动。启动 docker 时将 GPU 映射到 docker 内，并指定可用的 GPU ID。参考命令：
+量化需要使用GPU，并在宿主机安装与CUDA12.8兼容的CUDA和驱动。启动docker时将GPU映射到docker内，并指定可用的GPU ID。参考命令：
 
 ```bash
 docker run -it --gpus all --pid=host -w /hmdd -v $PWD:/hmdd --shm-size 64g harbor.houmo.ai/toolchain/release:Dadao-xh2-x.y.z-ubuntu24.04-x86.64 /bin/bash
 ```
 
-进入 docker 后 source 环境变量，并进入 models/asr/moss-transcribe-diarize 目录执行 ptq.py。该脚本通过 `xhmodel_merak.workflows.AutoWorkflow` 读取 `config.yaml` 中的 `workflow_config`。默认量化方式为 `w8a8_sefp`。
+进入 docker 后 source 环境变量，并进入 `models/asr/moss-transcribe-diarize` 目录执行 `ptq.py`。该脚本通过 `xhmodel_merak.workflows.AutoWorkflow` 读取 `config.yaml` 中的 `workflow_config`。默认量化方式为 `w8a8_sefp`。
 
 ```bash
 source env.sh
@@ -119,32 +128,41 @@ python3 build.py
 
 ### 2.5 演示
 
-MOSS-Transcribe-Diarize 模型使用 python API 进行演示。
+MOSS-Transcribe-Diarize 模型使用 python API 进行演示。根目录 `demo.py` 创建模型本地 PostMo Engine，通过 `generate()` 流式输出转写文本。Engine 负责请求校验和阶段编排，Process 负责 CPU 前后处理，Module 负责图执行及设备状态，底层设备操作复用公共 PostMo Backend。
 
-1. `demo.py` 默认从 `config.yaml` 读取 `model_name`、`model_size`、`ndevice`，并自动推导 `processor_path` 与 HMM 路径。
-2. 执行脚本，推理完成将输出性能结果。
+1. `demo.py` 默认从 `config.yaml` 读取 `model_name`、`model_size`、`ndevice`，并通过 `Engine.from_model_dir` 在 `output/${HOUMO_TARGET}` 下按后端发现图路径。默认后端为 `hmm`。
+2. 执行脚本，推理完成将输出性能结果。与历史 Demo/远程基线对齐时需显式传入 `--do-argmax`。
 
 ```bash
-python3 demo.py
+python3 demo.py --do-argmax
 ```
 
 如需显式覆盖默认参数，命令如下：
 
 ```bash
-python3 demo.py --model_name moss-transcribe-diarize --model_size 0.9b
+python3 demo.py --model_name moss-transcribe-diarize --model_size 0.9b --do-argmax
 ```
+
+***直接使用 `output/${HOUMO_TARGET}/hmquant` 中的 HMONNX 模型推理，需要依赖CUDA_HOME环境变量***：
+
+```bash
+python3 demo.py --backend hmonnx --do-argmax
+```
+
+`--backend hmonnx` 会自动发现 `hmquant/encode`、`hmquant/prefill` 和 `hmquant/decode` 目录中的 `.onnx`；也可使用 `--encode_path`、`--prefill_path` 和 `--decode_path` 显式覆盖。
 
 如需显式传入模型路径，命令如下：
 
 ```bash
 python3 demo.py \
-  --encoder_path output/xh2/moss-transcribe-diarize-0.9b_encode.hmm \
+  --encode_path output/xh2/moss-transcribe-diarize-0.9b_encode.hmm \
   --prefill_path output/xh2/moss-transcribe-diarize-0.9b_prefill.hmm \
   --decode_path output/xh2/moss-transcribe-diarize-0.9b_decode.hmm \
   --processor_path MOSS-Transcribe-Diarize \
   --embedding_path output/xh2/hmquant/quant_embedding.pt \
   --lm_head_path output/xh2/hmquant/lm_head.pt \
-  --audio ../../../data/audio/audio.mp3
+  --audio ../../../data/audio/audio.mp3 \
+  --do-argmax
 ```
 
 ## 3 一键评估
@@ -165,13 +183,16 @@ test.sh 支持以下参数：
 Usage: test.sh [options]
   -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all.
                           Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build.
-  -size, --model_size     Model size. Default: 0.9b.
   -name, --model_name     Model name. Default: moss-transcribe-diarize.
+  -size, --model_size     Model size. Default: 0.9b.
+  --do-argmax             Use Argmax decoding in demo.py. Demo step only. Default: sampling.
+  --backend              Runtime backend passed to demo.py. Demo step only. Choices: hmm, hmonnx.
+                          If omitted, demo.py uses hmm.
   --skip_download         Skip model download steps.
   -h, --help              Show this help message.
 ```
 
-当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py`、`demo.py`。默认值分别是 `moss-transcribe-diarize` 和 `0.9b`。
+当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py`、`demo.py`。默认值分别是 `moss-transcribe-diarize` 和 `0.9b`。`--do-argmax` 和 `--backend` 仅在 demo 步骤透传给 `demo.py`。
 
 示例：
 
@@ -185,6 +206,12 @@ bash test.sh -s build -name moss-transcribe-diarize -size 0.9b
 # 仅运行 demo，会先下载预编译模型
 bash test.sh -s demo -name moss-transcribe-diarize -size 0.9b
 
+# 与历史 Demo 对齐时使用 Argmax
+bash test.sh -s demo --do-argmax -name moss-transcribe-diarize -size 0.9b
+
+# 使用 HMONNX 后端演示
+bash test.sh -s demo --backend hmonnx --skip_download -name moss-transcribe-diarize -size 0.9b
+
 # 完整流程（下载原始模型、量化、编译、演示）
 bash test.sh -s all -name moss-transcribe-diarize -size 0.9b
 
@@ -197,18 +224,45 @@ bash test.sh -s demo --skip_download -name moss-transcribe-diarize -size 0.9b
 ### 4.1 演示结果
 
 ```bash
-Initializing MOSS-Transcribe-Diarize Inference via Tcim...
-Loading encoder from: output/xh2/moss-transcribe-diarize-0.9b_encode.hmm
-encoder model loaded
-Loading prefill from: output/xh2/moss-transcribe-diarize-0.9b_prefill.hmm
-prefill model loaded
-Loading decode from: output/xh2/moss-transcribe-diarize-0.9b_decode.hmm
-decode model loaded
-============================================================
-Transcription Result:
-============================================================
-[0][S01]每一天都要快乐哦[2]
-============================================================
+python3 demo.py
+Device 0 -> Group 0, Chip 1
+[2026-09-22 07:31:41.772] [tid 20462] [warning] Using TCIM_BACKEND = Xh2HalBackend as default backend
+[2026-09-22 07:31:41.772] [tid 20462] [warning] Empty backend name, use Xh2HalBackend instead.
+[transformers] `MossTranscribeDiarizeProcessor` defines `feature_extractor_class = 'AutoFeatureExtractor'`, which is deprecated. Register the correct mapping in `AutoFeatureExtractor` instead.
+
+Q: /hmdd/imodelzoo/data/audio/audio.mp3
+A: [0.00][S01]每一天都要快乐哦。[2.04]
+Performance Summary: asr
+
+Timing
+Scope               Count  Total(ms)   Avg(ms)   Min(ms)   Max(ms)             Speed
+------------------  -----  ---------  --------  --------  --------  ----------------
+init                    1   7407.951  7407.951  7407.951  7407.951                 -
+encode                  1    134.308   134.308   134.308   134.308   134.31 ms/chunk
+  set_input             1      0.740     0.740     0.740     0.740                 -
+  get_output            1      0.349     0.349     0.349     0.349                 -
+  run                   1    131.679   131.679   131.679   131.679   131.68 ms/chunk
+prefill                 1    129.676   129.676   129.676   129.676   902.25 tokens/s
+  set_input             1      0.778     0.778     0.778     0.778                 -
+  get_output            1      0.122     0.122     0.122     0.122                 -
+  run                   1     83.837    83.837    83.837    83.837  1395.57 tokens/s
+decode                 21   1122.776    53.466    39.387    97.591    18.70 tokens/s
+  set_input            21     54.200     2.581     0.182    12.612                 -
+  get_output           21      5.127     0.244     0.078     2.414                 -
+  run                  21    248.618    11.839    11.006    18.880    84.47 tokens/s
+load.decode_model       1     71.150    71.150    71.150    71.150                 -
+load.encode_model       1   1211.007  1211.007  1211.007  1211.007                 -
+load.prefill_model      1    346.160   346.160   346.160   346.160                 -
+
+Overall Performance Metrics
+Input Tokens: 117
+Output Tokens: 22
+TTFT (Time To First Token): 491.998 ms
+E2E Latency (End-to-End): 1617.620 ms
+Audio Length: 2.43 s
+Overall RTF (Real-Time Factor): 0.67
+E2E TPS (Throughput): 12.98 tokens/s
+Inference RTF (Real-Time Factor): 0.19
 ```
 
 ## 5 免责声明

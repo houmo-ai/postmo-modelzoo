@@ -134,6 +134,15 @@ def test_backbone_mobilenetv2_perf(setup_logging) -> None:
     _perf_func("mobilenetv2", setup_logging)
 
 
+@pytest.mark.moss_transcribe_diarize
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.perf
+def test_asr_moss_transcribe_diarize_perf(setup_logging) -> None:
+    """test_asr_moss_transcribe_diarize_perf"""
+    _perf_func("moss-transcribe-diarize", setup_logging)
+
+
 @pytest.mark.ppocrv3_det
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
