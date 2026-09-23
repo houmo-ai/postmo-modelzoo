@@ -37,6 +37,10 @@ struct Qwen3TTSDecoderState {
   tcim::Tensor latent_buffer;
   tcim::Tensor conv_history;
   std::vector<tcim::Tensor> kv_cache;
+  tcim::Tensor pre_conv_out_buf;
+  tcim::Tensor latent_out_buf;
+  tcim::Tensor conv_out_buf;
+  bool has_pingpong_out = false;
   int32_t kv_valid_length = 0;
   size_t skip_samples = 0;
   std::vector<float> latent_audio;
@@ -63,6 +67,8 @@ class Qwen3TTSStatefulDecoder {
  private:
   void SetScalar(const std::string& name, const void* value, size_t size);
   tcim::Tensor CreateZeroDeviceInput(size_t input_index);
+  void BindPingPong(const std::string& in_name, const std::string& out_name,
+                    const tcim::Tensor& ping, tcim::Tensor* pong);
 
   tcim::Module::WeightManager weight_manager_;
   std::shared_ptr<tcim::Module> module_;

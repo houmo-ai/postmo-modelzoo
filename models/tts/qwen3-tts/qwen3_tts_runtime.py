@@ -61,14 +61,10 @@ def get_default_hf_model_dir(
     return os.path.join(model_folder, model_dir)
 
 
-def pad_or_trim_mels(
-    mels: torch.Tensor, target_frames: int, target_dim: int
-) -> torch.Tensor:
+def pad_or_trim_mels(mels: torch.Tensor, target_frames: int, target_dim: int) -> torch.Tensor:
     """Pad/trim speaker mels to static speaker encoder input shape."""
     if mels.shape[-1] != target_dim:
-        raise ValueError(
-            f"speaker mels dim mismatch: expected {target_dim}, got {mels.shape[-1]}"
-        )
+        raise ValueError(f"speaker mels dim mismatch: expected {target_dim}, got {mels.shape[-1]}")
     out = torch.zeros((mels.shape[0], target_frames, target_dim), dtype=torch.float32)
     valid_frames = min(int(mels.shape[1]), target_frames)
     if valid_frames > 0:
@@ -182,9 +178,7 @@ class Qwen3TTSCodePredictorInference:
         self.prefill_input_names = get_module_input_names(self.prefill_model)
         self.prefill_output_names = get_module_output_names(self.prefill_model)
 
-        dummy_tensor_names = [
-            name for name in self.prefill_input_names if "model_layers" in name
-        ]
+        dummy_tensor_names = [name for name in self.prefill_input_names if "model_layers" in name]
 
         decode_option = tcim.runtime.Option(weight_manager)
         decode_option.set_dummy_tensors(dummy_tensor_names)
@@ -196,12 +190,8 @@ class Qwen3TTSCodePredictorInference:
             cache = self.prefill_model.get_dev_input(input_name)
             self.decode_model.set_input(input_name, cache)
 
-        self.prefill_length = self.prefill_model.get_input_info(
-            self.prefill_input_names[0]
-        ).shape[1]
-        self.embedding_dim = self.prefill_model.get_input_info(
-            self.prefill_input_names[0]
-        ).shape[2]
+        self.prefill_length = self.prefill_model.get_input_info(self.prefill_input_names[0]).shape[1]
+        self.embedding_dim = self.prefill_model.get_input_info(self.prefill_input_names[0]).shape[2]
 
         current_length_input = np.array([1]).astype("int32")
         self.decode_model.set_input(self.decode_input_names[2], current_length_input)
@@ -211,9 +201,7 @@ class Qwen3TTSCodePredictorInference:
         num_embeddings, embedding_dim = embedding_state_dict["0.weight"].shape
         token_embedding_list = []
         for _ in range(len(embedding_state_dict)):
-            token_embedding_list.append(
-                nn.Embedding(num_embeddings=num_embeddings, embedding_dim=embedding_dim)
-            )
+            token_embedding_list.append(nn.Embedding(num_embeddings=num_embeddings, embedding_dim=embedding_dim))
         self.token_embedding = nn.ModuleList(token_embedding_list)
         self.token_embedding.load_state_dict(embedding_state_dict)
         self.token_embedding.to(torch.float16)
@@ -224,12 +212,8 @@ class Qwen3TTSCodePredictorInference:
         """Clear KV cache inputs."""
         for index in range(start_index, len(self.prefill_input_names)):
             if index not in self._zero_cache_inputs:
-                input_info = self.prefill_model.get_input_info(
-                    self.prefill_input_names[index]
-                )
-                self._zero_cache_inputs[index] = np.zeros(
-                    input_info.shape, dtype=input_info.dtype
-                )
+                input_info = self.prefill_model.get_input_info(self.prefill_input_names[index])
+                self._zero_cache_inputs[index] = np.zeros(input_info.shape, dtype=input_info.dtype)
             self.prefill_model.set_input(
                 self.prefill_input_names[index],
                 self._zero_cache_inputs[index],
@@ -253,11 +237,7 @@ class Qwen3TTSCodePredictorInference:
         self.prefill_model.sync()
 
         if fetch_output:
-            return (
-                self.prefill_model.get_dev_output(self.prefill_output_names[0])
-                .to_host()
-                .numpy()
-            )
+            return self.prefill_model.get_dev_output(self.prefill_output_names[0]).to_host().numpy()
         return None
 
     def decode(
@@ -274,11 +254,7 @@ class Qwen3TTSCodePredictorInference:
         self.decode_model.run()
         self.decode_model.sync()
 
-        return (
-            self.decode_model.get_dev_output(self.decode_output_names[0])
-            .to_host()
-            .numpy()
-        )
+        return self.decode_model.get_dev_output(self.decode_output_names[0]).to_host().numpy()
 
 
 class Qwen3TTSTalkerInference:
@@ -301,9 +277,7 @@ class Qwen3TTSTalkerInference:
         self.prefill_input_names = get_module_input_names(self.prefill_model)
         self.prefill_output_names = get_module_output_names(self.prefill_model)
 
-        dummy_tensor_names = [
-            name for name in self.prefill_input_names if "model_layers" in name
-        ]
+        dummy_tensor_names = [name for name in self.prefill_input_names if "model_layers" in name]
 
         decode_option = tcim.runtime.Option(weight_manager)
         decode_option.set_dummy_tensors(dummy_tensor_names)
@@ -315,15 +289,9 @@ class Qwen3TTSTalkerInference:
             cache = self.prefill_model.get_dev_input(input_name)
             self.decode_model.set_input(input_name, cache)
 
-        self.prefill_length = self.prefill_model.get_input_info(
-            self.prefill_input_names[0]
-        ).shape[1]
-        self.embedding_dim = self.prefill_model.get_input_info(
-            self.prefill_input_names[0]
-        ).shape[2]
-        self.context_max_length = self.decode_model.get_input_info(
-            self.decode_input_names[3]
-        ).shape[2]
+        self.prefill_length = self.prefill_model.get_input_info(self.prefill_input_names[0]).shape[1]
+        self.embedding_dim = self.prefill_model.get_input_info(self.prefill_input_names[0]).shape[2]
+        self.context_max_length = self.decode_model.get_input_info(self.decode_input_names[3]).shape[2]
 
         current_length_input = np.array([1]).astype("int32")
         self.decode_model.set_input(self.decode_input_names[2], current_length_input)
@@ -350,12 +318,8 @@ class Qwen3TTSTalkerInference:
         """Clear KV cache inputs."""
         for index in range(start_index, len(self.prefill_input_names)):
             if index not in self._zero_cache_inputs:
-                input_info = self.prefill_model.get_input_info(
-                    self.prefill_input_names[index]
-                )
-                self._zero_cache_inputs[index] = np.zeros(
-                    input_info.shape, dtype=input_info.dtype
-                )
+                input_info = self.prefill_model.get_input_info(self.prefill_input_names[index])
+                self._zero_cache_inputs[index] = np.zeros(input_info.shape, dtype=input_info.dtype)
             self.prefill_model.set_input(
                 self.prefill_input_names[index],
                 self._zero_cache_inputs[index],
@@ -377,16 +341,8 @@ class Qwen3TTSTalkerInference:
         self.prefill_model.sync()
 
         if fetch_output:
-            logits = (
-                self.prefill_model.get_dev_output(self.prefill_output_names[0])
-                .to_host()
-                .numpy()
-            )
-            past_hidden = (
-                self.prefill_model.get_dev_output(self.prefill_output_names[1])
-                .to_host()
-                .numpy()
-            )
+            logits = self.prefill_model.get_dev_output(self.prefill_output_names[0]).to_host().numpy()
+            past_hidden = self.prefill_model.get_dev_output(self.prefill_output_names[1]).to_host().numpy()
             return logits, past_hidden
         return None, None
 
@@ -402,16 +358,8 @@ class Qwen3TTSTalkerInference:
         self.decode_model.run()
         self.decode_model.sync()
 
-        logits = (
-            self.decode_model.get_dev_output(self.decode_output_names[0])
-            .to_host()
-            .numpy()
-        )
-        past_hidden = (
-            self.decode_model.get_dev_output(self.decode_output_names[1])
-            .to_host()
-            .numpy()
-        )
+        logits = self.decode_model.get_dev_output(self.decode_output_names[0]).to_host().numpy()
+        past_hidden = self.decode_model.get_dev_output(self.decode_output_names[1]).to_host().numpy()
         return logits, past_hidden
 
 
@@ -470,9 +418,7 @@ class Qwen3TTSSpeechTokenizerInference(nn.Module):
         elif isinstance(encoded, list):
             audio_codes_list = [item["audio_codes"] for item in encoded]
         else:
-            raise TypeError(
-                "`encoded` must be a dict or a list of dicts with `audio_codes`."
-            )
+            raise TypeError("`encoded` must be a dict or a list of dicts with `audio_codes`.")
 
         wavs = []
         for codes in audio_codes_list:
@@ -492,18 +438,12 @@ class Qwen3TTSSpeechTokenizerInference(nn.Module):
 
         return wavs, 24000
 
-    def chunked_decode(
-        self, codes: Tensor, chunk_size: int = 300, left_context_size: int = 25
-    ) -> Tensor:
+    def chunked_decode(self, codes: Tensor, chunk_size: int = 300, left_context_size: int = 25) -> Tensor:
         """Decode long audio by overlapping chunks."""
         wavs = []
         start_index = 0
         while start_index < codes.shape[-1]:
-            context_size = (
-                left_context_size
-                if start_index - left_context_size > 0
-                else start_index
-            )
+            context_size = left_context_size if start_index - left_context_size > 0 else start_index
             max_chunk_tokens = self.net_input_seq_len - context_size
             if max_chunk_tokens <= 0:
                 raise ValueError(
@@ -533,6 +473,9 @@ class StatefulDecoderState:
     kv_valid_len: int = 0
     skip_samples: int = 0
     latent_audio: Optional[np.ndarray] = None
+    pre_conv_out_buf: Any = None
+    latent_out_buf: Any = None
+    conv_out_buf: Any = None
 
 
 @dataclass
@@ -607,6 +550,12 @@ class Qwen3TTSStatefulDecoderInference:
         self._is_last_buf = np.empty((1,), dtype=np.float16)
         self._kv_valid_len_buf = np.empty((1,), dtype=np.int32)
         self._valid_frames_buf = np.empty((1,), dtype=np.int32)
+        self._pre_conv_in_name = self.input_names[1]
+        self._pre_conv_out_name = self.output_names[2]
+        self._latent_in_name = self.input_names[2]
+        self._latent_out_name = self.output_names[3]
+        self._conv_in_name = self.input_names[3]
+        self._conv_out_name = self.output_names[4]
 
         logger.info(f"StatefulDecoder loaded: chunk_size={self.net_chunk_size}")
 
@@ -632,15 +581,11 @@ class Qwen3TTSStatefulDecoderInference:
 
         state_input_index = 1
         self.model.set_input(self.input_names[state_input_index], pre_conv_history)
-        pre_conv_history_dev = self.model.get_dev_input(
-            self.input_names[state_input_index]
-        )
+        pre_conv_history_dev = self.model.get_dev_input(self.input_names[state_input_index])
         state_input_index += 1
 
         self.model.set_input(self.input_names[state_input_index], latent_buffer)
-        latent_buffer_dev = self.model.get_dev_input(
-            self.input_names[state_input_index]
-        )
+        latent_buffer_dev = self.model.get_dev_input(self.input_names[state_input_index])
         state_input_index += 1
 
         self.model.set_input(self.input_names[state_input_index], conv_history)
@@ -670,6 +615,11 @@ class Qwen3TTSStatefulDecoderInference:
         else:
             self.model.set_dev_input(input_name, value)
 
+    def _bind_pingpong(self, in_name: str, out_name: str, ping: Any, pong: Any) -> None:
+        self.model.set_dev_input(in_name, ping)
+        if pong is not None:
+            self.model.set_dev_output(out_name, pong)
+
     def decode(
         self,
         audio_codes: np.ndarray,
@@ -692,13 +642,9 @@ class Qwen3TTSStatefulDecoderInference:
             return np.array([], dtype=np.float32), state
 
         if n_frames > self.chunk_size:
-            raise ValueError(
-                f"expected at most {self.chunk_size} codec frames, got {n_frames}"
-            )
+            raise ValueError(f"expected at most {self.chunk_size} codec frames, got {n_frames}")
         if not is_final and n_frames < self.chunk_size:
-            raise ValueError(
-                f"non-final chunks must contain exactly {self.chunk_size} codec frames, got {n_frames}"
-            )
+            raise ValueError(f"non-final chunks must contain exactly {self.chunk_size} codec frames, got {n_frames}")
 
         valid_frames = n_frames
         if n_frames < self.chunk_size:
@@ -713,11 +659,26 @@ class Qwen3TTSStatefulDecoderInference:
         idx = 0
         self.model.set_input(self.input_names[idx], audio_codes_input)
         idx += 1
-        self._set_state_input(self.input_names[idx], state.pre_conv_history)
+        self._bind_pingpong(
+            self._pre_conv_in_name,
+            self._pre_conv_out_name,
+            state.pre_conv_history,
+            state.pre_conv_out_buf,
+        )
         idx += 1
-        self._set_state_input(self.input_names[idx], state.latent_buffer)
+        self._bind_pingpong(
+            self._latent_in_name,
+            self._latent_out_name,
+            state.latent_buffer,
+            state.latent_out_buf,
+        )
         idx += 1
-        self._set_state_input(self.input_names[idx], state.conv_history)
+        self._bind_pingpong(
+            self._conv_in_name,
+            self._conv_out_name,
+            state.conv_history,
+            state.conv_out_buf,
+        )
         idx += 1
         self.model.set_input(self.input_names[idx], self._is_last_buf)
         idx += 1
@@ -733,33 +694,25 @@ class Qwen3TTSStatefulDecoderInference:
         self.model.sync()
 
         final_wav = self.model.get_dev_output(self.output_names[0]).to_host().numpy()
-        valid_samples = int(
-            self.model.get_dev_output(self.output_names[1])
-            .to_host()
-            .numpy()
-            .reshape(-1)[0]
-        )
+        valid_samples = int(self.model.get_dev_output(self.output_names[1]).to_host().numpy().reshape(-1)[0])
 
         new_state = StatefulDecoderState(
-            pre_conv_history=self.model.get_dev_output(self.output_names[2]),
-            latent_buffer=self.model.get_dev_output(self.output_names[3]),
-            conv_history=self.model.get_dev_output(self.output_names[4]),
+            pre_conv_history=self.model.get_dev_output(self._pre_conv_out_name),
+            latent_buffer=self.model.get_dev_output(self._latent_out_name),
+            conv_history=self.model.get_dev_output(self._conv_out_name),
             kv_cache=[],
             kv_valid_len=min(self.KV_CACHE_WINDOW, state.kv_valid_len + valid_frames),
             skip_samples=0,
             latent_audio=None,
+            pre_conv_out_buf=state.pre_conv_history,
+            latent_out_buf=state.latent_buffer,
+            conv_out_buf=state.conv_history,
         )
         key_start = 5
         for i in range(self.NUM_LAYERS):
-            new_state.kv_cache.append(
-                self.model.get_dev_output(self.output_names[key_start + i])
-            )
+            new_state.kv_cache.append(self.model.get_dev_output(self.output_names[key_start + i]))
         for i in range(self.NUM_LAYERS):
-            new_state.kv_cache.append(
-                self.model.get_dev_output(
-                    self.output_names[key_start + self.NUM_LAYERS + i]
-                )
-            )
+            new_state.kv_cache.append(self.model.get_dev_output(self.output_names[key_start + self.NUM_LAYERS + i]))
 
         initial_skip = 0
         if state.kv_valid_len == 0:
@@ -768,11 +721,7 @@ class Qwen3TTSStatefulDecoderInference:
         audio_end = audio_start + valid_samples
 
         if is_final:
-            audio = (
-                final_wav[0, audio_start:audio_end]
-                if valid_samples > 0
-                else np.array([], dtype=np.float32)
-            )
+            audio = final_wav[0, audio_start:audio_end] if valid_samples > 0 else np.array([], dtype=np.float32)
             new_state.latent_audio = None
         elif valid_samples > 0:
             audio = final_wav[0, audio_start:audio_end]
@@ -788,9 +737,7 @@ class Qwen3TTSStatefulDecoderInference:
             else:
                 audio = audio[skip_counter:]
                 skip_counter = 0
-        new_state.skip_samples = (
-            4 * self.SAMPLES_PER_FRAME if is_final else skip_counter
-        )
+        new_state.skip_samples = 4 * self.SAMPLES_PER_FRAME if is_final else skip_counter
 
         return audio.astype(np.float32), new_state
 

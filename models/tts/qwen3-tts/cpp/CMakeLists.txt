@@ -10,6 +10,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 if(MSVC)
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
   add_compile_options(/utf-8 /wd4996)
 else()
   add_compile_options(-Wno-deprecated-declarations)

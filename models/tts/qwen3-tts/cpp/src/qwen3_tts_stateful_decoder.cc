@@ -113,6 +113,15 @@ void Qwen3TTSStatefulDecoder::SetScalar(
   CHECK_TCIM_RET_STATUS(module_->SetInput(name, tensor));
 }
 
+void Qwen3TTSStatefulDecoder::BindPingPong(
+    const std::string& in_name, const std::string& out_name,
+    const tcim::Tensor& ping, tcim::Tensor* pong) {
+  CHECK_TCIM_RET_STATUS(module_->SetDevInput(in_name, ping));
+  if (pong != nullptr) {
+    CHECK_TCIM_RET_STATUS(module_->SetDevOutput(out_name, *pong));
+  }
+}
+
 Qwen3TTSDecoderOutput Qwen3TTSStatefulDecoder::Decode(
     const std::vector<Qwen3TTSCodecFrame>& frames,
     Qwen3TTSDecoderState state, bool is_final) {
@@ -131,12 +140,18 @@ Qwen3TTSDecoderOutput Qwen3TTSStatefulDecoder::Decode(
   CHECK_TCIM_RET_STATUS(codes_tensor.Buffer().CopyFromHost(
       codes.data(), codes_tensor.MemSize()));
   CHECK_TCIM_RET_STATUS(module_->SetInput(input_names_[0], codes_tensor));
-  CHECK_TCIM_RET_STATUS(module_->SetDevInput(input_names_[1],
-                                             state.pre_conv_history));
-  CHECK_TCIM_RET_STATUS(
-      module_->SetDevInput(input_names_[2], state.latent_buffer));
-  CHECK_TCIM_RET_STATUS(
-      module_->SetDevInput(input_names_[3], state.conv_history));
+  tcim::Tensor* pre_conv_pong =
+      state.has_pingpong_out ? &state.pre_conv_out_buf : nullptr;
+  tcim::Tensor* latent_pong =
+      state.has_pingpong_out ? &state.latent_out_buf : nullptr;
+  tcim::Tensor* conv_pong =
+      state.has_pingpong_out ? &state.conv_out_buf : nullptr;
+  BindPingPong(input_names_[1], output_names_[2], state.pre_conv_history,
+               pre_conv_pong);
+  BindPingPong(input_names_[2], output_names_[3], state.latent_buffer,
+               latent_pong);
+  BindPingPong(input_names_[3], output_names_[4], state.conv_history,
+               conv_pong);
   const float16 final_value(is_final ? 1.0f : 0.0f);
   const int32_t valid_frames = static_cast<int32_t>(frames.size());
   SetScalar(input_names_[4], &final_value, sizeof(final_value));
@@ -161,16 +176,23 @@ Qwen3TTSDecoderOutput Qwen3TTSStatefulDecoder::Decode(
   output.state.pre_conv_history = module_->GetDevOutput(output_names_[2]);
   output.state.latent_buffer = module_->GetDevOutput(output_names_[3]);
   output.state.conv_history = module_->GetDevOutput(output_names_[4]);
+  output.state.pre_conv_out_buf = std::move(state.pre_conv_history);
+  output.state.latent_out_buf = std::move(state.latent_buffer);
+  output.state.conv_out_buf = std::move(state.conv_history);
+  output.state.has_pingpong_out = true;
   for (size_t index = 5; index < output_names_.size(); ++index) {
     output.state.kv_cache.push_back(module_->GetDevOutput(output_names_[index]));
   }
-  output.state.kv_valid_length = std::min<int32_t>(
-      72, state.kv_valid_length + valid_frames);
+  output.state.kv_valid_length = (std::min)(
+      int32_t{72},
+      static_cast<int32_t>(state.kv_valid_length + valid_frames));
 
   const size_t initial_skip =
       state.kv_valid_length == 0 ? 4 * kSamplesPerFrame : 0;
-  const size_t start = std::min(initial_skip, wav_size);
-  const size_t end = std::min(start + std::max(valid_samples, 0), wav_size);
+  const size_t start = (std::min)(initial_skip, wav_size);
+  const size_t end =
+      (std::min)(start + static_cast<size_t>((std::max)(valid_samples, 0)),
+                 wav_size);
   output.audio.reserve(end - start);
   for (size_t index = start; index < end; ++index) {
     output.audio.push_back(static_cast<float>(wav[index]));
@@ -182,7 +204,7 @@ Qwen3TTSDecoderOutput Qwen3TTSStatefulDecoder::Decode(
     }
   }
   if (state.skip_samples > 0) {
-    const size_t skip = std::min(state.skip_samples, output.audio.size());
+    const size_t skip = (std::min)(state.skip_samples, output.audio.size());
     output.audio.erase(output.audio.begin(),
                        output.audio.begin() + static_cast<std::ptrdiff_t>(skip));
     output.state.skip_samples = state.skip_samples - skip;

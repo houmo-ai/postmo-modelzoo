@@ -70,7 +70,7 @@ Qwen3TTSTalkerOutput Qwen3TTSTalker::Prefill(
   for (size_t chunk_index = 0; chunk_index < chunk_count; ++chunk_index) {
     const size_t start = chunk_index * chunk_length;
     const size_t valid_tokens =
-        std::min(chunk_length, prompt.sequence_length - start);
+        (std::min)(chunk_length, prompt.sequence_length - start);
     Qwen3TTSHiddenSequence chunk;
     chunk.sequence_length = chunk_length;
     chunk.hidden_dim = hidden_dim();
