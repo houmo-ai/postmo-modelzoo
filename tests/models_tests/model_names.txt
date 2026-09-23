@@ -54,6 +54,7 @@ sensevoice
 siglip2
 vit
 wan2dot2
+wemm_embedding
 wenet
 whisper
 yolo11m

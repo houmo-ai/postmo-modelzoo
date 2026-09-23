@@ -724,6 +724,19 @@ def test_media_gen_wan2dot2_compile(setup_logging) -> None:
     _compile_func("wan2.2", setup_logging)
 
 
+@pytest.mark.wemm_embedding
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_embedding_wemm_embedding_compile",
+    depends_on=["test_quant_models.py::test_embedding_wemm_embedding_quant"],
+)
+def test_embedding_wemm_embedding_compile(setup_logging) -> None:
+    """test_embedding_wemm_embedding_compile"""
+    _compile_func("wemm-embedding", setup_logging)
+
+
 @pytest.mark.wenet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

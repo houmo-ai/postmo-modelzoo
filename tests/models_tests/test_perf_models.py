@@ -296,6 +296,15 @@ def test_backbone_vit_perf(setup_logging) -> None:
     _perf_func("vit", setup_logging)
 
 
+@pytest.mark.wemm_embedding
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.perf
+def test_embedding_wemm_embedding_perf(setup_logging) -> None:
+    """test_embedding_wemm_embedding_perf"""
+    _perf_func("wemm-embedding", setup_logging)
+
+
 @pytest.mark.wenet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

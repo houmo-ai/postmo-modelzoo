@@ -40,6 +40,7 @@ from tests.models_tests.model_workflow.flow_contracts import (
     ModelFlow,
 )
 from tests.models_tests.model_workflow.model_config_repository import (
+    ModelConfig,
     ModelConfigRepository,
 )
 from tests.models_tests.model_workflow.perf_metric_validation import (
@@ -53,6 +54,22 @@ from ._flow_contract_support import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def test_nested_demo_values_contribute_artifact_references() -> None:
+    assert ModelConfig._section_artifact_refs(
+        {
+            "visual_paths": [
+                [
+                    "cached_results/hmm_xh2/visual_96.hmm",
+                    "cached_models/raw_xh2/visual_config.json",
+                ]
+            ]
+        }
+    ) == {
+        ("cached_results", "hmm_xh2"),
+        ("cached_models", "raw_xh2"),
+    }
 
 
 def test_all_model_configs_load() -> None:

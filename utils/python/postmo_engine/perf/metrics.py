@@ -173,15 +173,20 @@ def _derive_asr_metrics(
         and stats.count > 0
     ]
     # Keep the shipped infer numerator authoritative, even in mixed reports.
-    infer_ms = sum(infer_times) if infer_times else sum(
-        stats.total_ms
-        for path, stats in report.scopes.items()
-        if path in {
-            f"{root}.{stage}.run"
-            for stage in ("encode", "prefill", "decode", "forced_aligner_prefill")
-        }
-        and stats.count is not None
-        and stats.count > 0
+    infer_ms = (
+        sum(infer_times)
+        if infer_times
+        else sum(
+            stats.total_ms
+            for path, stats in report.scopes.items()
+            if path
+            in {
+                f"{root}.{stage}.run"
+                for stage in ("encode", "prefill", "decode", "forced_aligner_prefill")
+            }
+            and stats.count is not None
+            and stats.count > 0
+        )
     )
     if infer_ms > 0:
         values["inference_rtf"] = infer_ms / audio_length_ms
@@ -189,13 +194,12 @@ def _derive_asr_metrics(
 
 def derive_metrics(report: PerfReport) -> dict[str, dict[str, float]]:
     roots = {
-        path.split(".", 1)[0]
-        for path in report.scopes.keys() | report.metrics.keys()
+        path.split(".", 1)[0] for path in report.scopes.keys() | report.metrics.keys()
     }
     derived: dict[str, dict[str, float]] = {}
 
     for root in roots:
-        if root not in {"llm", "llm_mtp", "asr", "tts", "lalm"}:
+        if root not in {"llm", "llm_mtp", "asr", "tts", "lalm", "embedding"}:
             continue
         metrics = _root_metrics(report, root)
         values = _base_metrics(report, root, metrics)
@@ -266,6 +270,9 @@ def derive_speeds(report: PerfReport) -> dict[str, tuple[float, str]]:
             unit = _TOKENS_PER_SECOND
         elif root == "asr" and stage == "decode":
             amount = _positive_number(metrics.get("decode_tokens"))
+            unit = _TOKENS_PER_SECOND
+        elif root == "embedding" and stage == "prefill" and is_infer:
+            amount = _positive_number(metrics.get("input_tokens"))
             unit = _TOKENS_PER_SECOND
 
         if amount is not None and unit is not None:

@@ -164,6 +164,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | gte                     | embedding    | xh2    | ❌️   | ❌️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-embedding         | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-vl-embedding      | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| wemm-embedding          | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | siglip2                 | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | yolov8m-pose            | estimation   | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | funaudiochat            | lalm         | xh2    | ❌️   | ❌️    | ✅️  | ✅️   | ❌️  | ✅️      |

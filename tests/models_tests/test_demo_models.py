@@ -539,6 +539,15 @@ def test_media_gen_wan2dot2_demo(setup_logging) -> None:
     _demo_func("wan2.2", setup_logging)
 
 
+@pytest.mark.wemm_embedding
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.demo
+def test_embedding_wemm_embedding_demo(setup_logging) -> None:
+    """test_embedding_wemm_embedding_demo"""
+    _demo_func("wemm-embedding", setup_logging)
+
+
 @pytest.mark.wenet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

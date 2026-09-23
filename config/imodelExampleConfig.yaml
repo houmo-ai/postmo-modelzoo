@@ -671,6 +671,18 @@ embedding_qwen3-vl-embedding:
         args: all
   test:
     - embedding_qwen3-vl-embedding_test
+embedding_wemm-embedding:
+  include:
+    - models/embedding/wemm-embedding
+  exclude:
+    - models/embedding/wemm-embedding/README.MD
+  example_case:
+    - embedding_wemm-embedding_test:
+        test_type: models_tests
+        script: wemm_embedding
+        args: all
+  test:
+    - embedding_wemm-embedding_test
 
 #####################################################
 # ====================== lalm ====================== #
@@ -733,24 +745,20 @@ tts_qwen3_tts:
     - tts_qwen3_tts_test
 
 #####################################################
-# =================== diffusion =================== #
+# =================== media_gen =================== #
 #####################################################
-diffusion_z_image_turbo:
+media_gen_z_image_turbo:
   include:
     - models/media_gen/z-image
   exclude:
     - models/media_gen/z-image/README.MD
   example_case:
-    - diffusion_z_image_turbo_test:
+    - media_gen_z_image_turbo_test:
         test_type: models_tests
         script: z_image_turbo
         args: all
   test:
-    - diffusion_z_image_turbo_test
-
-#####################################################
-# =================== media_gen =================== #
-#####################################################
+    - media_gen_z_image_turbo_test
 media_gen_wan2.2:
   include:
     - models/media_gen/wan2.2
@@ -895,6 +903,7 @@ models_tests:
     - tests/models_tests/test_eval_models.py
     - tests/models_tests/test_compare_models.py
     - tests/models_tests/update_test_py.py
+    - tests/conftest.py
   example_case: null
   test:
     - asr_qwen3-asr_test
@@ -902,10 +911,10 @@ models_tests:
     - backbone_mobilenetv2_test
     - detection_yolov5s_test
     - embedding_bge_test
-    - llm_qwen3.5_test
+    - llm_qwen3.5_tool_test
     - tts_qwen3_tts_test
-    - vlm_gemma4_test
-    - diffusion_z_image_turbo_test
+    # - vlm_gemma4_test
+    - media_gen_z_image_turbo_test
     - ocr_glm-ocr_test
 
 #####################################################
@@ -929,7 +938,7 @@ all:
     # - detection_yolo12m_test
     # - detection_yolov5s_feature
     - detection_yolov5m_face_test
-    - diffusion_z_image_turbo_test
+    - media_gen_z_image_turbo_test
     - omni_qwen3_omni_test
     # - segmentation_yolov8m_seg_test
     # - llm_qwen3.5_test

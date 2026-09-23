@@ -1,0 +1,35 @@
+default_model_name: "wemm-embedding"
+default_model_size: "9b"
+
+model_configs:
+  wemm-embedding:
+    "9b":
+      modelscope_repo: ["tencent-community/WeMM-Embedding-9B"]
+      model_name: "wemm-embedding"
+      model_size: "9b"
+      quant_type: "w4a8"
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      prefill_length: 256
+      context_length: "256k"
+    "4b":
+      modelscope_repo: ["tencent-community/WeMM-Embedding-4B"]
+      model_name: "wemm-embedding"
+      model_size: "4b"
+      quant_type: "w4a8"
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      prefill_length: 256
+      context_length: "256k"
+    "2b":
+      modelscope_repo: ["tencent-community/WeMM-Embedding-2B"]
+      model_name: "wemm-embedding"
+      model_size: "2b"
+      quant_type: "w4a8"
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      prefill_length: 256
+      context_length: "256k"

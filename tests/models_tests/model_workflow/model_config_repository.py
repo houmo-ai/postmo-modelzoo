@@ -182,10 +182,20 @@ class ModelConfig:
             for values in columns.values()
             if isinstance(values, list)
             for value in values
-            if isinstance(value, str)
-            for reference in (cache_case_reference(value),)
+            for nested_value in ModelConfig._nested_values(value)
+            if isinstance(nested_value, str)
+            for reference in (cache_case_reference(nested_value),)
             if reference is not None
         }
+
+    @staticmethod
+    def _nested_values(value: Any) -> Iterable[Any]:
+        """Yield scalar values recursively from JSON list or tuple values."""
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                yield from ModelConfig._nested_values(item)
+            return
+        yield value
 
     def validation_threshold(self, backend: str, kind: str) -> ResolvedValue:
         """Resolve a validation threshold and record its source."""

@@ -1,0 +1,11 @@
+--extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+
+torch==2.8.0
+torchvision==0.23.0
+transformers==5.5.0
+tokenizers==0.22.2
+torchao==0.17.0
+qwen-vl-utils[decord]==0.0.14
+accelerate>=1.1.0
+loguru
+modelscope

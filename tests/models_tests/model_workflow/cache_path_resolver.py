@@ -67,13 +67,33 @@ def resolve_cached_path(
     model_cache_dir: Path,
     result_cache_dir: Path,
 ) -> Any:
-    """Resolve cache placeholders in one configuration value.
+    """Resolve cache placeholders recursively in one configuration value.
 
     Placeholders are matched as whole path segments only, so a segment that
     merely *contains* the placeholder (e.g. ``old_cached_models``) is left
     untouched. Both bare placeholders (``cached_models``) and placeholders
-    followed by a sub-path (``cached_models/CoPaw-9B``) are resolved.
+    followed by a sub-path (``cached_models/CoPaw-9B``) are resolved. Lists
+    and tuples retain their container type while nested path values are
+    resolved individually.
     """
+    if isinstance(value, list):
+        return [
+            resolve_cached_path(
+                item,
+                model_cache_dir=model_cache_dir,
+                result_cache_dir=result_cache_dir,
+            )
+            for item in value
+        ]
+    if isinstance(value, tuple):
+        return tuple(
+            resolve_cached_path(
+                item,
+                model_cache_dir=model_cache_dir,
+                result_cache_dir=result_cache_dir,
+            )
+            for item in value
+        )
     if not isinstance(value, str):
         return value
     # Normalize separators so segment splitting is consistent on all platforms;

@@ -41,19 +41,26 @@ os.environ["LD_LIBRARY_PATH"] = f"{ori_ld}:{append_ld}" if ori_ld else append_ld
 # Append to PYTHONPATH
 ori_pythonpath = os.getenv("PYTHONPATH", "")
 append_pythonpath = f"{script_dir}/hmodel/xh2"
-os.environ["PYTHONPATH"] = f"{ori_pythonpath}:{append_pythonpath}" if ori_pythonpath else append_pythonpath
+os.environ["PYTHONPATH"] = (
+    f"{ori_pythonpath}:{append_pythonpath}" if ori_pythonpath else append_pythonpath
+)
 
 # Set up dataset path
 os.environ["HOUMO_DATASETS_PATH"] = f"{script_dir}/../data/datasets/"
-if os.getenv("HOUMO_EXAMPLES_PATH", None) is None or not os.getenv("HOUMO_EXAMPLES_PATH"):
+if os.getenv("HOUMO_EXAMPLES_PATH", None) is None or not os.getenv(
+    "HOUMO_EXAMPLES_PATH"
+):
     os.environ["HOUMO_EXAMPLES_PATH"] = os.path.abspath(f"{script_dir}/../")
 
-os.environ["HOUMO_VERSION"] = "1.5.0"
+os.environ["HOUMO_VERSION"] = "1.6.0"
 
 
 def pytest_ignore_collect(collection_path, config):
     """Skip implicit unit-test recursion while allowing explicit selection."""
-    if collection_path != unit_tests_dir and unit_tests_dir not in collection_path.parents:
+    if (
+        collection_path != unit_tests_dir
+        and unit_tests_dir not in collection_path.parents
+    ):
         return None
     if _unit_tests_requested(config):
         return None
@@ -127,7 +134,9 @@ def setup_logging(request):
     logger = logging.getLogger()
     logger.setLevel(logging.INFO)
     file_handler = logging.FileHandler(log_file)
-    formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    formatter = logging.Formatter(
+        "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    )
     file_handler.setFormatter(formatter)
 
     # Clear existing handlers and add the new one

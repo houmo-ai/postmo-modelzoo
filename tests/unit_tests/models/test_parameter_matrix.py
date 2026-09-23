@@ -94,6 +94,10 @@ def test_shared_case_path_resolution_replaces_both_cache_roots(
         {
             "model_dir": "cached_models/raw/model",
             "output_dir": "cached_results/hmm_xh2",
+            "visual_paths": [
+                "cached_results/hmm_xh2/visual_96.hmm",
+                "cached_models/raw/visual_config.json",
+            ],
             "batch": 2,
         },
     )
@@ -102,6 +106,10 @@ def test_shared_case_path_resolution_replaces_both_cache_roots(
     assert resolved.values == {
         "model_dir": str(tmp_path / "models" / "raw" / "model"),
         "output_dir": str(tmp_path / "results" / "hmm_xh2"),
+        "visual_paths": [
+            str(tmp_path / "results" / "hmm_xh2" / "visual_96.hmm"),
+            str(tmp_path / "models" / "raw" / "visual_config.json"),
+        ],
         "batch": 2,
     }
 

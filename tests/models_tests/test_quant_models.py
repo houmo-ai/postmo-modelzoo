@@ -685,6 +685,19 @@ def test_media_gen_wan2dot2_quant(setup_logging) -> None:
     _quant_func("wan2.2", setup_logging)
 
 
+@pytest.mark.wemm_embedding
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.quant
+@pytest.mark.dependency(
+    name="test_quant_models.py::test_embedding_wemm_embedding_quant",
+    depends_on=["test_get_models.py::test_embedding_wemm_embedding_get_model"],
+)
+def test_embedding_wemm_embedding_quant(setup_logging) -> None:
+    """test_embedding_wemm_embedding_quant"""
+    _quant_func("wemm-embedding", setup_logging)
+
+
 @pytest.mark.whisper
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

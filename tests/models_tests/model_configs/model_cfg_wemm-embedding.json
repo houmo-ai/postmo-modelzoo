@@ -1,0 +1,163 @@
+{
+    "obsolete": false,
+    "model_dir": "models/embedding/wemm-embedding",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [1],
+        "dev_mem": ["12g"]
+    },
+    "support_platform": ["x86_64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "quant", "compile", "demo", "perf"]
+    },
+    "support_hmatc": null,
+    "perf_metrics": {
+        "xh2": {
+            "x86_64": {
+                "prefill": 1627.28
+            }
+        }
+    },
+    "get_model_params": {
+        "xh2": {
+            "type": ["raw", "raw", "raw", "hmm", "hmm", "hmm"],
+            "download_dir": [
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models"
+            ],
+            "extract_dir": [
+                null,
+                null,
+                null,
+                "cached_models/hmm_xh2_2b_256k",
+                "cached_models/hmm_xh2_4b_256k",
+                "cached_models/hmm_xh2_9b_256k"
+            ],
+            "source_type": [null, null, null, null, null, null],
+            "model_name": [
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding"
+            ],
+            "model_size": ["2b", "4b", "9b", "2b", "4b", "9b"],
+            "context_length": [null, null, null, "256k", "256k", "256k"],
+            "prefill_length": [null, null, null, null, null, null],
+            "batch": [null, null, null, null, null, null],
+            "ndevice": [null, null, null, null, null, null],
+            "ncore": [null, null, null, null, null, null],
+            "quant_type": [null, null, null, null, null, null]
+        }
+    },
+    "quant_params": {
+        "xh2": {
+            "prerequisites": {
+                "hm_gptq": true
+            },
+            "model_dir": [
+                "cached_models/WeMM-Embedding-2B",
+                "cached_models/WeMM-Embedding-4B",
+                "cached_models/WeMM-Embedding-9B"
+            ],
+            "model_name": [
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding"
+            ],
+            "model_size": ["2b", "4b", "9b"],
+            "output_dir": [
+                "cached_results/hmquant_xh2_2b_16k",
+                "cached_results/hmquant_xh2_4b_16k",
+                "cached_results/hmquant_xh2_9b_16k"
+            ],
+            "context_length": ["16384", "16384", "16384"],
+            "prefill_length": ["256", "256", "256"]
+        }
+    },
+    "compile_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_results/hmquant_xh2_2b_16k",
+                "cached_results/hmquant_xh2_4b_16k",
+                "cached_results/hmquant_xh2_9b_16k"
+            ],
+            "model_name": [
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding"
+            ],
+            "model_size": ["2b", "4b", "9b"],
+            "output_dir": [
+                "cached_results/hmm_xh2_2b_256k",
+                "cached_results/hmm_xh2_4b_256k",
+                "cached_results/hmm_xh2_9b_256k"
+            ],
+            "batch": ["1", "1", "1"],
+            "ncore": ["2", "2", "2"],
+            "ndevice": ["1", "1", "1"],
+            "context_length": ["262144", "262144", "262144"],
+            "prefill_length": ["256", "256", "256"],
+            "j": ["24", "24", "24"]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model_name": [
+                "wemm-embedding",
+                "wemm-embedding",
+                "wemm-embedding"
+            ],
+            "model_size": ["2b", "4b", "9b"],
+            "tokenizer_dir": [
+                "cached_results/hmm_xh2_2b_256k/hmquant/hf_config",
+                "cached_results/hmm_xh2_4b_256k/hmquant/hf_config",
+                "cached_results/hmm_xh2_9b_256k/hmquant/hf_config"
+            ],
+            "embedding_path": [
+                "cached_results/hmm_xh2_2b_256k/hmquant/quant_embedding.pt",
+                "cached_results/hmm_xh2_4b_256k/hmquant/quant_embedding.pt",
+                "cached_results/hmm_xh2_9b_256k/hmquant/quant_embedding.pt"
+            ],
+            "prefill_path": [
+                "cached_results/hmm_xh2_2b_256k/wemm-embedding-2b_prefill.hmm",
+                "cached_results/hmm_xh2_4b_256k/wemm-embedding-4b_prefill.hmm",
+                "cached_results/hmm_xh2_9b_256k/wemm-embedding-9b_prefill.hmm"
+            ],
+            "visual_paths": [
+                [
+                    "cached_results/hmm_xh2_2b_256k/wemm-embedding-2b_visual_m96.hmm",
+                    "cached_results/hmm_xh2_2b_256k/wemm-embedding-2b_visual_m196.hmm",
+                    "cached_results/hmm_xh2_2b_256k/wemm-embedding-2b_visual_m384.hmm",
+                    "cached_results/hmm_xh2_2b_256k/wemm-embedding-2b_visual_m704.hmm",
+                    "cached_results/hmm_xh2_2b_256k/wemm-embedding-2b_visual_m1536.hmm"
+                ],
+                [
+                    "cached_results/hmm_xh2_4b_256k/wemm-embedding-4b_visual_m96.hmm",
+                    "cached_results/hmm_xh2_4b_256k/wemm-embedding-4b_visual_m196.hmm",
+                    "cached_results/hmm_xh2_4b_256k/wemm-embedding-4b_visual_m384.hmm",
+                    "cached_results/hmm_xh2_4b_256k/wemm-embedding-4b_visual_m704.hmm",
+                    "cached_results/hmm_xh2_4b_256k/wemm-embedding-4b_visual_m1536.hmm"
+                ],
+                [
+                    "cached_results/hmm_xh2_9b_256k/wemm-embedding-9b_visual_m96.hmm",
+                    "cached_results/hmm_xh2_9b_256k/wemm-embedding-9b_visual_m196.hmm",
+                    "cached_results/hmm_xh2_9b_256k/wemm-embedding-9b_visual_m384.hmm",
+                    "cached_results/hmm_xh2_9b_256k/wemm-embedding-9b_visual_m704.hmm",
+                    "cached_results/hmm_xh2_9b_256k/wemm-embedding-9b_visual_m1536.hmm"
+                ]
+            ],
+            "devices": [["0"], ["0"], ["0"]]
+        }
+    },
+    "perf_params": "demo"
+}

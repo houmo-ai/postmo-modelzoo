@@ -245,6 +245,7 @@ if __name__ == "__main__":
             "sub_dir": "dit",
             "suffix": "dit",
             "flash_attention": args.flash_attention[0],
+            "ndevice": args.ndevice,
             "build_kwargs": {
                 "enable_common_subgraph": args.enable_common_subgraph,
             },
@@ -254,6 +255,7 @@ if __name__ == "__main__":
             "sub_dir": "vae",
             "suffix": "vae",
             "flash_attention": args.flash_attention[1],
+            "ndevice": 1,
             "build_kwargs": {},
         },
         {
@@ -261,6 +263,7 @@ if __name__ == "__main__":
             "sub_dir": "text_encoder",
             "suffix": "encoder",
             "flash_attention": args.flash_attention[0],
+            "ndevice": 1,
             "build_kwargs": {
                 "enable_common_subgraph": args.enable_common_subgraph,
                 "context_length": args.context_length,
@@ -287,7 +290,7 @@ if __name__ == "__main__":
                 "hmm_name": f"{args.model_name}-{args.model_size}_{suffix}",
                 "output": args.output_dir,
                 "ncore": args.ncore,
-                "ndevice": args.ndevice,
+                "ndevice": spec["ndevice"],
                 "enable_xh2_stable_output": args.enable_xh2_stable_output,
                 "flash_attn": spec["flash_attention"],
                 "parallel_jobs": args.j,
