@@ -1,3 +1,2 @@
 --extra-index-url https://mirrors.ustc.edu.cn/pypi/simple/
-torchcodec==0.16.0
 transformers==5.16.0

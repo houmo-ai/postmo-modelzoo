@@ -185,35 +185,22 @@ python3 build.py --model_name qwen3-forcedaligner --model_size 0.6b --context_le
 
 ### 2.5 演示
 
-Qwen3-ASR模型使用python API进行演示。
+Qwen3-ASR 和 Qwen3-ForcedAligner 使用 Python API 直接加载 HMM 模型进行演示。Qwen3-ASR 使用 `demo_asr.py`，Qwen3-ForcedAligner 使用 `demo_forcedaligner.py`；两个入口都会从 `config.yaml` 读取模型默认配置并自动推导 HMM 路径。
 
-Qwen3-ASR 和 Qwen3-ForcedAligner 统一使用根目录 `demo.py`。该入口根据 `--model_name` 选择模型本地 PostMo Engine；Engine 负责请求校验和阶段编排，Process 负责 CPU 前后处理，Module 负责图执行及设备状态，底层设备操作复用公共 PostMo Backend。
-
-1. `demo.py` 默认从 `config.yaml` 读取 `model_name`、`model_size`、`ndevice`，并通过 `Engine.from_model_dir` 在 `output/${HOUMO_TARGET}` 下按后端发现图路径。默认后端为 `hmm`。
-
-2. 执行脚本，推理完成将输出性能结果。
+执行脚本，推理完成将输出性能结果：
 
 ```bash
 # Qwen3-ASR-0.6B (默认)
-python3 demo.py
+python3 demo_asr.py
 
 # Qwen3-ASR-1.7B
-python3 demo.py --model_name qwen3-asr --model_size 1.7b
+python3 demo_asr.py --model_name qwen3-asr --model_size 1.7b
 
 # Qwen3-ForcedAligner-0.6B
-python3 demo.py --model_name qwen3-forcedaligner --model_size 0.6b
+python3 demo_forcedaligner.py --model_name qwen3-forcedaligner --model_size 0.6b
 ```
 
-直接使用 `output/${HOUMO_TARGET}/hmquant` 中的 HMONNX 模型推理：
-
-```bash
-python3 demo.py --backend hmonnx
-python3 demo.py --backend hmonnx --model_name qwen3-forcedaligner --model_size 0.6b
-```
-
-`--backend hmonnx` 会按 `{model_name}_{model_size}` 在 `hmquant/encode`、`hmquant/prefill` 和 ASR 的 `hmquant/decode` 中匹配 `.onnx`，例如 `qwen3-asr_1.7b`；也可使用 `--encode_path`、`--prefill_path` 和 `--decode_path` 显式覆盖。
-
-ASR 分支接收离线音频并流式输出识别文本，不支持增量音频输入。可通过 `--max-new-tokens` 设置每个音频分块的最大生成 token 数，包含 Prefill 产生的首个 token；该上限不是整段音频共享的预算。ForcedAligner 分支通过 `--text` 和 `--language` 指定对齐文本及语言，并输出词级起止时间表。
+ASR Demo 接收离线音频并流式输出识别文本，不支持增量音频输入。ForcedAligner Demo 通过 `--text` 和 `--language` 指定对齐文本及语言，并输出词级起止时间表。
 
 ## 3 一键评估
 
@@ -241,14 +228,11 @@ Usage: test.sh [options]
                           Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build.
   -size, --model_size     Model size. Default: 0.6b.
   -name, --model_name     Model name. Default: qwen3-asr.
-  --do-argmax             Use Argmax decoding in demo.py. qwen3-asr demo only.
-  --backend              Runtime backend passed to demo.py. Demo step only. Choices: hmm, hmonnx.
-                          If omitted, demo.py uses hmm.
   --skip_download         Skip model download steps.
   -h, --help              Show this help message.
 ```
 
-当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py` 和根目录 `demo.py`。默认值分别是 `qwen3-asr` 和 `0.6b`。`--backend` 会透传给 `demo.py`；`--do-argmax` 和 `--system_prompt` 仅 ASR 分支消费。仅 ASR 的 `hmm` 分支继续执行 C++ 演示和可选 `llm_perf` 流程；ForcedAligner 分支只执行统一 Python 演示。
+当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py` 以及对应的 Python Demo。默认值分别是 `qwen3-asr` 和 `0.6b`。`--system_prompt` 仅由 `demo_asr.py` 消费。ASR 分支继续执行 C++ 演示和可选 `llm_perf` 流程；ForcedAligner 分支只执行 `demo_forcedaligner.py`。
 
 支持的模型组合为：
 
@@ -268,9 +252,6 @@ bash test.sh -s build -name qwen3-forcedaligner -size 0.6b
 # 仅运行 demo，会先下载预编译模型
 bash test.sh -s demo -name qwen3-asr -size 1.7b
 
-# 使用 HMONNX 后端演示
-bash test.sh -s demo --backend hmonnx --skip_download -name qwen3-asr -size 0.6b
-
 # 完整流程（下载原始模型、量化、编译、演示）
 bash test.sh -s all -name qwen3-forcedaligner -size 0.6b
 
@@ -282,7 +263,7 @@ bash test.sh -s demo --skip_download -name qwen3-asr -size 0.6b
 
 ### 4.1 演示结果
 
-以下结果为历史参考输出。新 PostMo 入口 `demo.py` 的设备输出及性能一致性尚需实测验证。
+以下结果为历史参考输出。
 
 #### Qwen3-ASR-0.6B
 

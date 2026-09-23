@@ -14,10 +14,7 @@ MODEL_NAME="moss-transcribe-diarize"
 MODEL_SIZE="0.9b"
 
 show_model_help() {
-    echo "                          Name/size is fixed to moss-transcribe-diarize-0.9b."
-    echo "  --do-argmax             Use Argmax decoding in demo.py. Demo step only. Default: sampling."
-    echo "  --backend              Runtime backend passed to demo.py. Demo step only. Choices: hmm, hmonnx."
-    echo "                          If omitted, demo.py uses hmm."
+    echo "                          MOSS-Transcribe-Diarize name/size is fixed to moss-transcribe-diarize-0.9b."
 }
 
 parse_args "$@"
@@ -58,15 +55,7 @@ if should_run_step "demo"; then
         python3 get_model.py --type hmm --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
     fi
     echo "Execute demo."
-    demo_args=(
-        --model_name "${MODEL_NAME}"
-        --model_size "${MODEL_SIZE}"
-    )
-    demo_args+=("${DO_ARGMAX_ARGS[@]}")
-    if [[ -n "${BACKEND}" ]]; then
-        demo_args+=(--backend "${BACKEND}")
-    fi
-    python3 demo.py "${demo_args[@]}"
+    python3 demo.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
 
     if command -v llm_perf &>/dev/null; then
         echo "Execute performance case (${MODEL_NAME}-${MODEL_SIZE})."

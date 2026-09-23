@@ -86,7 +86,7 @@
     ],
     "demo_params": {
         "xh2": {
-            "script": ["./demo.py", "./demo.py"],
+            "script": ["./demo_asr.py", "./demo_asr.py"],
             "model_name": ["qwen3-asr", "qwen3-asr"],
             "processor_dir": [
                 "cached_models/Qwen3-ASR-0.6B",
@@ -108,8 +108,7 @@
                 "cached_results/hmm_xh2_asr_0.6b/hmquant/quant_embedding.pt",
                 "cached_results/hmm_xh2_asr_1.7b/hmquant/quant_embedding.pt"
             ],
-            "audio": [null, null],
-            "do-argmax": ["false", "false"]
+            "audio": [null, null]
         }
     },
     "perf_params": "demo"

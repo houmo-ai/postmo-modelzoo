@@ -17,13 +17,14 @@ show_model_help() {
     echo "                          Names: qwen3-asr (default), qwen3-forcedaligner."
     echo "                          Sizes: qwen3-asr 0.6b/1.7b; qwen3-forcedaligner 0.6b only. Default: 0.6b."
     echo "  --system_prompt, --system-prompt"
-    echo "                          System prompt passed to demo.py. qwen3-asr demo only; ignored for qwen3-forcedaligner."
-    echo "  --do-argmax             Use Argmax decoding in demo.py. Consumed by the qwen3-asr demo only."
-    echo "  --backend              Runtime backend passed to demo.py. Demo step only. Choices: hmm, hmonnx."
-    echo "                          If omitted, demo.py uses hmm."
+    echo "                          System prompt passed to demo_asr.py. qwen3-asr demo only."
 }
 
 parse_args "$@"
+if [[ -n "${BACKEND}" ]]; then
+    echo "Error: --backend is not supported by qwen3-asr." >&2
+    exit 1
+fi
 
 check_houmo_target "xh2"
 
@@ -37,7 +38,7 @@ fi
 
 check_step_python_packages || exit 1
 
-DEMO_SCRIPT="demo.py"
+DEMO_SCRIPT="demo_asr.py"
 case "$MODEL_NAME" in
     qwen3-asr)
         case "$MODEL_SIZE" in
@@ -55,6 +56,7 @@ case "$MODEL_NAME" in
     qwen3-forcedaligner)
         case "$MODEL_SIZE" in
             0.6b)
+                DEMO_SCRIPT="demo_forcedaligner.py"
                 ;;
             *)
                 echo "Error: Unsupported model_size '$MODEL_SIZE' for model '$MODEL_NAME'" >&2
@@ -99,19 +101,13 @@ if should_run_step "demo"; then
         python3 get_model.py --type hmm --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
     fi
     echo "Execute demo ${DEMO_SCRIPT}"
-    demo_args=(
-        --model_name "${MODEL_NAME}"
-        --model_size "${MODEL_SIZE}"
-    )
     if [ "${MODEL_NAME}" = "qwen3-asr" ]; then
+        demo_args=(
+            --model_name "${MODEL_NAME}"
+            --model_size "${MODEL_SIZE}"
+        )
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
-        demo_args+=("${DO_ARGMAX_ARGS[@]}")
-    fi
-    if [[ -n "${BACKEND}" ]]; then
-        demo_args+=(--backend "${BACKEND}")
-    fi
-    python3 demo.py "${demo_args[@]}"
-    if [ "${MODEL_NAME}" = "qwen3-asr" ] && [ "${BACKEND:-hmm}" != "hmonnx" ]; then
+        python3 "${DEMO_SCRIPT}" "${demo_args[@]}"
         python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
         echo "Execute cpp demo."
         cd cpp && ./build_linux.sh && cd ..
@@ -136,6 +132,8 @@ if should_run_step "demo"; then
                 --decode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_decode.hmm" \
                 --no_warm_up
         fi
+    else
+        python3 "${DEMO_SCRIPT}" --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
     fi
 fi
 
