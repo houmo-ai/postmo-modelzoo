@@ -11,18 +11,18 @@
 > 注意：Gemma4 原模型具备视频理解能力，但当前示例仅覆盖文本、图片和音频输入，暂未提供视频处理支持。
 
 - `26b-a4b` / `31b`: 图文模型，运行时统一使用 `Gemma4`。
-- `e2b` / `e4b`: 图文音频模型，运行时使用 `Gemma4E`。
+- `e2b` / `e4b`: 图文音频模型，运行时使用 `Gemma4E`，需要 `hmquant/per_layer_input_embedding.pt`。
 
 模型实现来源于 ModelScope 的预训练模型：
 
-| model_size | ModelScope 模型 | MTP assistant 模型 |
+| model_size | ModelScope 模型 | MTP assistant 模型（如支持） |
 |---|---|---|
 | `26b-a4b` | https://www.modelscope.cn/models/google/gemma-4-26B-A4B-it | https://www.modelscope.cn/models/google/gemma-4-26B-A4B-it-assistant |
 | `31b` | https://www.modelscope.cn/models/google/gemma-4-31B-it | https://www.modelscope.cn/models/google/gemma-4-31B-it-assistant |
-| `e2b` | https://www.modelscope.cn/models/google/gemma-4-E2B-it | https://www.modelscope.cn/models/google/gemma-4-E2B-it-assistant |
-| `e4b` | https://www.modelscope.cn/models/google/gemma-4-E4B-it | https://www.modelscope.cn/models/google/gemma-4-E4B-it-assistant |
+| `e2b` | https://www.modelscope.cn/models/google/gemma-4-E2B-it | - |
+| `e4b` | https://www.modelscope.cn/models/google/gemma-4-E4B-it | - |
 
-> 当前 runtime 的 MTP 仅支持 `26b-a4b`。使用 MTP 配置进行量化和编译后，Demo 会根据模型目录中的 `*_assistant.hmm(s)` 产物自动启用 MTP；其他 assistant 链接仅作为模型来源说明。
+> 支持 MTP 的规格会提供对应的量化/编译配置。Demo 在模型目录存在 `*_mtp_draft_decode.hmm(s)` 或 `*_assistant.hmm(s)` 时加载 draft 模型。当前已验证可运行的 MTP runtime 只有 `26b-a4b`；其余规格的 MTP 配置只覆盖量化与编译，不表示设备端已跑通。
 
 许可: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
 
@@ -30,17 +30,23 @@
 
 本例只适用于xh2。
 
-当前目录使用 `configs/*.yml` 作为下载、量化和编译的统一配置。`test.sh` 默认使用 `./configs/gemma4_e2b.yml`，可通过 `-c/--config` 选择其他配置：
+当前目录将工具配置与发布配置分开维护：
 
-| 配置文件 | 模型规格 | 量化方法 | Context Length | 输出目录 |
+- `configs/${model_id}.yml` 只描述 HMATC 量化、导出和编译；附加 workflow 使用 `${model_id}-${variant}.yml`，例如 `gemma4-26b-a4b-mtp.yml`。文件名来自 xh2modelzoo 的不透明 `model_id` 和显式 variant，不来自发布用的 `model_name/model_size`。
+- `model_specs.yml` 描述 ModelScope 下载源和 HMM 发版身份，并通过 `config_path` 显式绑定对应的 HMATC 配置，供 `get_model.py`、`test.sh` 与发版系统使用；HMATC 不读取它。
+
+`test.sh` 默认使用 `./configs/gemma4-e2b.yml`，可通过 `-c/--config` 选择其他配置：
+
+| 配置文件 | model_id / variant | 量化方法 | Context Length | 输出目录 |
 |---|---|---|---:|---|
-| `configs/gemma4_e2b.yml` | `e2b` | `autoround` | 131072 | `output/e2b/${HOUMO_TARGET}` |
-| `configs/gemma4_e4b.yml` | `e4b` | `gptq` | 131072 | `output/e4b/${HOUMO_TARGET}` |
-| `configs/gemma4_26b-a4b.yml` | `26b-a4b` | `gptq` | 262144 | `output/26b-a4b/${HOUMO_TARGET}` |
-| `configs/gemma4_26b-a4b-mtp.yml` | `26b-a4b[MTP]` | `gptq` | 262144 | `output/26b-a4b-mtp/${HOUMO_TARGET}` |
-| `configs/gemma4_31b.yml` | `31b` | `gptq` | 262144 | `output/31b/${HOUMO_TARGET}` |
+| `configs/gemma4-e2b.yml` | `gemma4-e2b` / full | `auto` | 131072 | `output/e2b/${HOUMO_TARGET}` |
+| `configs/gemma4-e4b.yml` | `gemma4-e4b` / full | `auto` | 131072 | `output/e4b/${HOUMO_TARGET}` |
+| `configs/gemma4-26b-a4b.yml` | `gemma4-26b-a4b` / full | `auto` | 262144 | `output/26b-a4b/${HOUMO_TARGET}` |
+| `configs/gemma4-26b-a4b-mtp.yml` | `gemma4-26b-a4b` / mtp | `auto` | 262144 | `output/26b-a4b-mtp/${HOUMO_TARGET}` |
+| `configs/gemma4-31b.yml` | `gemma4-31b` / full | `auto` | 262144 | `output/31b/${HOUMO_TARGET}` |
+| `configs/gemma4-31b-mtp.yml` | `gemma4-31b` / mtp | `auto` | 262144 | `output/31b-mtp/${HOUMO_TARGET}` |
 
-模型名称、规格、原始模型目录、设备数、量化方法、context length、prefill chunk length、组件开关和输出目录均由所选 YAML 配置决定。
+`model.model_id`、原始模型目录、量化方法、context length、prefill chunk length、组件开关和输出目录由 HMATC 配置决定。发布使用的 `model_name`、`model_size`、下载仓库、量化标识和设备数由 `model_specs.yml` 决定，两套身份不互相推导。
 
 ## 2 快速开始
 
@@ -58,20 +64,20 @@ python3 -m pip install -r requirements.txt
 
 ### 2.2 获取模型和数据
 
-通过 `get_model.py` 下载原始模型或预编译芯片模型。模型规格和下载参数从 `--config` 指定的 YAML 配置读取：
+通过 `get_model.py` 下载原始模型或预编译芯片模型。下载和发版参数从 `model_specs.yml` 读取：
 
 ```bash
 # 下载 e2b 原始模型，用于后续量化
-python3 get_model.py --config ./configs/gemma4_e2b.yml --type raw
+python3 get_model.py --config ./configs/gemma4-e2b.yml --type raw
 
 # 下载 e2b 预编译模型，用于直接运行 Demo
-python3 get_model.py --config ./configs/gemma4_e2b.yml --type hmm
+python3 get_model.py --config ./configs/gemma4-e2b.yml --type hmm
 
 # 下载 26b-a4b 原始模型及其 MTP assistant 模型
-python3 get_model.py --config ./configs/gemma4_26b-a4b-mtp.yml --type raw
+python3 get_model.py --config ./configs/gemma4-26b-a4b-mtp.yml --type raw
 ```
 
-原始模型默认下载到 `./models`。预编译模型默认解压到 `output/<model_size>/${HOUMO_TARGET}`。切换模型规格时，仅需替换配置文件。
+`get_model.py` 会将 `--config` 规范化为绝对路径，并在 `model_specs.yml` 中查找唯一的 `config_path` 绑定；不会解析配置文件名。原始模型默认下载到每个仓库对应的 `local_dir`；目录通过完整性校验后会直接复用，如需强制刷新可传入 `--force_download`。预编译模型默认解压到 `output/<model_size>/${HOUMO_TARGET}`。`--download_dir` 会把所有原始仓库下载到指定根目录下，同时保留各自的目录名。
 
 ### 2.3 量化
 
@@ -79,13 +85,13 @@ python3 get_model.py --config ./configs/gemma4_26b-a4b-mtp.yml --type raw
 
 ```bash
 # 默认 e2b 配置
-hmatc quant -c ./configs/gemma4_e2b.yml
+hmatc quant -c ./configs/gemma4-e2b.yml
 
 # 26b-a4b MTP 配置
-hmatc quant -c ./configs/gemma4_26b-a4b-mtp.yml
+hmatc quant -c ./configs/gemma4-26b-a4b-mtp.yml
 ```
 
-量化产物保存在配置 `save_dir` 对应的 `${HOUMO_TARGET}/hmquant` 目录，供后续编译和 Demo 使用。MTP 是否启用由配置中的 `quant.speculative_decode: mtp` 决定，无需额外传递 MTP 开关。
+量化产物保存在配置 `save_dir` 对应的 `${HOUMO_TARGET}/hmquant` 目录，供后续编译和 Demo 使用。MTP 是否启用由配置中的 `quant.speculative.mode: mtp` 决定，assistant 路径通过 `quant.speculative.model_dir` 提供，无需额外传递 MTP 开关。
 
 ### 2.4 编译
 
@@ -93,10 +99,10 @@ hmatc quant -c ./configs/gemma4_26b-a4b-mtp.yml
 
 ```bash
 # 默认 e2b 配置
-hmatc build -c ./configs/gemma4_e2b.yml
+hmatc build -c ./configs/gemma4-e2b.yml
 
 # 26b-a4b MTP 配置
-hmatc build -c ./configs/gemma4_26b-a4b-mtp.yml
+hmatc build -c ./configs/gemma4-26b-a4b-mtp.yml
 ```
 
 编译参数由配置中的 `build` 段控制，主要包括 `ndevice`、`context_length`、`prefill_chunk_length`、`flash_attention`、`enable_common_subgraph` 以及各模型组件的构建开关。编译结果位于 `<save_dir>/${HOUMO_TARGET}`，prefill/decode 组件可能生成 `.hmm` 或 `.hmms`。
@@ -109,6 +115,9 @@ Gemma4 模型使用 Python API 进行演示。将 HMM/HMMS 模型及其 `hmquant
 # 文本模式；默认模型目录为 output/e2b/${HOUMO_TARGET}
 python3 demo.py --question "你好，请介绍一下你自己。" --image "" --audio ""
 
+# 从 HMATC 配置的 save_dir/target 定位已编译模型
+python3 demo.py -c ./configs/gemma4-31b.yml --question "你好，请介绍一下你自己。" --image "" --audio ""
+
 # 图片模式
 python3 demo.py --model /path/to/gemma4-model --image ../../../data/pic/beach.jpeg --audio "" --question "描述这张图片的内容"
 
@@ -119,13 +128,14 @@ python3 demo.py --model /path/to/gemma4-e-model --audio ../../../data/audio/0.wa
 python3 demo.py --model /path/to/gemma4-mtp-model --question "你好，请介绍一下你自己。" --image "" --audio ""
 ```
 
-演示程序扫描 `--model` 目录第一层，自动发现 `*_prefill.hmm(s)`、`*_decode.hmm(s)`、`*_visual.hmm(s)`、`*_audio.hmm(s)` 和 `*_assistant.hmm(s)`。prefill 和 decode 为必需组件，同一类组件最多只能匹配一个文件；visual、audio 和 assistant 为可选组件。
+演示程序扫描最终模型目录第一层，自动发现 `*_prefill.hmm(s)`、`*_decode.hmm(s)`、`*_visual.hmm(s)`、`*_audio.hmm(s)`、`*_mtp_draft_decode.hmm(s)` 或 `*_assistant.hmm(s)`。prefill 和 decode 为必需组件，同一类组件最多只能匹配一个文件；visual、audio 和 assistant 为可选组件。
 
-模型目录还必须包含 `hmquant/quant_embedding.pt` 和 `hmquant/hf_config`。存在 audio 模型时还必须包含 `hmquant/per_layer_input_embedding.pt`，程序会使用 `Gemma4E`；否则使用 `Gemma4`。存在 assistant 模型时自动启用对应的 MTP 路径，无需显式传入模型规格或 MTP 开关。
+模型目录还必须包含 `hmquant/quant_embedding.pt` 和 `hmquant/hf_config`。只有存在 `hmquant/per_layer_input_embedding.pt` 时才使用 `Gemma4E`，这对应 `e2b` / `e4b`。存在 draft 模型时加载 MTP 路径，无需显式传入模型规格或 MTP 开关；除 `26b-a4b` 外不表示设备端已验证。
 
 演示参数说明：
 - `--model`: 模型目录，默认 `output/e2b/${HOUMO_TARGET}`
-- `--ndevice`: 此次运行允许使用的最大设备数，默认 `1`；实际设备列表为 `0` 到 `ndevice - 1`
+- `-c/--config`: 从 HMATC 配置中的 `save_dir` 和 `target` 定位模型目录；与 `--model` 互斥。相对 `save_dir` 与 HMATC 一致，按当前工作目录解析；`HMATC_SAVE_DIR` 可覆盖配置值
+- `-d/--device`: 逗号分隔的实际设备 ID，默认 `0`，最多支持 4 芯，例如 `0`、`1`、`0,1` 或 `0,1,2,3`
 - `--question`: 输入问题
 - `--system_prompt`: system prompt
 - `--image`: 图片路径，默认 `data/pic/beach.jpeg`；文件不存在或 visual 模型不存在时输出 warning 并忽略图片
@@ -137,14 +147,14 @@ python3 demo.py --model /path/to/gemma4-mtp-model --question "你好，请介绍
 
 ## 3 一键运行
 
-以上步骤可以通过 `test.sh` 执行。脚本默认选择 `demo` 步骤和 `./configs/gemma4_e2b.yml`：
+以上步骤可以通过 `test.sh` 执行。脚本默认选择 `demo` 步骤和 `./configs/gemma4-e2b.yml`。执行 `demo`（包括 `all`）时，脚本将 `-c/--config` 传给 `demo.py`，由配置中的 `save_dir` 和 `target` 定位编译产物；也可以单独使用 `--model` 指定已有产物目录，但不能与 `-c/--config` 同时显式传入：
 
 ```bash
-# 默认下载并运行 e2b 预编译模型
+# 下载并运行 e2b 预编译模型
 bash test.sh
 
 # 使用指定配置完成下载、量化、编译和演示
-bash test.sh -s all -c ./configs/gemma4_e2b.yml
+bash test.sh -s all -c ./configs/gemma4-e2b.yml
 ```
 
 各步骤行为如下：
@@ -161,9 +171,16 @@ Usage: test.sh [options]
 Options:
   -s, --step              Step to run. Default: demo. Choices: demo, build, quant, all.
   -c, --config            Configuration file path relative to the Gemma4 directory.
-                          Default: ./configs/gemma4_e2b.yml.
-  --model                 Model directory passed to demo.py.
-  --ndevice               Override the download device count and set the maximum devices for demo.py.
+                          Default: ./configs/gemma4-e2b.yml.
+  --model_specs           Download/release specification. Default: ./model_specs.yml.
+  --model                 Explicit Demo model directory; mutually exclusive with --config.
+  -d, --device            Comma-separated runtime device IDs passed to demo.py. Default: 0.
+  --question              Question passed to demo.py.
+  --image                 Image path passed to demo.py; pass an empty string for text-only input.
+  --audio                 Audio path passed to demo.py; pass an empty string for text-only input.
+  --max-new-tokens        Maximum generated tokens passed to demo.py.
+  --enable-thinking       Enable thinking mode in demo.py.
+  --ndevice               Override get_model.py device count. Not forwarded to demo.py.
   --context_length        Override the context length used by get_model.py.
   --prefill_length        Override the prefill length used by get_model.py.
   --skip_download         Skip model download.
@@ -171,23 +188,23 @@ Options:
   -h, --help              Show this help message.
 ```
 
-`-c/--config` 用于下载、量化和编译，Demo 的模型目录由 `demo.py` 的默认值或 `--model` 决定。`--context_length`、`--prefill_length` 和 `--ndevice` 会在下载 raw 或预编译模型时透传给 `get_model.py`，覆盖配置文件中的对应下载标识；其中 `--ndevice` 还会作为 Demo 使用的最大设备数。未指定这些参数时，继续使用 YAML 配置值。使用非 e2b 配置时，应显式传入对应模型目录：
+`-c/--config` 选择量化和编译配置，并通过 `model_specs.yml` 中显式声明的 `config_path` 选择下载/发版规格；脚本不会解析文件名。也可额外传入 `--model_name/--model_size`，此时它们必须与 `config_path` 的绑定一致，否则报错。`--context_length`、`--prefill_length` 和 `--ndevice` 只覆盖发布 HMM 的查找参数。Demo 直接从同一配置的 `save_dir/target` 定位产物，不读取 `model_specs.yml`；`--model` 则直接使用指定目录，并与显式的 `-c/--config` 互斥。`-d/--device` 是传给 `demo.py` 的实际设备 ID，多芯模型需显式传入（如 `-d 0,1`）。`--question`、`--image`、`--audio`、`--max-new-tokens` 和 `--enable-thinking` 也会原样传给 `demo.py`。
 
 ```bash
 # 仅量化 e4b
-bash test.sh -s quant -c ./configs/gemma4_e4b.yml
+bash test.sh -s quant -c ./configs/gemma4-e4b.yml
 
 # 编译 26b-a4b MTP
-bash test.sh -s build -c ./configs/gemma4_26b-a4b-mtp.yml
+bash test.sh -s build -c ./configs/gemma4-26b-a4b-mtp.yml
 
 # 下载并运行 31b 预编译模型
-bash test.sh -s demo -c ./configs/gemma4_31b.yml --model output/31b/${HOUMO_TARGET}
+bash test.sh -s demo -c ./configs/gemma4-31b.yml -d 0,1
 
 # 使用已有 e2b 模型运行 Demo
 bash test.sh -s demo --skip_download --model output/e2b/${HOUMO_TARGET}
 
 # 完整执行 26b-a4b MTP 流程
-bash test.sh -s all -c ./configs/gemma4_26b-a4b-mtp.yml --model output/26b-a4b-mtp/${HOUMO_TARGET}
+bash test.sh -s all -c ./configs/gemma4-26b-a4b-mtp.yml
 ```
 
 ## 4 HMM 内存占用参考

@@ -41,7 +41,8 @@ BUILD_DEFAULTS = {
     "all_logits": False,
     "batch": 1,
     "device_kernel_split": 1,
-    "prefill_chunk_length": 256,
+    # None preserves the sequence length already encoded in the HMONNX graph.
+    "prefill_chunk_length": None,
     "context_length": 2048,
     # None means unset; resolve to half of physical CPU cores at compile time.
     "parallel_jobs": None,
@@ -62,7 +63,6 @@ BUILD_POSITIVE_INTEGER_FIELDS = {
     "ndevice",
     "batch",
     "device_kernel_split",
-    "prefill_chunk_length",
 }
 
 
@@ -528,8 +528,6 @@ class XH2LmRunner(object):
         lora = self.resolve_lora(parameters)
         if lora is not None:
             request["lora"] = lora
-        if speculative is not None and lora is not None:
-            logger.fatal("quant.speculative and quant.lora cannot be used together")
 
         self.resolve_autoregressive_lengths(request, parameters)
 
@@ -1011,11 +1009,12 @@ class XH2LmRunner(object):
             )
 
         export_info_path = os.path.join(hmquant_dir, "export_meta_info.json")
-        if not os.path.isfile(export_info_path):
-            logger.fatal(
+        if not os.path.lexists(export_info_path):
+            logger.warning(
                 f"Structured artifact description not found: {export_info_path}; "
-                "re-export the model with a current xh2modelzoo version"
+                "falling back to legacy ONNX discovery"
             )
+            return self.discover_legacy_build_components(hmquant_dir)
         try:
             with open(export_info_path, encoding="utf-8") as file:
                 export_info = json.load(file)
@@ -1099,7 +1098,79 @@ class XH2LmRunner(object):
             )
         return components
 
-    def resolve_component_build_config(self, component_name, artifact_type):
+    def discover_legacy_build_components(self, hmquant_dir):
+        components = {}
+        non_build_directories = {"environments", "runtime"}
+        # Legacy exports place each compileable ONNX in a direct child
+        # directory. Keep discovery deliberately shallow so unrelated nested
+        # ONNX resources are not silently treated as build components. Newer
+        # exports may also carry environment snapshots for reproducibility;
+        # those are metadata, never compileable components.
+        for component_name in sorted(os.listdir(hmquant_dir)):
+            if component_name in non_build_directories:
+                continue
+            component_dir = os.path.join(hmquant_dir, component_name)
+            if not os.path.isdir(component_dir):
+                continue
+            hmonnx = self.find_component_hmonnx(component_dir)
+            if hmonnx is not None:
+                resolved_hmonnx = os.path.realpath(hmonnx)
+                try:
+                    confined = os.path.commonpath(
+                        (hmquant_dir, resolved_hmonnx)
+                    ) == hmquant_dir
+                except ValueError:
+                    confined = False
+                if (
+                    not confined
+                    or os.path.islink(component_dir)
+                    or os.path.islink(hmonnx)
+                ):
+                    logger.fatal(
+                        f"Legacy HMONNX component {component_name!r} resolves "
+                        f"outside the artifact directory or through a symlink: "
+                        f"{hmonnx}"
+                    )
+                components[component_name] = {
+                    "path": resolved_hmonnx,
+                    "type": None,
+                }
+
+        if not components:
+            logger.fatal(f"No HMONNX components found under {hmquant_dir}")
+
+        unknown_components = sorted(set(self.build_components_cfg) - set(components))
+        if unknown_components:
+            logger.fatal(
+                f"Unknown build components: {unknown_components}. "
+                f"Available components: {sorted(components)}"
+            )
+        return components
+
+    @staticmethod
+    def find_component_hmonnx(component_dir):
+        patterns = ("*_with_act.onnx", "hmquant_*.onnx", "*.onnx")
+        for pattern in patterns:
+            matches = sorted(
+                path
+                for path in glob.glob(os.path.join(component_dir, pattern))
+                if os.path.isfile(path)
+            )
+            if len(matches) > 1:
+                logger.fatal(
+                    f"Multiple HMONNX files match {pattern!r} under "
+                    f"{component_dir}: {matches}"
+                )
+            if matches:
+                return os.path.abspath(matches[0])
+        return None
+
+    def resolve_component_build_config(
+        self,
+        component_name,
+        artifact_type,
+        inferred_type=None,
+    ):
         top_level_fields = set(self.build_cfg) - {"components"}
         unknown_top_level = sorted(top_level_fields - set(BUILD_DEFAULTS))
         if unknown_top_level:
@@ -1127,7 +1198,44 @@ class XH2LmRunner(object):
         if resolved["parallel_jobs"] is None:
             resolved["parallel_jobs"] = default_build_parallel_jobs()
         explicit_type = component_cfg.get("type")
-        if explicit_type is None:
+        if artifact_type is None:
+            if explicit_type is None:
+                if inferred_type is None:
+                    logger.fatal(
+                        f"Cannot infer build type for component {component_name!r}: "
+                        "the HMONNX contains KV Cache nodes, but its LLM feature "
+                        "sequence length cannot be determined. Configure "
+                        f"build.components.{component_name}.type as prefill or decode"
+                    )
+                resolved["type"] = inferred_type
+            else:
+                resolved["type"] = explicit_type
+                normalized_type = (
+                    explicit_type.strip().lower()
+                    if isinstance(explicit_type, str)
+                    else explicit_type
+                )
+                if inferred_type is not None and normalized_type != inferred_type:
+                    logger.fatal(
+                        f"build component {component_name!r} type is configured "
+                        f"as {explicit_type!r}, but its HMONNX graph was detected "
+                        f"as {inferred_type!r}"
+                    )
+                if inferred_type is None:
+                    if normalized_type == "hmonnx":
+                        logger.fatal(
+                            f"Cannot infer whether build component "
+                            f"{component_name!r} is prefill or decode from its "
+                            "HMONNX graph; configure "
+                            f"build.components.{component_name}.type as prefill "
+                            "or decode"
+                        )
+                    logger.warning(
+                        f"Cannot verify the configured type for component "
+                        f"{component_name!r} from its HMONNX graph; using "
+                        f"type={explicit_type!r}"
+                    )
+        elif explicit_type is None:
             resolved["type"] = artifact_type
         else:
             resolved["type"] = explicit_type
@@ -1182,6 +1290,14 @@ class XH2LmRunner(object):
                     f"build component {component_name!r} field {field} "
                     "must be a positive integer"
                 )
+        prefill_chunk_length = config["prefill_chunk_length"]
+        if prefill_chunk_length is not None and (
+            type(prefill_chunk_length) is not int or prefill_chunk_length <= 0
+        ):
+            logger.fatal(
+                f"build component {component_name!r} field "
+                "prefill_chunk_length must be null or a positive integer"
+            )
         context_length = config["context_length"]
         if config["type"] in {"prefill", "decode"} and context_length is not None:
             if type(context_length) is not int or context_length <= 0:
@@ -1417,6 +1533,7 @@ class XH2LmRunner(object):
             config = self.resolve_component_build_config(
                 component_name,
                 declared_type,
+                inspection["type"],
             )
             prefill_length = None
             if config["type"] == "prefill":

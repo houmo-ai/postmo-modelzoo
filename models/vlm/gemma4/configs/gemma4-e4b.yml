@@ -1,0 +1,55 @@
+# HMATC配置协议版本。
+version: 2
+# 量化导出和编译的目标芯片。
+target: xh2
+# 正式产物根目录；相对Gemma4示例目录解析。
+save_dir: output/e4b
+
+model:
+  # xh2modelzoo统一接口中的注册ID。
+  model_id: gemma4-e4b
+  # 原始模型目录；与model_specs中的主模型下载目录一致。
+  model_dir: ./models/gemma-4-E4B-it
+
+quant:
+  # 自动采用该model_id注册的量化方法。
+  method: auto
+  # 自动采用所选workflow注册的内存模式。
+  low_memory: auto
+  # 模型主体采用model_specs.quant_type声明的W4A8发布精度。
+  precision:
+    # 模型主体权重量化为4 bit。
+    weight: w4
+    # 模型主体激活量化为8 bit。
+    activation: a8
+  # 导出prefill图的输入长度；与model_specs.prefill_length一致，单位为token。
+  prefill_chunk_length: 320
+  # 导出模型的128K上下文长度；由model_specs的128k规范化为token数。
+  context_length: 131072
+
+build:
+  # 编译器Flash Attention优化等级。
+  flash_attention: 2
+  # 每个设备使用2个计算核；与model_specs.ncore一致。
+  ncore: 2
+  # 编译为单设备HMM；与model_specs.ndevice一致。
+  ndevice: 1
+  # 编译批大小为1；与model_specs.batch一致，且满足decode约束。
+  batch: 1
+  # 默认关闭跨组件公共子图优化，组件可在下方单独覆盖。
+  enable_common_subgraph: false
+  # prefill编译长度必须与quant.prefill_chunk_length保持一致。
+  prefill_chunk_length: 320
+  # prefill/decode编译上下文必须与quant.context_length保持一致。
+  context_length: 131072
+  components:
+    visual:
+      # 视觉组件单独启用公共子图优化。
+      enable_common_subgraph: true
+    # E模型音频组件；运行时需要hmquant/per_layer_input_embedding.pt。
+    audio:
+      # 音频组件单独启用公共子图优化。
+      enable_common_subgraph: true
+    video_visual:
+      # 当前发布规格不编译视频视觉组件。
+      enable_build: false

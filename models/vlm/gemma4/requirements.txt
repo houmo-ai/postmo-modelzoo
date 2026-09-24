@@ -1,4 +1,6 @@
 --extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
-transformers==5.5.0
+modelscope
+PyYAML
+transformers==5.16.1
 torchao==0.17.0
 py-cpuinfo

@@ -265,17 +265,19 @@ build:
   all_logits: false  # 可选，默认false
   batch: 1  # 可选，默认1；decode组件必须为1
   device_kernel_split: 1  # 可选，默认1
-  prefill_chunk_length: 320  # 可选，默认256；仅对prefill生效，具体取值约束由编译器校验
+  prefill_chunk_length: null  # 可选；缺省或null表示保留HMONNX原图长度；正整数表示显式修改prefill长度
   context_length: null  # 可选，默认2048；仅对prefill和decode生效；null表示不修改原图context length
   parallel_jobs: 4  # 可选，默认CPU物理核心数的一半；可在组件级覆盖
 
-  # HMATC读取hmquant/export_meta_info.json，只编译type为hmonnx、prefill、decode的组件
+  # HMATC优先读取hmquant/export_meta_info.json，只编译type为hmonnx、prefill、decode的组件
   # onnx、tokenizer、embedding、json作为运行资源保留，不交给编译器
-  # components只配置需要局部覆盖或跳过编译的组件；名称必须与export_meta_info.json一致
-  # type通常无需配置，由export_meta_info.json提供；显式值与产物描述冲突时会报错
+  # export_meta_info.json不存在时，兼容旧产物：扫描hmquant直接子目录中的ONNX并从图中推断类型
+  # 扫描不到组件、存在多个候选、ONNX无法读取或类型无法确定时会报错；类型无法确定时可显式配置type
+  # components只配置需要局部覆盖或跳过编译的组件；名称对应清单条目，fallback时对应直接子目录名
+  # type通常无需配置：优先使用清单声明，fallback时从图中推断；显式值与已知类型冲突时会报错
   components:
     prefill:
-      prefill_chunk_length: 320  # type可省略，使用export_meta_info.json中的声明
+      prefill_chunk_length: 320  # 组件级正整数覆盖顶层配置并显式修改prefill长度
       # context_length: null  # 显式null表示该LLM组件不修改原图context length
     decode:
       batch: 1  # decode batch必须等于1；type通常可省略
@@ -287,7 +289,8 @@ build:
       ncore: 1
 
   # 顶层或组件级context_length配置为null时，仅对LLM的prefill/decode组件生效，传递None给编译器以保留原图context length；非LLM组件忽略该字段
-  # HMATC不预先比较prefill_chunk_length与context_length，相关约束由编译器校验
+  # 顶层或组件级prefill_chunk_length缺省或设为null时，HMATC向编译器传None，由HMONNX原图决定prefill长度
+  # 配置正整数时HMATC不预先比较prefill_chunk_length与context_length，相关约束由编译器校验
   # 滑窗prefill当前不支持修改prefill_chunk_length：HMATC会warning并传None，
   # effective_build.yaml中该组件的prefill_chunk_length记录为null
   # 本次清单发现、继承、覆盖及跳过后的实际配置保存到<save_dir>/<target>/effective_build.yaml

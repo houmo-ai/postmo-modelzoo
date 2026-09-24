@@ -29,17 +29,33 @@
     },
     "get_model_params": {
         "xh2": {
+            "model_specs": [
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml",
+                "./model_specs.yml"
+            ],
             "config": [
-                "./configs/gemma4_26b-a4b.yml",
-                "./configs/gemma4_26b-a4b-mtp.yml",
-                "./configs/gemma4_e2b.yml",
-                "./configs/gemma4_e4b.yml",
-                "./configs/gemma4_31b.yml",
-                "./configs/gemma4_26b-a4b.yml",
-                "./configs/gemma4_26b-a4b-mtp.yml",
-                "./configs/gemma4_e2b.yml",
-                "./configs/gemma4_e4b.yml",
-                "./configs/gemma4_31b.yml"
+                "./configs/gemma4-26b-a4b.yml",
+                "./configs/gemma4-26b-a4b-mtp.yml",
+                "./configs/gemma4-e2b.yml",
+                "./configs/gemma4-e4b.yml",
+                "./configs/gemma4-31b.yml",
+                "./configs/gemma4-31b-mtp.yml",
+                "./configs/gemma4-26b-a4b.yml",
+                "./configs/gemma4-26b-a4b-mtp.yml",
+                "./configs/gemma4-e2b.yml",
+                "./configs/gemma4-e4b.yml",
+                "./configs/gemma4-31b.yml",
+                "./configs/gemma4-31b-mtp.yml"
             ],
             "type": [
                 "raw",
@@ -47,6 +63,8 @@
                 "raw",
                 "raw",
                 "raw",
+                "raw",
+                "hmm",
                 "hmm",
                 "hmm",
                 "hmm",
@@ -54,6 +72,8 @@
                 "hmm"
             ],
             "download_dir": [
+                "cached_models",
+                "cached_models",
                 "cached_models",
                 "cached_models",
                 "cached_models",
@@ -71,32 +91,33 @@
                 null,
                 null,
                 null,
+                null,
                 "cached_results/hmm_xh2_26b-a4b_256k",
                 "cached_results/hmm_xh2_26b-a4b-mtp_256k",
                 "cached_results/hmm_xh2_e2b_128k",
                 "cached_results/hmm_xh2_e4b_128k",
-                "cached_results/hmm_xh2_31b_256k"
+                "cached_results/hmm_xh2_31b_256k",
+                "cached_results/hmm_xh2_31b-mtp_256k"
             ]
         }
     },
     "hmquant_params": [
         {
-            "config": "./configs/gemma4_26b-a4b-mtp.yml",
+            "config": "./configs/gemma4-26b-a4b-mtp.yml",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_26b-a4b-mtp_256k",
                 "model": {
                     "model_dir": "cached_models/gemma-4-26B-A4B-it"
                 },
                 "quant": {
-                    "speculative_model": {
-                        "draft_model_dir": "cached_models/gemma-4-26B-A4B-it-assistant",
-                        "target_model_dir": "cached_models/gemma-4-26B-A4B-it"
+                    "speculative": {
+                        "model_dir": "cached_models/gemma-4-26B-A4B-it-assistant"
                     }
                 }
             }
         },
         {
-            "config": "./configs/gemma4_26b-a4b.yml",
+            "config": "./configs/gemma4-26b-a4b.yml",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_26b-a4b_256k",
                 "model": {
@@ -105,7 +126,7 @@
             }
         },
         {
-            "config": "./configs/gemma4_31b.yml",
+            "config": "./configs/gemma4-31b.yml",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_31b_256k",
                 "model": {
@@ -114,7 +135,7 @@
             }
         },
         {
-            "config": "./configs/gemma4_e2b.yml",
+            "config": "./configs/gemma4-e2b.yml",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_e2b_128k",
                 "model": {
@@ -123,32 +144,46 @@
             }
         },
         {
-            "config": "./configs/gemma4_e4b.yml",
+            "config": "./configs/gemma4-e4b.yml",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_e4b_128k",
                 "model": {
                     "model_dir": "cached_models/gemma-4-E4B-it"
                 }
             }
+        },
+        {
+            "config": "./configs/gemma4-31b-mtp.yml",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_31b-mtp_256k",
+                "model": {
+                    "model_dir": "cached_models/gemma-4-31B-it"
+                },
+                "quant": {
+                    "speculative": {
+                        "model_dir": "cached_models/gemma-4-31B-it-assistant"
+                    }
+                }
+            }
         }
     ],
     "hmbuild_params": [
         {
-            "config": "./configs/gemma4_31b.yml",
+            "config": "./configs/gemma4-31b.yml",
             "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_31b_256k",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_31b_256k"
             }
         },
         {
-            "config": "./configs/gemma4_26b-a4b.yml",
+            "config": "./configs/gemma4-26b-a4b.yml",
             "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_26b-a4b_256k",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_26b-a4b_256k"
             }
         },
         {
-            "config": "./configs/gemma4_26b-a4b-mtp.yml",
+            "config": "./configs/gemma4-26b-a4b-mtp.yml",
             "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_26b-a4b-mtp_256k",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_26b-a4b-mtp_256k",
@@ -162,17 +197,31 @@
             }
         },
         {
-            "config": "./configs/gemma4_e2b.yml",
+            "config": "./configs/gemma4-e2b.yml",
             "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_e2b_128k",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_e2b_128k"
             }
         },
         {
-            "config": "./configs/gemma4_e4b.yml",
+            "config": "./configs/gemma4-e4b.yml",
             "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_e4b_128k",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_e4b_128k"
+            }
+        },
+        {
+            "config": "./configs/gemma4-31b-mtp.yml",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_31b-mtp_256k",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_31b-mtp_256k",
+                "build": {
+                    "flash_attention": 2,
+                    "ndevice": 2,
+                    "enable_common_subgraph": false,
+                    "prefill_chunk_length": 320,
+                    "context_length": 262144
+                }
             }
         }
     ],
@@ -183,9 +232,10 @@
                 "cached_results/hmm_xh2_26b-a4b-mtp_256k/xh2",
                 "cached_results/hmm_xh2_e2b_128k/xh2",
                 "cached_results/hmm_xh2_e4b_128k/xh2",
-                "cached_results/hmm_xh2_31b_256k/xh2"
+                "cached_results/hmm_xh2_31b_256k/xh2",
+                "cached_results/hmm_xh2_31b-mtp_256k/xh2"
             ],
-            "ndevice": ["1", "1", "1", "1", "2"]
+            "device": ["0", "0", "0", "0", "0,1", "0,1"]
         }
     },
     "test_sh_params": {
@@ -195,9 +245,7 @@
                 "-s",
                 "demo",
                 "-c",
-                "configs/gemma4_26b-a4b.yml",
-                "--model",
-                "output/26b-a4b/xh2"
+                "configs/gemma4-26b-a4b.yml"
             ]
         ]
     },

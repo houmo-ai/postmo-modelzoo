@@ -1,0 +1,93 @@
+default_model_name: gemma4
+default_model_size: e2b
+
+# 下载和发版身份只在这里维护；HMATC 的 configs/*.yml 不读取这些字段。
+model_configs:
+  gemma4:
+    e2b:
+      model_name: gemma4
+      model_size: e2b
+      config_path: ./configs/gemma4-e2b.yml
+      modelscope_repo:
+        - repo_id: google/gemma-4-E2B-it
+          local_dir: ./models/gemma-4-E2B-it
+      quant_type: w4a8
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      context_length: 128k
+      prefill_length: 320
+
+    e4b:
+      model_name: gemma4
+      model_size: e4b
+      config_path: ./configs/gemma4-e4b.yml
+      modelscope_repo:
+        - repo_id: google/gemma-4-E4B-it
+          local_dir: ./models/gemma-4-E4B-it
+      quant_type: w4a8
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      context_length: 128k
+      prefill_length: 320
+
+    26b-a4b:
+      model_name: gemma4
+      model_size: 26b-a4b
+      config_path: ./configs/gemma4-26b-a4b.yml
+      modelscope_repo:
+        - repo_id: google/gemma-4-26B-A4B-it
+          local_dir: ./models/gemma-4-26B-A4B-it
+      quant_type: w4a8
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      context_length: 256k
+      prefill_length: 320
+
+    26b-a4b-mtp:
+      model_name: gemma4
+      model_size: 26b-a4b-mtp
+      config_path: ./configs/gemma4-26b-a4b-mtp.yml
+      modelscope_repo:
+        - repo_id: google/gemma-4-26B-A4B-it
+          local_dir: ./models/gemma-4-26B-A4B-it
+        - repo_id: google/gemma-4-26B-A4B-it-assistant
+          local_dir: ./models/gemma-4-26B-A4B-it-assistant
+      quant_type: w4a8
+      ncore: 2
+      ndevice: 1
+      batch: 1
+      context_length: 256k
+      prefill_length: 320
+
+    31b:
+      model_name: gemma4
+      model_size: 31b
+      config_path: ./configs/gemma4-31b.yml
+      modelscope_repo:
+        - repo_id: google/gemma-4-31B-it
+          local_dir: ./models/gemma-4-31B-it
+      quant_type: w4a8
+      ncore: 2
+      ndevice: 2
+      batch: 1
+      context_length: 256k
+      prefill_length: 320
+
+    31b-mtp:
+      model_name: gemma4
+      model_size: 31b-mtp
+      config_path: ./configs/gemma4-31b-mtp.yml
+      modelscope_repo:
+        - repo_id: google/gemma-4-31B-it
+          local_dir: ./models/gemma-4-31B-it
+        - repo_id: google/gemma-4-31B-it-assistant
+          local_dir: ./models/gemma-4-31B-it-assistant
+      quant_type: w4a8
+      ncore: 2
+      ndevice: 2
+      batch: 1
+      context_length: 256k
+      prefill_length: 320

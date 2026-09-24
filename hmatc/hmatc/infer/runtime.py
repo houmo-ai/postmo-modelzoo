@@ -304,20 +304,26 @@ class DevManager:
 
     def __init__(self, device_ids=0, backend_name="hmonnx"):
         if isinstance(device_ids, bool):
-            raise TypeError("device_ids must be an int or a sequence of ints")
-        if isinstance(device_ids, int):
+            raise TypeError("device_ids must be an int, 'cpu', or a sequence")
+        if isinstance(device_ids, (int, str)):
             device_ids = (device_ids,)
         elif isinstance(device_ids, (list, tuple)):
             device_ids = tuple(device_ids)
         else:
-            raise TypeError("device_ids must be an int or a sequence of ints")
-        if not device_ids or any(
-            not isinstance(device_id, int)
-            or isinstance(device_id, bool)
-            or device_id < 0
+            raise TypeError("device_ids must be an int, 'cpu', or a sequence")
+        if not device_ids:
+            raise ValueError("device_ids must not be empty")
+        if any(isinstance(device_id, bool) for device_id in device_ids):
+            raise ValueError("device_ids must not contain booleans")
+        if device_ids == ("cpu",):
+            pass
+        elif any(
+            not isinstance(device_id, int) or device_id < 0
             for device_id in device_ids
         ):
-            raise ValueError("device_ids must contain non-negative integers")
+            raise ValueError(
+                "device_ids must contain non-negative CUDA IDs, or be 'cpu'"
+            )
         if not isinstance(backend_name, str) or not backend_name:
             raise ValueError("backend_name must be a non-empty string")
         self.device_ids = device_ids
@@ -340,7 +346,22 @@ class _SharedModelGroup:
         self.cuda_graph = config["cuda_graph"]
         self.fast = config["fast"]
         self.golden = config["golden"]
+        self.input_extra_memory_bytes = config["input_extra_memory_bytes"]
         self.layer_infos = None
+
+
+def _get_cache_input_sizes(graph):
+    sizes = {}
+    for value in graph.inputs:
+        shape = tuple(getattr(value, "shape", ()) or ())
+        if (
+            "cache" not in value.name.lower()
+            or not shape
+            or not _is_static_shape(shape)
+        ):
+            continue
+        sizes[value.name] = math.prod(shape) * _to_numpy_dtype(value.dtype).itemsize
+    return sizes
 
 
 def _get_shared_hmonnx_types():
@@ -394,6 +415,7 @@ class WeightManager:
 
         loader_type, _, _ = _get_shared_hmonnx_types()
         loader = loader_type(str(prefill), str(decode))
+        input_extra_memory_bytes = _get_cache_input_sizes(loader.prefill_graph)
         group = _SharedModelGroup(
             loader,
             paths,
@@ -406,6 +428,7 @@ class WeightManager:
                 "cuda_graph": bool(cuda_graph),
                 "fast": bool(fast),
                 "golden": bool(golden),
+                "input_extra_memory_bytes": input_extra_memory_bytes,
             },
         )
         self._resources.append(loader)
@@ -431,6 +454,10 @@ class WeightManager:
 
     def is_registered(self, model_path):
         return self._model_key(model_path) in self._groups
+
+    def uses_auto_offload(self, model_path):
+        group = self._groups.get(self._model_key(model_path))
+        return group is not None and group.auto_offload
 
     def enable_golden(self, model_path):
         group = self._groups.get(self._model_key(model_path))
@@ -461,6 +488,7 @@ class WeightManager:
         config.enable_fast = group.fast
         config.enable_golden = group.golden
         config.exec_devices = list(self.device_manager.device_ids)
+        config.input_extra_memory_bytes = dict(group.input_extra_memory_bytes)
         if key == group.paths["decode"]:
             config.layers = group.layer_infos
         session = inference_type.from_onnx_graph(
@@ -631,18 +659,23 @@ class Module:
             )
         if self.option.golden_dir:
             _enable_registered_golden(manager, self.model_path)
-        self._session = self._create_session(manager)
-        _configure_session_golden(self._session, self.option.golden_dir)
         target_device = _normalize_device(device, self.option)
+        self._session = self._create_session(manager, target_device)
+        _configure_session_golden(self._session, self.option.golden_dir)
         if not registered and hasattr(self._session, "to"):
             self._session.to(target_device)
 
         self._initialize_metadata()
-        self.inputs = self._allocate_inputs(target_device)
+        stage_cache_on_host = registered and manager.uses_auto_offload(self.model_path)
+        self.inputs = self._allocate_inputs(
+            target_device,
+            stage_cache_on_host=stage_cache_on_host,
+        )
         self.outputs = {}
         self._bound_outputs = {}
 
-    def _create_session(self, manager):
+    def _create_session(self, manager, target_device):
+        del target_device
         session = (
             manager.create_session(self.model_path) if manager is not None else None
         )
@@ -666,7 +699,7 @@ class Module:
             for name in self.output_names
         }
 
-    def _allocate_inputs(self, target_device):
+    def _allocate_inputs(self, target_device, stage_cache_on_host=False):
         dummy_names = set(self.option.dummy_tensor_names)
         unknown_dummy_names = dummy_names - set(self.input_names)
         if unknown_dummy_names:
@@ -675,9 +708,19 @@ class Module:
 
         inputs = {}
         for name in self.input_names:
+            # Auto-offload assigns each LLM layer to a device. Allocate its
+            # cache on the host first so a large-context model does not put
+            # every layer's cache on the first GPU before the initial run.
+            # The auto-offload interpreter migrates CacheTensor in place when
+            # the owning layer first consumes it.
+            allocation_device = (
+                "cpu"
+                if stage_cache_on_host and "cache" in name.lower()
+                else target_device
+            )
             value = _allocate_hmonnx_input(
                 self._input_metadata[name],
-                target_device,
+                allocation_device,
                 cache=name in dummy_names,
             )
             if value is not None:
