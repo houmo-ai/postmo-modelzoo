@@ -66,7 +66,9 @@ def download_file(url, save_path, file_name, file_size, chunk_size=1024 * 1024):
         logger.error("local file %s has already exist" % save_path)
         return False
     if file_size <= 0 or len(file_name) == 0:
-        logger.error(f"Invalid file info, file name {file_name}, file size: {file_size}")
+        logger.error(
+            f"Invalid file info, file name {file_name}, file size: {file_size}"
+        )
         return False
 
     try:
@@ -152,7 +154,9 @@ def _parse_file_url(file_path: str) -> tuple[str, str, str]:
     return modelzoo_url, file_relative_path, repo_type
 
 
-def _get_jfrog_file_md5(jfrog_base_url: str, file_relative_path: str) -> tuple[str, int]:
+def _get_jfrog_file_md5(
+    jfrog_base_url: str, file_relative_path: str
+) -> tuple[str, int]:
     """
     Get the MD5 and size of the file from JFrog
     :return: (md5sum, file size)
@@ -163,7 +167,9 @@ def _get_jfrog_file_md5(jfrog_base_url: str, file_relative_path: str) -> tuple[s
         jfrog_base = split_parts[0] + "artifactory"
         jfrog_tail = split_parts[-1].strip("/") if len(split_parts) > 1 else ""
         if jfrog_tail:
-            file_info_url = f"{jfrog_base}/api/storage/{jfrog_tail}/{file_relative_path}"
+            file_info_url = (
+                f"{jfrog_base}/api/storage/{jfrog_tail}/{file_relative_path}"
+            )
         else:
             file_info_url = f"{jfrog_base}/api/storage/{file_relative_path}"
 
@@ -186,7 +192,9 @@ def _get_oss_file_md5(file_relative_path: str) -> tuple[str, int]:
     try:
         file_relative_path = file_relative_path.strip("/")
         file_relative_path = (
-            file_relative_path if file_relative_path.startswith("Dadao/") else f"Dadao/{file_relative_path}"
+            file_relative_path
+            if file_relative_path.startswith("Dadao/")
+            else f"Dadao/{file_relative_path}"
         )
         oss_api_url = f"https://developer.houmoai.com/api/product/oss_jfrog_file_record/get_file_info/?oss_path={file_relative_path}"
         logger.info(f"Get file info from OSS: {oss_api_url}")
@@ -212,10 +220,14 @@ def _check_file_exists(save_path: str, expected_md5: str) -> bool:
     try:
         actual_md5 = get_file_md5(save_path)
         if actual_md5 == expected_md5:
-            logger.info(f"The file already exists and the MD5 checksum matches: {save_path}")
+            logger.info(
+                f"The file already exists and the MD5 checksum matches: {save_path}"
+            )
             return True
         else:
-            logger.warning(f"The file MD5 does not match. It will be re-downloaded: {save_path}")
+            logger.warning(
+                f"The file MD5 does not match. It will be re-downloaded: {save_path}"
+            )
             return False
     except Exception as e:
         logger.error(f"Failed to calculate the MD5 of the file: {str(e)}")
@@ -291,7 +303,9 @@ def _extract_files(save_path: str, extract_dir: str) -> bool:
 
                         if (crc & 0xFFFFFFFF) != info.CRC:
                             need_extract = True
-                            logger.info(f"File CRC mismatch: {extracted_path}, will re-extract")
+                            logger.info(
+                                f"File CRC mismatch: {extracted_path}, will re-extract"
+                            )
                             break
             else:
                 # For tar, check file existence and size
@@ -304,14 +318,18 @@ def _extract_files(save_path: str, extract_dir: str) -> bool:
                         break
                     if os.path.getsize(extracted_path) != member.size:
                         need_extract = True
-                        logger.info(f"File size mismatch: {extracted_path}, will re-extract")
+                        logger.info(
+                            f"File size mismatch: {extracted_path}, will re-extract"
+                        )
                         break
     except Exception as e:
         logger.warning(f"Failed to check existing files: {str(e)}, will extract")
         need_extract = True
 
     if not need_extract:
-        logger.info(f"All files exist and match, skip extraction: {save_path} -> {extract_dir}")
+        logger.info(
+            f"All files exist and match, skip extraction: {save_path} -> {extract_dir}"
+        )
         return True
 
     logger.info(f"Start to decompress: {save_path} -> {extract_dir}")
@@ -336,7 +354,9 @@ def _extract_files(save_path: str, extract_dir: str) -> bool:
                 logger.info(f"Extraction completed: {save_path} -> {extract_dir}")
                 return True
             except subprocess.CalledProcessError as se:
-                logger.error(f"The system tar command failed to decompress successfully: {se.stderr}")
+                logger.error(
+                    f"The system tar command failed to decompress successfully: {se.stderr}"
+                )
                 return False
         else:
             logger.error(f"Decompression failed: {str(e)}")
@@ -364,7 +384,9 @@ def get_file_from_jfrog(file_path: str, save_dir: str = "", extract_dir=None) ->
         logger.error(f"file_path {file_path} parsing failed:{str(e)}")
         return ""
 
-    save_dir = save_dir.strip() if save_dir else os.getenv("HOUMO_MODEL_PATH", default="./")
+    save_dir = (
+        save_dir.strip() if save_dir else os.getenv("HOUMO_MODEL_PATH", default="./")
+    )
     save_dir = os.path.abspath(save_dir)
     os.makedirs(save_dir, exist_ok=True)
     file_name = os.path.basename(file_relative_path)
@@ -399,7 +421,11 @@ def get_file_from_jfrog(file_path: str, save_dir: str = "", extract_dir=None) ->
 
 def _generate_extract_dir(file_path, edited_dir):
     generated_dir = None
-    if file_path.rfind(".zip") or file_path.rfind(".tar.xz") or file_path.rfind(".tar.gz"):
+    if (
+        file_path.rfind(".zip")
+        or file_path.rfind(".tar.xz")
+        or file_path.rfind(".tar.gz")
+    ):
         generated_dir = edited_dir
 
     return generated_dir
@@ -439,21 +465,31 @@ def _download_from_modelscope(
                 "has no revision",
                 "404",
             ]
-            logger.warning(f"Warning:Failed to download models from modelscope, retry, error msg:{e}")
+            logger.warning(
+                f"Warning:Failed to download models from modelscope, retry, error msg:{e}"
+            )
             if any(msg in str(e).lower() for msg in non_retry_msg):
                 download_flag = False
-                logger.error(f"Error:Failed to download models from modelscope, stop download retry, error msg:{e}")
+                logger.error(
+                    f"Error:Failed to download models from modelscope, stop download retry, error msg:{e}"
+                )
                 break
 
     return download_flag
 
 
-def _download_other_files(files_key, model_cfgs, download_files, download_dir, extract_dir):
+def _download_other_files(
+    files_key, model_cfgs, download_files, download_dir, extract_dir
+):
     if files_key not in download_files:
         download_files[files_key] = dict()
     download_files[files_key]["other_files"] = list()
     for other_file in model_cfgs[files_key]["other_files"]:
-        extract_dir_edit = extract_dir if extract_dir is not None else _generate_extract_dir(other_file, ".")
+        extract_dir_edit = (
+            extract_dir
+            if extract_dir is not None
+            else _generate_extract_dir(other_file, ".")
+        )
         tmp_file = get_file_from_jfrog(other_file, download_dir, extract_dir_edit)
         if not tmp_file or not os.path.exists(tmp_file):
             download_files["ret"] = False
@@ -476,7 +512,9 @@ def _download_raw_quant(
     if model_cfgs[files_key].get(path_key, None) is not None:
         model_path = model_cfgs[files_key][path_key]
         extract_dir_edit = (
-            extract_dir if extract_dir is not None else _generate_extract_dir(model_path, extract_dir_new)
+            extract_dir
+            if extract_dir is not None
+            else _generate_extract_dir(model_path, extract_dir_new)
         )
         download_file = get_file_from_jfrog(model_path, download_dir, extract_dir_edit)
         if not download_file or not os.path.exists(download_file):
@@ -486,7 +524,9 @@ def _download_raw_quant(
         download_files[files_key][path_key] = download_file
 
     if len(model_cfgs[files_key].get("other_files", list())) > 0:
-        _download_other_files(files_key, model_cfgs, download_files, download_dir, extract_dir)
+        _download_other_files(
+            files_key, model_cfgs, download_files, download_dir, extract_dir
+        )
 
     return True
 
@@ -515,38 +555,41 @@ def _generate_hmm_path(model_cfgs, source_type, model_type, target) -> str:
     opt_level = model_cfgs["model_info"].get("opt_level", "NA")
     model_size = model_cfgs["model_info"].get("model_size", "NA")
     hmm_suffix = str(model_cfgs["model_info"].get("hmm_suffix", "")).strip(" _")
-    quant_type = _normalize_hmm_quant_type(model_cfgs["model_info"].get("quant_type", ""))
+    quant_type = _normalize_hmm_quant_type(
+        model_cfgs["model_info"].get("quant_type", "")
+    )
     prefill_len = model_cfgs["model_info"].get("prefill_len", "")
     context_len = model_cfgs["model_info"].get("context_len", "")
     # convert val to str
     ncore = f"{ncore_val}cores" if ncore_val > 1 else "1core"
     ndevice = f"{ndevice_val}chips" if ndevice_val > 1 else "1chip"
+
     if source_type == "modelscope" and model_type in ["llm"]:
         repo_id = f"Houmo/{target}_{model_name}-{model_size}"  # repo id
         hmm_path = f"{model_name}-{model_size}"
         if quant_type:
             hmm_path += f"_{quant_type}"
-        if batch > 0:
-            hmm_path += f"_b{batch}"
-        hmm_path += f"_{ndevice}_{ncore}"
         if prefill_len:
             hmm_path += f"_{prefill_len}"
         if context_len:
             repo_id += f"_{context_len}"
             hmm_path += f"_{context_len}"
+        if batch > 0:
+            hmm_path += f"_b{batch}"
+        hmm_path += f"_{ndevice}_{ncore}"
         if hmm_suffix:
             hmm_path += f"_{hmm_suffix}"
     elif model_type in ["llm"]:
         hmm_path = f"models/{target}-{version}/{model_name}/hmm_{target}_{model_name}-{model_size}"
         if quant_type:
             hmm_path += f"_{quant_type}"
-        if batch > 0:
-            hmm_path += f"_b{batch}"
-        hmm_path += f"_{ndevice}_{ncore}"
         if prefill_len:
             hmm_path += f"_{prefill_len}"
         if context_len:
             hmm_path += f"_{context_len}"
+        if batch > 0:
+            hmm_path += f"_b{batch}"
+        hmm_path += f"_{ndevice}_{ncore}"
         if hmm_suffix:
             hmm_path += f"_{hmm_suffix}"
         hmm_path += f"_{version}.zip"
@@ -598,7 +641,9 @@ def hmatc_get_file(
 
     target = model_cfgs["target"].lower()
     if target != "xh2" and source_type == "modelscope":
-        logger.info("Error: Only in the xh2 target, modelscope is supported as the source for downloading hmm models.")
+        logger.info(
+            "Error: Only in the xh2 target, modelscope is supported as the source for downloading hmm models."
+        )
         download_files["ret"] = False
         return download_file, download_files
 
@@ -641,7 +686,9 @@ def hmatc_get_file(
         ):
             hmm_path = model_cfgs["hmm_files"]["hmm_path"]
         else:
-            hmm_path, repo_id = _generate_hmm_path(model_cfgs, source_type, model_type, target)
+            hmm_path, repo_id = _generate_hmm_path(
+                model_cfgs, source_type, model_type, target
+            )
 
         if extract_dir is not None:
             extract_dir_edit = extract_dir
@@ -656,7 +703,9 @@ def hmatc_get_file(
             base_dir = download_dir if download_dir else "."
             extract_dir_edit = os.path.abspath(os.path.join(base_dir, archive_name))
         else:
-            extract_dir_edit = _generate_extract_dir(hmm_path, os.path.abspath(os.path.join("./output", target)))
+            extract_dir_edit = _generate_extract_dir(
+                hmm_path, os.path.abspath(os.path.join("./output", target))
+            )
 
         if source_type == "modelscope" and model_type in ["llm"] and repo_id:
             version = model_cfgs["version"].lower()
@@ -678,7 +727,9 @@ def hmatc_get_file(
                         dst_item = os.path.join(extract_dir_edit, item)
                         shutil.move(src_item, dst_item)
                     shutil.rmtree(model_src_dir, ignore_errors=True)
-                    logger.info(f"Rename download model dir: {download_dir}/{hmm_path} -> {extract_dir_edit}")
+                    logger.info(
+                        f"Rename download model dir: {download_dir}/{hmm_path} -> {extract_dir_edit}"
+                    )
                 except Exception as e:
                     download_files["ret"] = False
                     logger.info(f"Error: Failed to rename donwnload dir, error msg:{e}")
@@ -687,7 +738,9 @@ def hmatc_get_file(
                 shutil.rmtree(f"{download_dir}/{hmm_path}", ignore_errors=True)
         else:
             # download from jfrog
-            download_file = get_file_from_jfrog(hmm_path, download_dir, extract_dir_edit)
+            download_file = get_file_from_jfrog(
+                hmm_path, download_dir, extract_dir_edit
+            )
             if not download_file or not os.path.exists(download_file):
                 download_files["ret"] = False
             if "hmm_files" not in download_files:
@@ -700,7 +753,9 @@ def hmatc_get_file(
             and isinstance(model_cfgs["hmm_files"]["other_files"], list)
             and len(model_cfgs["hmm_files"]["other_files"]) > 0
         ):
-            _download_other_files("hmm_files", model_cfgs, download_files, download_dir, extract_dir)
+            _download_other_files(
+                "hmm_files", model_cfgs, download_files, download_dir, extract_dir
+            )
 
     # download default files
     if (
@@ -709,13 +764,21 @@ def hmatc_get_file(
         and len(model_cfgs["modelscope_repo"].get("repo_ids", [])) > 0
     ):
         local_dirs = model_cfgs["modelscope_repo"].get("local_dirs", None)
-        if local_dirs is not None and isinstance(local_dirs, list) and len(local_dirs) > 0:
+        if (
+            local_dirs is not None
+            and isinstance(local_dirs, list)
+            and len(local_dirs) > 0
+        ):
             local_dirs = model_cfgs["modelscope_repo"]["local_dirs"]
         else:
             local_dirs = None
 
         cfg_ignore_patterns = model_cfgs["modelscope_repo"].get("ignore_patterns", None)
-        if cfg_ignore_patterns is not None and isinstance(cfg_ignore_patterns, list) and len(cfg_ignore_patterns) > 0:
+        if (
+            cfg_ignore_patterns is not None
+            and isinstance(cfg_ignore_patterns, list)
+            and len(cfg_ignore_patterns) > 0
+        ):
             ignore_patterns = model_cfgs["modelscope_repo"]["ignore_patterns"]
 
         for idx, repo_id in enumerate(model_cfgs["modelscope_repo"]["repo_ids"]):
@@ -725,7 +788,9 @@ def hmatc_get_file(
                 repo_name = repo_id.strip().rsplit("/", 1)[-1]
                 local_dir = f"{download_dir}/{repo_name}"
 
-            download_flag = _download_from_modelscope(repo_id, local_dir, ignore_patterns=ignore_patterns)
+            download_flag = _download_from_modelscope(
+                repo_id, local_dir, ignore_patterns=ignore_patterns
+            )
             if not download_flag:
                 download_files["ret"] = False
                 if os.path.exists(local_dir):
