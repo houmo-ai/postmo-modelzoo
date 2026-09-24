@@ -151,6 +151,7 @@ def _derived_lines(report: PerfReport, time_unit: str) -> list[str]:
         "audio_length_s": ("Audio Length", "s"),
         "ttft_ms": ("TTFT (Time To First Token)", time_unit),
         "tpot_ms": ("TPOT (Time Per Output Token)", f"{time_unit}/token"),
+        "decode_tps": ("Decode TPS (Decode Throughput)", _TOKENS_PER_SECOND),
         "e2e_ms": ("E2E Latency (End-to-End)", time_unit),
         "e2e_tps": ("E2E TPS (Throughput)", _TOKENS_PER_SECOND),
         "s2s_e2e_ms": ("S2S E2E Latency", time_unit),

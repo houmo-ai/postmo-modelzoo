@@ -167,6 +167,7 @@ class Qwen35Module(PostMoModule):
         patch_size: int = 16,
         lora_path: str | Path | None = None,
         ndevice: int = 1,
+        token_argmax_single: str | Path | None = None,
     ) -> None:
         self.backend = backend
         self.perf = perf if perf is not None else backend.perf
@@ -208,10 +209,54 @@ class Qwen35Module(PostMoModule):
             weight_manager=manager,
             dummy_inputs=dummy_inputs,
         )
+        self._decode_inv_block, self._decode_inv_offset = self._find_decode_inv_outputs()
         self._bind_caches()
         self._load_vision_models(vision_paths, ndevice)
         self._load_lora(lora_path)
+        self._argmax_single = self._load_standalone_argmax(
+            token_argmax_single,
+            seq_len=1,
+            role="sample",
+        )
+        if self._argmax_single is not None:
+            self._argmax_vocab_size = self._argmax_single.vocab_size
+            self._argmax_block_size = self._argmax_single.block_size
+        else:
+            self._argmax_vocab_size = self.decode_signature.vocab_size or self.prefill_signature.vocab_size
+            self._argmax_block_size = self.decode_signature.argmax_block_size
+            if self._argmax_block_size is None:
+                from postmo_engine.argmax import layout_from_model_info
+
+                token_dir = Path(decode_path).parent / "token_argmax"
+                if not token_dir.is_dir():
+                    token_dir = Path(decode_path).parent.parent / "token_argmax"
+                for hmm in sorted(token_dir.glob("*_token_argmax_s*.hmm")) if token_dir.is_dir() else []:
+                    _, block = layout_from_model_info(self.backend.model_info(hmm))
+                    if block:
+                        self._argmax_block_size = int(block)
+                        break
         self.clear_session()
+
+    def _load_standalone_argmax(
+        self,
+        path: str | Path | None,
+        *,
+        seq_len: int | None,
+        role: str,
+    ) -> Any | None:
+        if path is None:
+            return None
+        from postmo_engine.argmax.hmm import StandaloneArgmaxHmm
+
+        manager = self.backend.create_weight_manager(0)
+        return StandaloneArgmaxHmm(
+            self.backend,
+            path,
+            weight_manager=manager,
+            seq_len=seq_len,
+            model_category="llm",
+            model_role=role,
+        )
 
     def _load_vision_models(self, vision_paths, ndevice: int) -> None:
         if not vision_paths:
@@ -300,6 +345,34 @@ class Qwen35Module(PostMoModule):
     @property
     def vision_patch_capacity(self) -> int:
         return max(self.vision_patch_capacities.values(), default=0)
+
+    def _find_decode_inv_outputs(self):
+        from postmo_engine.argmax import find_inv_outputs
+
+        return find_inv_outputs(tuple(self.backend.output_names(self.decode_model)))
+
+    def _pack_inv(self, inv_block, inv_offset, hmm=None):
+        from postmo_engine.argmax import inv_metadata
+
+        vocab = hmm.vocab_size if hmm is not None else self._argmax_vocab_size
+        block = hmm.block_size if hmm is not None else self._argmax_block_size
+        if vocab is None or block is None:
+            raise ValueError(
+                "fused token-argmax layout was not found on the graph: "
+                f"vocab_size={vocab}, block_size={block}"
+            )
+        return inv_metadata(
+            inv_block,
+            inv_offset,
+            vocab_size=int(vocab),
+            block_size=int(block),
+        )
+
+    def _run_standalone_inv(self, hmm, device_logits):
+        inv = hmm.run_device_inv(device_logits)
+        if inv is None:
+            return {}
+        return self._pack_inv(inv[0], inv[1], hmm)
 
     def _validate_signatures(self) -> None:
         if self.prefill_signature.embedding_size != self.decode_signature.embedding_size:
@@ -559,10 +632,25 @@ class Qwen35Module(PostMoModule):
             }
             self._set_named_inputs(self.decode_model, values)
             self.backend.run(self.decode_model)
-            logits = self.backend.get_output(self.decode_model, signature.logits.name)
+            logits = None
+            metadata = {}
+            if self._decode_inv_block is not None:
+                metadata = self._pack_inv(
+                    self.backend.get_output(self.decode_model, self._decode_inv_block),
+                    self.backend.get_output(self.decode_model, self._decode_inv_offset),
+                )
+            else:
+                logits_name = signature.logits.name
+                if self._argmax_single is not None:
+                    metadata = self._run_standalone_inv(
+                        self._argmax_single,
+                        self.backend.get_device_output(self.decode_model, logits_name),
+                    )
+                if not metadata:
+                    logits = self.backend.get_output(self.decode_model, logits_name)
             self.session_state.context_length += 1
             self._mark_valid()
         except Exception:
             self._mark_invalid()
             raise
-        return DecodeOutputs(logits=logits)
+        return DecodeOutputs(logits=logits, metadata=metadata)

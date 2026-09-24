@@ -46,6 +46,8 @@ class Qwen36MtpEngine:
         tokenizer_path,
         *,
         lora_path=None,
+        token_argmax_single=None,
+        token_argmax_sequence=None,
         ndevice: int = 1,
         batch: int = 1,
         perf: bool | PerfTracker = False,
@@ -56,8 +58,9 @@ class Qwen36MtpEngine:
         self.perf = perf if isinstance(perf, PerfTracker) else PerfTracker.create(bool(perf))
         from postmo_engine.backend import TcimBackend
 
+        backend = TcimBackend(perf=self.perf)
         self.module = Qwen36MtpModule(
-            TcimBackend(perf=self.perf),
+            backend,
             prefill_path,
             prefill_mtp_path,
             decode_mtp_path,
@@ -66,8 +69,15 @@ class Qwen36MtpEngine:
             perf=self.perf,
             debug=debug,
             lora_path=lora_path,
+            token_argmax_single=token_argmax_single,
+            token_argmax_sequence=token_argmax_sequence,
         )
-        self.process = QwenMtpProcess(tokenizer_path, embedding_path, self.module.embedding_size, perf=self.perf)
+        self.process = QwenMtpProcess(
+            tokenizer_path,
+            embedding_path,
+            self.module.embedding_size,
+            perf=self.perf,
+        )
         self.state = QwenMtpGenerationState()
 
     @property

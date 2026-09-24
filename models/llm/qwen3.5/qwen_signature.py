@@ -59,6 +59,8 @@ class Qwen35GraphSignature:
     prefill_length: int
     context_max_length: int
     embedding_size: int
+    vocab_size: int | None = None
+    argmax_block_size: int | None = None
 
 
 def _tensor_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -87,11 +89,26 @@ def _require(inputs: dict[str, dict[str, Any]], *names: str) -> dict[str, Any]:
     raise ValueError(f"graph is missing required input {names[0]!r}")
 
 
+def _find_output(outputs: dict[str, dict[str, Any]], keyword: str) -> dict[str, Any] | None:
+    for name, item in outputs.items():
+        if keyword in name:
+            return item
+    return None
+
+
 def parse_qwen35_signature(model_info: str) -> Qwen35GraphSignature:
     payload = json.loads(model_info)
     inputs = {_tensor_item(item)["name"]: _tensor_item(item) for item in payload["input"]}
     outputs = {_tensor_item(item)["name"]: _tensor_item(item) for item in payload["output"]}
-    if "logits" not in outputs:
+    inv_block = _find_output(outputs, "token_inv_block")
+    vocab_size = None
+    if "logits" in outputs:
+        logits = _spec(outputs["logits"])
+        if logits.shape:
+            vocab_size = int(logits.shape[-1])
+    elif inv_block is not None:
+        logits = _spec(inv_block)
+    else:
         raise ValueError("graph is missing logits output")
     embeddings = _spec(_require(inputs, "input_1", "embeddings"))
     if len(embeddings.shape) != 3:
@@ -102,6 +119,15 @@ def parse_qwen35_signature(model_info: str) -> Qwen35GraphSignature:
     conv_outputs = tuple(name for name in outputs if name.startswith("conv_cache_out_"))
     recurrent_outputs = tuple(name for name in outputs if name.startswith("recurrent_state_out_"))
     custom = json.loads(payload.get("info", {}).get("custom_msg") or "{}")
+    if vocab_size is None and custom.get("vocab_size"):
+        vocab_size = int(custom["vocab_size"])
+    argmax_block_size = int(custom["block_size"]) if custom.get("block_size") else None
+    if argmax_block_size is None and vocab_size:
+        for item in (*inputs.values(), *outputs.values()):
+            shape = tuple(int(value) for value in item.get("shape") or ())
+            if len(shape) == 4 and shape[-2] * shape[-1] == vocab_size:
+                argmax_block_size = int(shape[-1])
+                break
     prefill_length = int(embeddings.shape[1])
     context_max_length = int(custom.get("context_length") or 0)
     if context_max_length <= 0 and kv_inputs:
@@ -116,7 +142,7 @@ def parse_qwen35_signature(model_info: str) -> Qwen35GraphSignature:
         valid_length=_spec(_require(inputs, "valid_length")),
         current_length=_spec(_require(inputs, "current_length")),
         attention_mask=_spec(_require(inputs, "linear_attn_mask", "attention_mask")),
-        logits=_spec(outputs["logits"]),
+        logits=logits,
         kv_inputs=kv_inputs,
         conv_inputs=conv_inputs,
         recurrent_inputs=recurrent_inputs,
@@ -125,4 +151,6 @@ def parse_qwen35_signature(model_info: str) -> Qwen35GraphSignature:
         prefill_length=prefill_length,
         context_max_length=context_max_length,
         embedding_size=int(embeddings.shape[-1]),
+        vocab_size=vocab_size,
+        argmax_block_size=argmax_block_size,
     )

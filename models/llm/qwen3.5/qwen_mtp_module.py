@@ -31,6 +31,7 @@ from postmo_engine.backend import PostMoBackend
 from postmo_engine.perf import PerfTracker
 
 from qwen_mtp_types import MtpPrefillResult, MtpStepResult, QwenMtpPrefillInputs
+from postmo_engine.argmax import find_inv_outputs, inv_metadata, layout_from_model_info
 
 _MTP_PREFILL_SCOPE = "llm_mtp.mtp_prefill"
 
@@ -46,6 +47,13 @@ def _pick(names: tuple[str, ...], *keywords: str) -> str:
 def _pick_output(names: tuple[str, ...], *keywords: str) -> str:
     """Pick an output using the aliases used by the Qwen MTP graphs."""
     return _pick(names, *keywords)
+
+
+def _find(names: tuple[str, ...], keyword: str) -> str | None:
+    for name in names:
+        if keyword in name:
+            return name
+    return None
 
 
 def _scalar(names: tuple[str, ...], backend: PostMoBackend, model, *keywords: str) -> str:
@@ -74,6 +82,8 @@ class Qwen36MtpModule:
         ndevice: int = 1,
         perf: PerfTracker | None = None,
         debug: bool = False,
+        token_argmax_single: str | Path | None = None,
+        token_argmax_sequence: str | Path | None = None,
     ) -> None:
         self.backend = backend
         self.perf = perf if perf is not None else backend.perf
@@ -96,7 +106,70 @@ class Qwen36MtpModule:
         self._describe_graphs()
         self._bind_caches()
         self._load_lora(lora_path)
+        self._argmax_single = self._load_standalone_argmax(
+            token_argmax_single,
+            seq_len=1,
+            role="sample",
+        )
+        self._argmax_sequence = self._load_standalone_argmax(
+            token_argmax_sequence,
+            seq_len=None,
+            role="sample_sequence",
+        )
+        hmm = self._argmax_single or self._argmax_sequence
+        if hmm is not None:
+            self._argmax_vocab_size = hmm.vocab_size
+            self._argmax_block_size = hmm.block_size
+        else:
+            self._argmax_vocab_size = int(
+                self.backend.get_device_output(self.prefill_model, self.prefill_logits).info.shape[-1]
+            )
+            self._argmax_block_size = (
+                self._block_size_from_model(self.draft_model, self._argmax_vocab_size)
+                or self._block_size_from_model(self.verify_model, self._argmax_vocab_size)
+                or self._block_size_from_sibling_hmm(decode_mtp_path)
+                or self._block_size_from_sibling_hmm(decode_verify_path)
+            )
         self.clear_session()
+
+    def _load_standalone_argmax(
+        self,
+        path: str | Path | None,
+        *,
+        seq_len: int | None,
+        role: str,
+    ) -> Any | None:
+        if path is None:
+            return None
+        from postmo_engine.argmax.hmm import StandaloneArgmaxHmm
+
+        manager = self.backend.create_weight_manager(0)
+        return StandaloneArgmaxHmm(
+            self.backend,
+            path,
+            weight_manager=manager,
+            seq_len=seq_len,
+            model_category="llm_mtp",
+            model_role=role,
+        )
+
+    def _block_size_from_model(self, model, vocab_size: int) -> int | None:
+        for name in self.backend.input_names(model):
+            shape = tuple(int(dimension) for dimension in self.backend.input_info(model, name).shape)
+            if len(shape) == 4 and shape[-2] * shape[-1] == vocab_size:
+                return int(shape[-1])
+        return None
+
+    def _block_size_from_sibling_hmm(self, fused_path) -> int | None:
+        fused = Path(fused_path)
+        token_dir = fused.parent.parent / "token_argmax"
+        if not token_dir.is_dir():
+            return None
+        for hmm in sorted(token_dir.glob("*_token_argmax_s*.hmm")):
+            _, block = layout_from_model_info(self.backend.model_info(hmm))
+            if block:
+                return int(block)
+        return None
 
     @staticmethod
     def _is_lora_input(name: str) -> bool:
@@ -183,7 +256,11 @@ class Qwen36MtpModule:
             "post_norm_out",
             "mtp_hidden_states",
         )
-        self.verify_logits = _pick_output(self.verify_outputs, "logits")
+        self.verify_inv_block, self.verify_inv_offset = find_inv_outputs(self.verify_outputs)
+        if self.verify_inv_block is None:
+            self.verify_logits = _pick_output(self.verify_outputs, "logits")
+        else:
+            self.verify_logits = _find(self.verify_outputs, "logits")
         self.verify_hidden_out = _pick_output(
             self.verify_outputs,
             "post_norm_hidden",
@@ -192,7 +269,11 @@ class Qwen36MtpModule:
             "post_norm_out",
             "mtp_hidden_states",
         )
-        self.draft_logits = _pick_output(self.draft_outputs, "logits")
+        self.draft_inv_block, self.draft_inv_offset = find_inv_outputs(self.draft_outputs)
+        if self.draft_inv_block is None:
+            self.draft_logits = _pick_output(self.draft_outputs, "logits")
+        else:
+            self.draft_logits = _find(self.draft_outputs, "logits")
         self.draft_hidden_out = _pick_output(
             self.draft_outputs,
             "mtp_hidden_states",
@@ -355,6 +436,27 @@ class Qwen36MtpModule:
         self.mtp_context_length += current
         self._draft_context_length = self.mtp_context_length
 
+    def _pack_inv(self, inv_block, inv_offset, hmm=None):
+        vocab = hmm.vocab_size if hmm is not None else self._argmax_vocab_size
+        block = hmm.block_size if hmm is not None else self._argmax_block_size
+        if vocab is None or block is None:
+            raise ValueError(
+                "fused token-argmax layout was not found on the graph: "
+                f"vocab_size={vocab}, block_size={block}"
+            )
+        return inv_metadata(
+            inv_block,
+            inv_offset,
+            vocab_size=int(vocab),
+            block_size=int(block),
+        )
+
+    def _run_standalone_inv(self, hmm, device_logits):
+        inv = hmm.run_device_inv(device_logits)
+        if inv is None:
+            return {}
+        return self._pack_inv(inv[0], inv[1], hmm)
+
     def draft(self, inputs: dict[str, Any]) -> MtpStepResult:
         hidden = np.asarray(inputs["hidden_state"])
         token_embedding = np.asarray(inputs["token_embedding"])
@@ -366,9 +468,25 @@ class Qwen36MtpModule:
             self.draft_current: np.array([1], np.int32),
             **self._positions(self.draft_positions, position, 1),
         }
-        logits, hidden_out = self._run(self.draft_model, values, "llm_mtp.draft", (self.draft_logits, self.draft_hidden_out))
+        self.backend.set_host_inputs(self.draft_model, values)
+        self.backend.run(self.draft_model)
+        logits = None
+        metadata = {}
+        if self.draft_inv_block is not None:
+            metadata = self._pack_inv(
+                self.backend.get_output(self.draft_model, self.draft_inv_block),
+                self.backend.get_output(self.draft_model, self.draft_inv_offset),
+            )
+        elif self._argmax_single is not None:
+            metadata = self._run_standalone_inv(
+                self._argmax_single,
+                self.backend.get_device_output(self.draft_model, self.draft_logits),
+            )
+        if not metadata:
+            logits = np.asarray(self.backend.get_output(self.draft_model, self.draft_logits))
+        hidden_out = np.asarray(self.backend.get_output(self.draft_model, self.draft_hidden_out))
         self._draft_context_length += 1
-        return MtpStepResult(np.asarray(logits), np.asarray(hidden_out)[:, -1:, :].copy())
+        return MtpStepResult(logits, hidden_out[:, -1:, :].copy(), metadata)
 
     def verify(self, inputs: dict[str, Any]) -> MtpStepResult:
         embeddings = np.asarray(inputs["embeddings"])
@@ -381,8 +499,24 @@ class Qwen36MtpModule:
         }
         mask = _pick(self.verify_inputs, "linear_attn_mask", "attention_mask")
         values[mask] = np.ones((1, self.verify_length), np.float16)
-        logits, hidden = self._run(self.verify_model, values, "llm_mtp.verify", (self.verify_logits, self.verify_hidden_out))
-        return MtpStepResult(np.asarray(logits), np.asarray(hidden))
+        self.backend.set_host_inputs(self.verify_model, values)
+        self.backend.run(self.verify_model)
+        logits = None
+        metadata = {}
+        if self.verify_inv_block is not None:
+            metadata = self._pack_inv(
+                self.backend.get_output(self.verify_model, self.verify_inv_block),
+                self.backend.get_output(self.verify_model, self.verify_inv_offset),
+            )
+        elif self._argmax_sequence is not None:
+            metadata = self._run_standalone_inv(
+                self._argmax_sequence,
+                self.backend.get_device_output(self.verify_model, self.verify_logits),
+            )
+        if not metadata:
+            logits = np.asarray(self.backend.get_output(self.verify_model, self.verify_logits))
+        hidden = np.asarray(self.backend.get_output(self.verify_model, self.verify_hidden_out))
+        return MtpStepResult(logits, hidden, metadata)
 
     def commit_verify_cache(self, accepted_steps: int) -> None:
         if accepted_steps <= 0 or accepted_steps > self.verify_length:

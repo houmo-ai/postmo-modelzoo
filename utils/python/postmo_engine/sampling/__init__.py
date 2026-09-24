@@ -26,6 +26,7 @@ from .greedy import (
     SamplingContext,
     SamplingParams,
     TokenSampler,
+    is_pure_greedy,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "SamplingContext",
     "SamplingParams",
     "TokenSampler",
+    "is_pure_greedy",
 ]

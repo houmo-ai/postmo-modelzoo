@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from postmo_engine.argmax import rebuild_from_metadata
 from postmo_engine.core import SampleResult
 
 
@@ -95,7 +96,15 @@ class SamplingContext:
 class TokenSampler:
     """Apply logits processing and select with argmax or RNG sampling."""
 
-    def argmax(self, logits: Any, context: SamplingContext) -> SampleResult:
+    def argmax(
+        self,
+        logits: Any,
+        context: SamplingContext,
+        metadata: dict[str, Any] | None = None,
+    ) -> SampleResult:
+        token_ids = rebuild_from_metadata(metadata)
+        if token_ids is not None:
+            return SampleResult(token_id=int(token_ids.reshape(-1)[-1]))
         probabilities = self.processed_probs(logits, context)
         return SampleResult(token_id=int(np.argmax(probabilities)))
 
@@ -206,6 +215,24 @@ class TokenSampler:
         if values.ndim == 0:
             raise ValueError("logits must have a vocabulary dimension")
         return values.reshape(-1, values.shape[-1])[-1]
+
+
+def is_pure_greedy(params: SamplingParams) -> bool:
+    """True when host argmax matches the on-device argmax result exactly.
+
+    The on-device argmax selects ``argmax(logits)`` without any logits
+    processing (temperature / top-k / top-p / penalties).  Those steps only
+    match host greedy when they are at their identity defaults and the caller
+    explicitly requested argmax.
+    """
+    return bool(
+        params.do_argmax
+        and params.temperature == 1.0
+        and params.top_p == 1.0
+        and params.presence_penalty == 0.0
+        and params.repetition_penalty == 1.0
+        and (params.top_k is None or params.top_k == 1)
+    )
 
 
 GreedySamplingParams = SamplingParams

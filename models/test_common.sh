@@ -36,6 +36,7 @@ parse_args() {
     MTP="${MTP:-false}"
     LORA="${LORA:-false}"
     DFLASH="${DFLASH:-false}"
+    ARGMAX="${ARGMAX:-false}"
     NDEVICE="${NDEVICE:-}"
     CONTEXT_LENGTH="${CONTEXT_LENGTH:-}"
     PREFILL_LENGTH="${PREFILL_LENGTH:-}"
@@ -82,6 +83,10 @@ parse_args() {
                 ;;
             --dflash)
                 DFLASH="true"
+                shift
+                ;;
+            --argmax)
+                ARGMAX="true"
                 shift
                 ;;
             -b|--batch)

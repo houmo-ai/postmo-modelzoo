@@ -207,6 +207,7 @@ class HmQwen35:
                 repetition_penalty=args.repetition_penalty,
                 seed=args.seed,
             ),
+            token_argmax_single=args.token_argmax_single,
             perf=args.perf,
             aggregate_parents=False,
             backend=backend,
@@ -358,6 +359,13 @@ def get_args() -> argparse.ArgumentParser:
         default=None,
         help="export request, preprocess, and Prefill Runtime data under this directory",
     )
+    parser.add_argument(
+        "--token-argmax-single",
+        dest="token_argmax_single",
+        type=str,
+        default=None,
+        help="standalone token-argmax HMM for decode logits [1,1,V]; default off",
+    )
     return parser
 
 
@@ -465,7 +473,7 @@ def main() -> None:
             model,
             args,
             args.question,
-            images=args.image_path or DEFAULT_IMAGE_PATHS if supports_vision else None,
+            images=args.image_path or (DEFAULT_IMAGE_PATHS if supports_vision else None),
             keep_history=False,
         )
         return
@@ -477,7 +485,11 @@ def main() -> None:
         if question.lower() == "switch lora":
             _switch_lora(model)
             continue
-        images = _read_images(args.image_path) if supports_vision else None
+        images = (
+            _read_images(args.image_path or (DEFAULT_IMAGE_PATHS if supports_vision else None))
+            if supports_vision
+            else None
+        )
         _run_once(model, args, question, images=images, keep_history=keep_history)
         keep_history = bool(args.history)
 

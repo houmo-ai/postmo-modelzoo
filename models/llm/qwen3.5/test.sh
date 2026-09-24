@@ -16,6 +16,7 @@ show_model_help() {
     echo "  --mtp                   Enable MTP. If name/size are omitted, defaults to qwen3.8-27b."
     echo "                          Used by get_model.py, ptq.py, build.py, and python/demo_mtp.py."
     echo "  --dflash                Enable DFlash2 mode (qwen3.8-27b). Demo uses python/demo_dflash.py."
+    echo "  --argmax                Download token-argmax HMM packages (qwen3.8-27b) and run scheme B demo."
     echo "  --lora                   Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
     echo "  --ndevice               Number of devices for python demos, cpp demo, and llm_perf. Default: 1."
     echo "  --context_length        Context length for get_model.py and build.py, such as 128k, 256k, or a token count."
@@ -33,6 +34,7 @@ MODEL_SIZE="35b-a3b"
 NDEVICE=1
 MTP="false"
 DFLASH="false"
+ARGMAX="false"
 LOAD_MODE=""
 
 MODEL_NAME_EXPLICIT="false"
@@ -63,8 +65,8 @@ if [ "${MTP}" = "true" ] && [ "${LORA}" != "true" ]; then
     fi
 fi
 
-if [ "${DFLASH}" = "true" ] && { [ "${MTP}" = "true" ] || [ "${LORA}" = "true" ]; }; then
-    echo "Error: DFlash2 mode cannot be combined with MTP or LoRA." >&2
+if [ "${DFLASH}" = "true" ] && { [ "${MTP}" = "true" ] || [ "${LORA}" = "true" ] || [ "${ARGMAX}" = "true" ]; }; then
+    echo "Error: DFlash2 mode cannot be combined with MTP, LoRA, or argmax." >&2
     exit 1
 fi
 
@@ -75,7 +77,16 @@ if [ "${DFLASH}" = "true" ]; then
     if [ "${MODEL_SIZE_EXPLICIT}" = "false" ]; then
         MODEL_SIZE="27b"
     fi
+fi
+
+if [ "${ARGMAX}" = "true" ]; then
+    if [ "${MODEL_NAME_EXPLICIT}" = "false" ]; then
+        MODEL_NAME="qwen3.8"
     fi
+    if [ "${MODEL_SIZE_EXPLICIT}" = "false" ]; then
+        MODEL_SIZE="27b"
+    fi
+fi
 
 context_length_tokens() {
     local value="${1,,}"
@@ -216,6 +227,9 @@ if should_run_step "demo"; then
         if [ "${DFLASH}" = "true" ]; then
             GET_MODEL_ARGS+=(--dflash)
         fi
+        if [ "${ARGMAX}" = "true" ]; then
+            GET_MODEL_ARGS+=(--argmax)
+        fi
         if [ -n "${QUANT_TYPE}" ]; then
             GET_MODEL_ARGS+=(--quant_type "${QUANT_TYPE}")
         fi
@@ -239,12 +253,24 @@ if should_run_step "demo"; then
         fi
 
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}")
+        if [ "${ARGMAX}" = "true" ]; then
+            demo_args+=(
+                --token-argmax-single "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_token_argmax_s1.hmm"
+                --token-argmax-sequence "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_token_argmax_s5.hmm"
+            )
+        fi
         python3 python/demo_mtp.py "${demo_args[@]}"
     else
         if [ "${LORA}" = "true" ]; then
             demo_args+=(--lora)
         fi
         demo_args+=("${SYSTEM_PROMPT_ARGS[@]}" "${DO_ARGMAX_ARGS[@]}")
+        if [ "${ARGMAX}" = "true" ]; then
+            demo_args+=(
+                --do-argmax --topk 1 --topp 1
+                --token-argmax-single "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_token_argmax_s1.hmm"
+            )
+        fi
         python3 python/demo.py "${demo_args[@]}"
         if [ "${LORA}" = "true" ]; then
             echo "Skip prefix caching, cpp demo, and llm_perf in LoRA mode."

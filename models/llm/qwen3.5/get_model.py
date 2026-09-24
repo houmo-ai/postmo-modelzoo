@@ -138,6 +138,13 @@ def get_args() -> argparse.Namespace:
         default=False,
         help="whether to download a DFlash2 model (qwen3.8-27b)",
     )
+    parser.add_argument(
+        "--argmax",
+        dest="argmax",
+        action="store_true",
+        default=False,
+        help="whether to download token-argmax HMM packages (qwen3.8-27b)",
+    )
     args = parser.parse_args()
     return args
 
@@ -164,12 +171,16 @@ def _move_lora_dataset_to_work_dirs(download_dir: str) -> None:
 def _get_resource_model_size(model_size: str, args: argparse.Namespace) -> str:
     if args.mtp and args.lora:
         return f"{model_size}-mtp-lora"
+    if args.mtp and args.argmax:
+        return f"{model_size}-mtp-argmax"
     if args.mtp:
         return f"{model_size}-mtp"
     if args.lora:
         return f"{model_size}-lora"
     if args.dflash:
         return f"{model_size}-dflash2"
+    if args.argmax:
+        return f"{model_size}-argmax"
     return model_size
 
 

@@ -20,12 +20,14 @@
 # SPDX-License-Identifier: Apache-2.0
 import os
 import shutil
+import json
 import numpy as np
 import time
 import multiprocessing
 import argparse
 import glob
 from dataclasses import dataclass
+from pathlib import Path
 from hmatc.exec.xh2_exec import Xh2Exec
 from hmatc.utils.utils import (
     find_hmonnx_file,
@@ -112,6 +114,37 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--mtp", dest="mtp", action="store_true", default=False, help="enable mtp optimization")
     parser.add_argument("--lora", dest="lora", action="store_true", default=False, help="enable lora mode")
     parser.add_argument("--dflash", dest="dflash", action="store_true", default=False, help="enable dflash2 mode")
+    parser.add_argument("--argmax", dest="argmax", action="store_true", default=False, help="compile + validate the standalone token-argmax HMMs (Scheme B; ONNX must be exported first via argmax/token_argmax.py --action export)")
+    parser.add_argument("--argmax-only", dest="argmax_only", action="store_true", default=False, help="skip main-graph (prefill/decode/visual/MTP) compilation; compile only the requested auxiliary graphs (--argmax and/or --fused). Useful when main-graph HMMs are pre-downloaded")
+    parser.add_argument("--argmax-vocab-size", dest="argmax_vocab_size", type=int, default=248320, help="vocab size the argmax HMMs are compiled for")
+    parser.add_argument("--argmax-block-size", dest="argmax_block_size", type=int, default=512, help="block size the argmax HMMs are compiled for")
+    parser.add_argument(
+        "--argmax-seq-lens",
+        dest="argmax_seq_lens",
+        type=int,
+        nargs="+",
+        default=None,
+        help="sequence lengths to compile argmax HMMs for; "
+        "default: [1, 5] for MTP, [1] otherwise",
+    )
+    parser.add_argument(
+        "--fused",
+        dest="fused_onnx",
+        type=str,
+        action="append",
+        default=None,
+        help="compile a pre-composed fused (Scheme A) ONNX into an HMM. "
+        "Value is 'onnx_path' or 'onnx_path=hmm_name' (repeatable). "
+        "The ONNX must already be fused via argmax/token_argmax.py --action compose.",
+    )
+    parser.add_argument(
+        "--fused-llm-opt",
+        dest="fused_llm_opt",
+        action="store_true",
+        default=False,
+        help="compile fused HMMs with llm_opt=True (int8 KV cache); "
+        "leave unset for float16 cache (e.g. fused MTP draft)",
+    )
     # fmt: on
 
     args = parser.parse_args()
@@ -494,6 +527,139 @@ def _get_visual_model_name(model_name: str, model_size: str, visual_dir: str) ->
     return f"{model_name}-{model_size}_visual_{resolution_suffix}"
 
 
+def build_argmax(
+    *,
+    output_dir: str,
+    model_name: str,
+    model_size: str,
+    ncore: int,
+    j: int,
+    vocab_size: int,
+    block_size: int,
+    seq_lens: list[int],
+    target: str = "xh2",
+) -> list[Path]:
+    """Compile + validate the standalone block_offset_i16 token-argmax HMMs.
+
+    The argmax ONNX must already exist (produce it separately with
+    ``argmax/token_argmax.py --action export``); this step only compiles and
+    then validates the compiled HMM against boundary cases.  One HMM is
+    produced per requested ``seq_len`` (typically ``[1]`` for a plain decode,
+    or ``[1, 5]`` for MTP draft + verify).  Returns the compiled ``.hmm``
+    paths.
+    """
+    from argmax.token_argmax import action_validate
+
+    hmm_dir = Path(output_dir) / "token_argmax"
+    hmm_dir.mkdir(parents=True, exist_ok=True)
+    built: list[Path] = []
+    for seq_len in seq_lens:
+        name = f"{model_name}-{model_size}_token_argmax_s{seq_len}"
+        onnx_path = hmm_dir / f"{name}.onnx"
+        hmm_path = hmm_dir / f"{name}.hmm"
+
+        if not onnx_path.exists():
+            raise FileNotFoundError(
+                f"argmax ONNX not found: {onnx_path}\n"
+                "Export it first with, e.g.:\n"
+                f"  python3 argmax/token_argmax.py --action export "
+                f"--output-onnx {onnx_path} "
+                f"--vocab-size {vocab_size} --block-size {block_size} "
+                f"--seq-len {seq_len}"
+            )
+
+        validate_args = argparse.Namespace(
+            argmax_onnx=str(onnx_path),
+            argmax_hmm=str(hmm_path),
+            hmm_name=name,
+            ncore=ncore,
+            target=target,
+            output_dir=str(hmm_dir),
+            work_dir=None,
+            llm_opt=True,
+            parallel_jobs=j,
+            vocab_size=vocab_size,
+            block_size=block_size,
+            seed=0,
+            batch_size=1,
+            seq_len=seq_len,
+            output_root=str(hmm_dir),
+            timestamp="",
+            device_id=0,
+            input_name="logits",
+            inv_block_output="token_inv_block",
+            inv_offset_output="token_inv_offset",
+            compile=True,
+            compile_only=False,
+        )
+        print(f"\n===> {name} compile + validate start...")
+        result = action_validate(validate_args)
+        if not result["passed"]:
+            raise RuntimeError(
+                f"{name} token-argmax validation failed: "
+                f"{json.dumps(result['cases'], ensure_ascii=False)}"
+            )
+        built.append(hmm_path)
+    return built
+
+
+def build_fused(
+    *,
+    fused_onnx: list[str],
+    output_dir: str,
+    model_name: str,
+    model_size: str,
+    ncore: int,
+    j: int,
+    context_length: int,
+    flash_attention: int,
+    llm_opt: bool,
+    ndevice: int = 1,
+) -> list[Path]:
+    """Compile pre-composed fused (Scheme A) ONNX graphs into HMMs.
+
+    Each ``fused_onnx`` entry is ``onnx_path`` or ``onnx_path=hmm_name``.  The
+    fused ONNX must already be produced by ``argmax/token_argmax.py
+    --action compose`` (this step only compiles).  Returns the compiled
+    ``.hmm`` paths.
+    """
+    if not fused_onnx:
+        return []
+    built: list[Path] = []
+    for entry in fused_onnx:
+        if "=" in entry:
+            onnx_path, hmm_name = entry.rsplit("=", 1)
+        else:
+            onnx_path = entry
+            hmm_name = os.path.splitext(os.path.basename(entry))[0]
+        onnx_path = Path(onnx_path)
+        if not onnx_path.is_file():
+            raise FileNotFoundError(
+                f"fused ONNX not found: {onnx_path}\n"
+                "Produce it first with, e.g.:\n"
+                "  python3 argmax/token_argmax.py --action compose "
+                "--base-onnx <decode.onnx> --argmax-onnx <argmax.onnx> "
+                f"--output-onnx {onnx_path} --output-prefix <prefix>"
+            )
+        fused_dir = Path(output_dir) / "fused"
+        fused_dir.mkdir(parents=True, exist_ok=True)
+        hmm_path = fused_dir / f"{hmm_name}.hmm"
+        print(f"\n===> {hmm_name} fused compile start...")
+        Xh2Exec.build_from_hmonnx(
+            output=str(fused_dir),
+            ncore=ncore,
+            parallel_jobs=j,
+            hmonnx=str(onnx_path),
+            hmm_name=hmm_name,
+            flash_attn=flash_attention,
+            context_length=context_length,
+            ndevice=ndevice,
+            llm_opt=llm_opt,
+        )
+        built.append(hmm_path)
+    return built
+
+
 if __name__ == "__main__":
     args = get_args()
     print(args)
@@ -604,24 +770,51 @@ if __name__ == "__main__":
                 print(f'\n===> {build_kwargs["hmm_name"]} build start...')
                 Xh2Exec.build_from_hmonnx(output=output_dir, ncore=ncore, parallel_jobs=j, **build_kwargs)
 
-        build_visual()
+        if not args.argmax_only:
+            build_visual()
 
-        if args.lora:
-            lora_build_dirs, lora_backup_dirs = prepare_lora_build_dirs(model_dir)
-            model_dirs = build_lora_adapters(
-                lora_build_dirs,
-                lora_backup_dirs,
-                model_dir,
-                output_dir,
-                model_name,
-                model_size,
-                run_build,
+            if args.lora:
+                lora_build_dirs, lora_backup_dirs = prepare_lora_build_dirs(model_dir)
+                model_dirs = build_lora_adapters(
+                    lora_build_dirs,
+                    lora_backup_dirs,
+                    model_dir,
+                    output_dir,
+                    model_name,
+                    model_size,
+                    run_build,
+                )
+            else:
+                model_dirs = run_build()
+
+            if args.mtp:
+                run_mtp_build()
+
+        if args.argmax:
+            build_argmax(
+                output_dir=output_dir,
+                model_name=model_name,
+                model_size=model_size,
+                ncore=ncore,
+                j=j,
+                vocab_size=args.argmax_vocab_size,
+                block_size=args.argmax_block_size,
+                seq_lens=args.argmax_seq_lens or ([1, 5] if args.mtp else [1]),
             )
-        else:
-            model_dirs = run_build()
 
-        if args.mtp:
-            run_mtp_build()
+        if args.fused_onnx:
+            build_fused(
+                fused_onnx=args.fused_onnx,
+                output_dir=output_dir,
+                model_name=model_name,
+                model_size=model_size,
+                ncore=ncore,
+                j=j,
+                context_length=args.context_length,
+                flash_attention=llm_flash_attention,
+                llm_opt=args.fused_llm_opt,
+                ndevice=ndevice,
+            )
 
     if args.stage == "test" or args.stage == "all":
         if model_dirs is None:

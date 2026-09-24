@@ -222,6 +222,9 @@ python3 ptq.py \
 - `qwen3.5/9b`
 - `qwen3.6/27b`
 - `qwen3.6/35b-a3b`
+- `qwen3.8/27b`（`qwen3_8_27b_full_mtp.yaml`）
+
+MTP 默认关闭（`test.sh` 的 `MTP=false`）。本机 greedy 中文说明文上 verify 比标准 decode 更贵、accepted/round 偏低时，MTP 不一定更快。建议在目标 prompt 上先看 accepted/round（大约 ≥ 2.6）以及 `verify.run` 对比 `decode.run`，再决定是否 `--mtp`。不要把 MTP 当成量化开关。
 
 对没有对应 `_mtp.yaml` 文件的模型使用 `--mtp` 时，`ptq.py` 会在最终工作流文件检查
 阶段报 `Workflow config not found`。DFlash、GPTQ 或其他变体可通过
@@ -293,11 +296,32 @@ MTP 演示：
 python3 python/demo_mtp.py --model_name qwen3.6 --model_size 35b-a3b
 ```
 
+Qwen3.8-27B 同样走本目录 demo，只换 `--model_name` / `--model_size`：
+
+```bash
+python3 python/demo.py --model_name qwen3.8 --model_size 27b
+python3 python/demo_mtp.py --model_name qwen3.8 --model_size 27b
+```
+
 Qwen3.8-27B DFlash2 演示（纯文本或图片输入均可）：
 
 ```bash
 python3 python/demo_dflash.py --model_name qwen3.8 --model_size 27b
 python3 python/demo_dflash.py --model_name qwen3.8 --model_size 27b --image_path /path/to/image.jpg
+```
+
+独立 token-argmax（方案 B）默认关闭，不改量化主图。需要时先按 `argmax/token_argmax.py --action export` 和 `argmax/token_argmax.py --action validate --compile` 编单 token 小图（`[1,1,V]`）和序列小图（`[1,S,V]`），再把路径传给 demo。HMM 必须和当前模型的 `vocab_size` 一致；Qwen3.6-35B-A3B 为 248320，Qwen3.8-27B 接入前先核对 HF `config.json`，不要默认复用 248320 产物。纯 greedy（需 `--do-argmax --topk 1 --topp 1`）且提供 `--token-argmax-single` 时，标准 decode / MTP draft logits 走 D2D skip-copy 绑进独立 HMM；同时提供 `--token-argmax-sequence` 时 MTP verify 的 `[1,S,V]`（S 由 HMM 输入形状决定，无需写死）同样 skip-copy。host 只读回 `token_inv_block` / `token_inv_offset`；未开 flag 或非纯 greedy（temperature / top-p / penalty / top-k 不是默认）时方案 B 回退 host `GreedySampler`（不静默吞掉采样参数）。Prefill 本路径仍是 host logits。
+
+方案 A（argmax 熔进 draft/verify 主图）同样默认关闭。Module 发现 fused HMM 带 `draft_token_inv_*` / `verify_token_inv_*` 后不再 `get_output(logits)`，host 只读 inv 与 hidden。不要同时开 `--token-argmax-single/--token-argmax-sequence`。可用产物是 composed ONNX（`output/xh2/composed_{draft,verify}_argmax_nokeep.onnx`）和 `argmax/reports/a_nokeep_logits/` 的编译记录；打包成 19G/1.2G 的 fused HMM 已删，LQ50 24G 载不进，**不要再编同一套去跑 demo**。
+
+```bash
+python3 python/demo.py --model_name qwen3.6 --model_size 35b-a3b \
+  --do-argmax --topk 1 --topp 1 \
+  --token-argmax-single argmax/reports/b_standalone_s1/token_argmax_s1.hmm
+
+python3 python/demo_mtp.py --model_name qwen3.6 --model_size 35b-a3b \
+  --token-argmax-single argmax/reports/b_standalone_s1/token_argmax_s1.hmm \
+  --token-argmax-sequence argmax/reports/b_standalone_s5/token_argmax_s5.hmm
 ```
 
 LoRA 演示：

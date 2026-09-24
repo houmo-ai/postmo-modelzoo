@@ -388,7 +388,9 @@ class Qwen35Process(PostMoProcessor):
     ):
         if not isinstance(outputs, DecodeOutputs):
             raise TypeError("outputs must be DecodeOutputs")
-        return self.sampler.sample(np.asarray(outputs.logits), context)
+        if outputs.metadata:
+            return self.sampler.argmax(outputs.logits, context, outputs.metadata)
+        return self.sampler.sample(outputs.logits, context)
 
     def decode_text(
         self,

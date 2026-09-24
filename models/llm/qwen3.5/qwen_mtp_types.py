@@ -21,6 +21,7 @@
 """Qwen MTP model-local request, state, and stage data."""
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -53,8 +54,9 @@ class MtpPrefillResult:
 
 @dataclass(frozen=True)
 class MtpStepResult:
-    logits: np.ndarray
+    logits: Any
     hidden: np.ndarray
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

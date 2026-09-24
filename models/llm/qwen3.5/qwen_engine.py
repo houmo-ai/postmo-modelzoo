@@ -38,12 +38,16 @@ from qwen_module import Qwen35Module
 from postmo_engine.perf import PerfTracker
 from qwen_process import Qwen35Process
 from qwen_types import Qwen35Request
-from postmo_engine.sampling import SamplingContext, SamplingParams
+from postmo_engine.sampling import SamplingContext, SamplingParams, TokenSampler, is_pure_greedy
 
 _LLM_E2E_SCOPE = "llm.e2e"
 _LLM_TTFT_SCOPE = "llm.ttft"
 _LLM_PREFILL_SCOPE = "llm.prefill"
 _LLM_DECODE_SCOPE = "llm.decode"
+
+
+def _device_argmax_loaded(module: Qwen35Module) -> bool:
+    return bool(module._decode_inv_block is not None or module._argmax_single is not None)
 
 
 def _local_dump_images(images: tuple[object, ...]) -> tuple[Path, ...]:
@@ -121,6 +125,8 @@ class Qwen35Engine(PostMoEngine):
         ndevice: int = 1,
         batch: int = 1,
         sampling_params: SamplingParams | None = None,
+        sampler: TokenSampler | None = None,
+        token_argmax_single: str | Path | None = None,
         vision_paths: dict[int, str] | None = None,
         vision_min_pixels: int = 65536,
         num_position_embeddings: int = 2304,
@@ -202,7 +208,17 @@ class Qwen35Engine(PostMoEngine):
             patch_size=patch_size,
             lora_path=lora_path,
             ndevice=ndevice,
+            token_argmax_single=token_argmax_single,
         )
+        effective_params = sampling_params or SamplingParams()
+        if _device_argmax_loaded(module):
+            if sampling_params is None:
+                effective_params = SamplingParams(do_argmax=True, top_k=None, top_p=1.0)
+            elif not is_pure_greedy(effective_params):
+                raise ValueError(
+                    "on-device argmax (Scheme A/B) requires pure greedy sampling "
+                    "(do_argmax=True, top_k in (None, 1), top_p=1, temperature=1)"
+                )
         process = Qwen35Process(
             tokenizer,
             embedding,
@@ -210,11 +226,12 @@ class Qwen35Engine(PostMoEngine):
             vision_min_pixels=vision_min_pixels,
             vision_max_pixels=module.vision_patch_capacity * patch_size**2 if module.vision_models else 1536 * 32 * 32,
             patch_size=patch_size,
+            sampler=sampler,
         )
         return cls(
             process,
             module,
-            sampling_params=sampling_params,
+            sampling_params=effective_params,
             vision_min_pixels=vision_min_pixels,
             num_position_embeddings=num_position_embeddings,
             visual_rope_cache_length=visual_rope_cache_length,
@@ -253,6 +270,11 @@ class Qwen35Engine(PostMoEngine):
             raise TypeError("request must be an EngineRequest or Qwen35Request")
         if images and not self.module.vision_models:
             raise ValueError("no Qwen3.5 Vision graphs are loaded")
+        if _device_argmax_loaded(self.module) and not is_pure_greedy(self.sampling_params):
+            raise ValueError(
+                "on-device argmax (Scheme A/B) requires pure greedy sampling "
+                "(do_argmax=True, top_k in (None, 1), top_p=1, temperature=1)"
+            )
         self.last_result = None
         sampled_tokens: list[int] = []
         visible_tokens: list[int] = []

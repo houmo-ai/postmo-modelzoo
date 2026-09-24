@@ -33,6 +33,10 @@ from qwen_mtp_types import (
     VerifyResult,
 )
 from qwen_mtp_types import QwenMtpPrefillInputs
+from postmo_engine.argmax import rebuild_from_metadata
+from postmo_engine.sampling import SamplingContext, SamplingParams, TokenSampler
+
+_ARGMAX_CONTEXT = SamplingContext.create(SamplingParams(do_argmax=True))
 
 
 def _as_numpy(value):
@@ -48,6 +52,13 @@ def _as_numpy(value):
 def _argmax_last_logits(logits) -> int:
     values = np.asarray(logits)
     return int(np.argmax(values.reshape(-1, values.shape[-1])[-1]))
+
+
+def _token_ids_from_outputs(metadata) -> np.ndarray | None:
+    token_ids = rebuild_from_metadata(metadata)
+    if token_ids is None:
+        return None
+    return np.asarray(token_ids, dtype=np.int32).reshape(-1)
 
 
 def _stable(character: str) -> bool:
@@ -75,6 +86,7 @@ class QwenMtpProcess:
 
         self.perf = perf
         self.embedding_size = int(embedding_size)
+        self.sampler = TokenSampler()
         self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=True)
         value = torch.load(Path(embedding_path), map_location="cpu", weights_only=False)
         if isinstance(value, dict):
@@ -137,12 +149,12 @@ class QwenMtpProcess:
             "embeddings": self.embed(token_ids),
         }
 
-    @staticmethod
-    def argmax_prefill_outputs(outputs: MtpPrefillResult) -> int:
+    def argmax_prefill_outputs(self, outputs: MtpPrefillResult) -> int:
         return _argmax_last_logits(outputs.logits)
 
-    @staticmethod
-    def argmax_draft_outputs(outputs: MtpStepResult) -> int:
+    def argmax_draft_outputs(self, outputs: MtpStepResult) -> int:
+        if outputs.metadata:
+            return self.sampler.argmax(outputs.logits, _ARGMAX_CONTEXT, outputs.metadata).token_id
         return _argmax_last_logits(outputs.logits)
 
     def verify_speculative(
@@ -150,16 +162,23 @@ class QwenMtpProcess:
         outputs: MtpStepResult,
         draft: DraftResult,
     ) -> VerifyResult:
-        values = np.asarray(outputs.logits)
-        rows = values.reshape(-1, values.shape[-1])
-        if rows.shape[0] < len(draft.tokens) + 1:
+        predicted = _token_ids_from_outputs(outputs.metadata)
+        if predicted is None:
+            values = np.asarray(outputs.logits)
+            rows = values.reshape(-1, values.shape[-1])
+            if rows.shape[0] < len(draft.tokens) + 1:
+                raise ValueError("Verify logits do not cover Draft tokens and next token")
+            predicted = np.array(
+                [int(np.argmax(rows[index])) for index in range(rows.shape[0])]
+            )
+        if predicted.shape[0] < len(draft.tokens) + 1:
             raise ValueError("Verify logits do not cover Draft tokens and next token")
         accepted = 0
         for index, token in enumerate(draft.tokens):
-            if int(np.argmax(rows[index])) != token:
+            if int(predicted[index]) != token:
                 break
             accepted += 1
-        next_token = int(np.argmax(rows[accepted]))
+        next_token = int(predicted[accepted])
         return VerifyResult(
             draft.tokens,
             accepted,

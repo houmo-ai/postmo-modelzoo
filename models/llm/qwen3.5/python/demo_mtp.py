@@ -61,6 +61,8 @@ class HmQwen36Mtp:
         batch: int = 1,
         perf: bool = False,
         debug: bool = False,
+        token_argmax_single=None,
+        token_argmax_sequence=None,
     ):
         from qwen_mtp_engine import Qwen36MtpEngine
 
@@ -77,6 +79,8 @@ class HmQwen36Mtp:
             embedding_path,
             tokenizer_path,
             lora_path=lora_path,
+            token_argmax_single=token_argmax_single,
+            token_argmax_sequence=token_argmax_sequence,
             ndevice=ndevice,
             batch=batch,
             perf=perf,
@@ -295,6 +299,20 @@ def get_args() -> argparse.ArgumentParser:
         nargs="?",
         const=True,
     )
+    parser.add_argument(
+        "--token-argmax-single",
+        dest="token_argmax_single",
+        type=str,
+        default=None,
+        help="standalone token-argmax HMM for MTP draft logits [1,1,V]; default off",
+    )
+    parser.add_argument(
+        "--token-argmax-sequence",
+        dest="token_argmax_sequence",
+        type=str,
+        default=None,
+        help="standalone token-argmax HMM for MTP verify logits [1,S,V]; default off",
+    )
     return parser
 
 
@@ -387,6 +405,8 @@ def main():
         batch=args.batch,
         perf=args.perf,
         debug=args.debug,
+        token_argmax_single=args.token_argmax_single,
+        token_argmax_sequence=args.token_argmax_sequence,
     )
 
     if args.it:

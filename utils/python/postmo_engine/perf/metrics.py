@@ -113,6 +113,7 @@ def _derive_llm_metrics(
     decode_ms = _scope_ms(report, "llm.decode")
     if decode_ms is not None and decode_tokens is not None:
         values["tpot_ms"] = decode_ms / decode_tokens
+        values["decode_tps"] = decode_tokens * 1000 / decode_ms
 
 
 def _derive_llm_mtp_metrics(
@@ -132,6 +133,7 @@ def _derive_llm_mtp_metrics(
         values["decode_active_ms"] = decode_active_ms
         if decode_tokens is not None:
             values["decode_active_tps"] = decode_tokens * 1000 / decode_active_ms
+            values["decode_tps"] = decode_tokens * 1000 / decode_active_ms
             values["tpot_ms"] = decode_active_ms / decode_tokens
 
     draft_tokens = _positive_number(metrics.get("draft_tokens"))
