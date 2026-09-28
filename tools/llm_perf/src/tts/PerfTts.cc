@@ -268,11 +268,13 @@ class PerfTts::Impl {
     waveform.reserve(settings_.expected_audio_samples);
     size_t frames_seen = 0;
     bool first_audio_seen = false;
+    Clock::duration progress_io{};
 
     const auto emit_audio = [&](std::vector<float> audio) {
       if (audio.empty()) return;
       if (!first_audio_seen) {
-        result.ttfa_ms = Milliseconds(Clock::now() - run_start);
+        result.ttfa_ms =
+            Milliseconds(Clock::now() - run_start - progress_io);
         first_audio_seen = true;
       }
       waveform.insert(waveform.end(), audio.begin(), audio.end());
@@ -299,13 +301,15 @@ class PerfTts::Impl {
             decoder_frames.clear();
           }
           if (progress_callback) {
+            const auto progress_start = Clock::now();
             progress_callback(frames_seen, settings_.target_codec_frames);
+            progress_io += Clock::now() - progress_start;
           }
           return true;
         });
 
     const auto run_end = Clock::now();
-    result.e2e_ms = Milliseconds(run_end - run_start);
+    result.e2e_ms = Milliseconds(run_end - run_start - progress_io);
     result.generated_frames = generated_frames;
     result.audio_samples = waveform.size();
     result.audio_duration_s =

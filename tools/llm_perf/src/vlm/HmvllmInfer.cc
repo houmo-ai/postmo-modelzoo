@@ -537,7 +537,6 @@ void HmvllmInfer::perf_llm(const uint32_t input_tokens_len,
     vllm_perf_datas.stop_tokens = stop_tokens_len;
   }
 
-  perf_tracker->perfStart(PerfType::PREFILL_TOTAL_TIME);
   int prefill_loop_round =
       std::ceil((float)input_tokens_len / (float)prefill_length);
   valid_length = 0, current_length = 0;
@@ -557,6 +556,7 @@ void HmvllmInfer::perf_llm(const uint32_t input_tokens_len,
                        all_input_ids.begin() + (round + 1) * prefill_length);
     }
 
+    perf_tracker->perfStart(PerfType::PREFILL_TOTAL_TIME);
     perf_tracker->perfStart(PerfType::PREFILL_EMBED_TIME);
     input_datas = embedding->EmbeddingTokens(input_ids);
     perf_tracker->perfEnd(PerfType::PREFILL_EMBED_TIME);
@@ -566,6 +566,7 @@ void HmvllmInfer::perf_llm(const uint32_t input_tokens_len,
     perf_tracker->perfStart(PerfType::PREFILL_INFER_TIME);
     PrefillInfer();
     perf_tracker->perfEnd(PerfType::PREFILL_INFER_TIME);
+    perf_tracker->perfEnd(PerfType::PREFILL_TOTAL_TIME);
     float prefill_ratio = (float)(round + 1) / (float)prefill_loop_round;
     int filled = static_cast<int>(prefill_ratio * bar_width);
     std::cout << '\r' << "Prefill: " << std::setw(3) << int(prefill_ratio * 100)
@@ -574,8 +575,8 @@ void HmvllmInfer::perf_llm(const uint32_t input_tokens_len,
   }
   std::cout << std::endl;
   ids.clear();
+  perf_tracker->perfStart(PerfType::PREFILL_TOTAL_TIME);
   PrefillGetOutputDatas(ids);
-
   perf_tracker->perfEnd(PerfType::PREFILL_TOTAL_TIME);
   int context_length = input_tokens_len;
 

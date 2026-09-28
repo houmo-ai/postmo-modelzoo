@@ -28,7 +28,7 @@
 #include <stdexcept>
 #include <string>
 
-using Clock = std::chrono::high_resolution_clock;
+using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 using DurationMs = std::chrono::duration<double, std::milli>;
 using DurationS = std::chrono::duration<double>;

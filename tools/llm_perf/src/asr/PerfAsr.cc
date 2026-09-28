@@ -232,6 +232,7 @@ AsrTranscribeResult PerfAsrContext::PerfRun(float audio_len_seconds,
       profiler_.add_output_token();
       prev_token = 0;
       decode_count++;
+      profiler_.stop("transcribe");
       double ratio = static_cast<double>(decode_count) / total_decode_rounds;
       int filled = static_cast<int>(ratio * bar_width);
       std::cout << '\r' << "Decode: " << std::setw(3)
@@ -239,12 +240,12 @@ AsrTranscribeResult PerfAsrContext::PerfRun(float audio_len_seconds,
                 << std::string(filled, '*')
                 << std::string(bar_width - filled, ' ') << "| " << decode_count
                 << '/' << total_decode_rounds << std::flush;
+      profiler_.start("transcribe");
     }
     total_output_tokens += chunk_decode_rounds;
   }
-  std::cout << std::endl;
-
   profiler_.stop("transcribe");
+  std::cout << std::endl;
   fill_perf_info(audio_len_seconds);
 
   const auto& info = perf_info();

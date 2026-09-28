@@ -453,7 +453,6 @@ void HmllmInfer::perf_llm(const uint32_t input_tokens_len,
         llm_perf_datas.stop_tokens = stop_tokens_len;
     }
 
-    perf_tracker->perfStart(PerfType::PREFILL_TOTAL_TIME);
     int prefill_loop_round =
         std::ceil((float)input_tokens_len / (float)prefill_length);
     valid_length = 0, current_length = 0;
@@ -474,6 +473,7 @@ void HmllmInfer::perf_llm(const uint32_t input_tokens_len,
                                  (round + 1) * prefill_length);
         }
 
+        perf_tracker->perfStart(PerfType::PREFILL_TOTAL_TIME);
         perf_tracker->perfStart(PerfType::PREFILL_EMBED_TIME);
         input_datas = embedding->EmbeddingTokens(input_ids);
 
@@ -484,6 +484,7 @@ void HmllmInfer::perf_llm(const uint32_t input_tokens_len,
         perf_tracker->perfStart(PerfType::PREFILL_INFER_TIME);
         PrefillInfer();
         perf_tracker->perfEnd(PerfType::PREFILL_INFER_TIME);
+        perf_tracker->perfEnd(PerfType::PREFILL_TOTAL_TIME);
         float prefill_ratio = (float)(round + 1) / (float)prefill_loop_round;
         int filled = static_cast<int>(prefill_ratio * bar_width);
         std::cout << '\r' << "Prefill: " << std::setw(3)
@@ -492,6 +493,7 @@ void HmllmInfer::perf_llm(const uint32_t input_tokens_len,
                   << std::string(bar_width - filled, ' ') << "| " << std::flush;
     }
     std::cout << std::endl;
+    perf_tracker->perfStart(PerfType::PREFILL_TOTAL_TIME);
     PrefillGetOutputDatas(ids);
     perf_tracker->perfEnd(PerfType::PREFILL_TOTAL_TIME);
 
