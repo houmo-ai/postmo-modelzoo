@@ -606,7 +606,7 @@ class HmPaddleOCRVL:
                     "Prefill logits are shorter than the requested chunk: "
                     f"{logits_length}/{current}"
                 )
-            next_id = int(next_logits.argmax())
+            next_id = int(next_logits.astype(np.float32, copy=False).argmax())
             self.context_length += current
         return next_id
 
@@ -655,7 +655,7 @@ class HmPaddleOCRVL:
         if logits.ndim == 2:
             logits = logits.reshape(1, logits.shape[0], logits.shape[1])
         self.perf_tracker.perf_start(PERFTYPE.DECODE_TOKEN_TIME)
-        next_id = int(logits[0, -1].argmax())
+        next_id = int(logits[0, -1].astype(np.float32, copy=False).argmax())
         self.perf_tracker.perf_end(PERFTYPE.DECODE_TOKEN_TIME)
         self.perf_tracker.perf_end(PERFTYPE.DECODE_TOTAL_TIME)
         return next_id

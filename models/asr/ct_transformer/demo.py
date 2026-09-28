@@ -300,7 +300,9 @@ def run_punc_inference_hmm(
 
         # Valid length masking
         valid_logits = logits_np[:, : text_lengths[0], :]
-        punctuations = np.argmax(valid_logits, axis=-1).reshape(-1)
+        punctuations = np.argmax(
+            valid_logits.astype(np.float32, copy=False), axis=-1
+        ).reshape(-1)
 
         if mini_sentence_i < len(mini_sentences) - 1:
             sentence_end = -1

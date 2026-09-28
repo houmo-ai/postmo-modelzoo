@@ -360,7 +360,11 @@ class HmMossTranscribeDiarize:
         elif hidden_t.ndim == 2:
             hidden_t = hidden_t[-1:]
         logits = self.lm_head(hidden_t)
-        return int(torch.argmax(logits, dim=-1).reshape(-1)[0].item())
+        return int(
+            torch.argmax(logits.to(dtype=torch.float64), dim=-1)
+            .reshape(-1)[0]
+            .item()
+        )
 
     def _run_prefill(self, embeds: np.ndarray) -> Tuple[int, int]:
         seq_len = embeds.shape[0]

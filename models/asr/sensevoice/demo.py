@@ -357,7 +357,7 @@ def make_inputs_for_sample(
 def ctc_greedy_decode(logits: Any, out_len: int, blank_id: int = 0) -> List[int]:
     x = torch.as_tensor(logits)
     x = x[:out_len]
-    y = x.argmax(dim=-1)
+    y = x.to(dtype=torch.float64).argmax(dim=-1)
     y = torch.unique_consecutive(y, dim=-1)
     y = y[y != blank_id]
     return [int(v) for v in y.cpu().tolist()]

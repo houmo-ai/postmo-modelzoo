@@ -78,7 +78,7 @@ class CTCLabelDecode:
         self.character = ["blank"] + dict_character
 
     def __call__(self, preds: np.ndarray) -> List[Tuple[str, float]]:
-        preds_idx = preds.argmax(axis=2)
+        preds_idx = preds.astype(np.float32, copy=False).argmax(axis=2)
         preds_prob = preds.max(axis=2)
         return self.decode(preds_idx, preds_prob, is_remove_duplicate=True)
 
@@ -228,11 +228,11 @@ def _boxes_from_bitmap(
 
 def _order_points_clockwise(pts: np.ndarray) -> np.ndarray:
     rect = np.zeros((4, 2), dtype="float32")
-    s = pts.sum(axis=1)
+    s = pts.sum(axis=1).astype(np.float32, copy=False)
     rect[0] = pts[np.argmin(s)]
     rect[2] = pts[np.argmax(s)]
     tmp = np.delete(pts, (np.argmin(s), np.argmax(s)), axis=0)
-    diff = np.diff(np.array(tmp), axis=1)
+    diff = np.diff(np.array(tmp), axis=1).astype(np.float32, copy=False)
     rect[1] = tmp[np.argmin(diff)]
     rect[3] = tmp[np.argmax(diff)]
     return rect

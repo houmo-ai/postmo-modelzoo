@@ -99,7 +99,7 @@ def load_quarot_gptq_state_dict(native_model, state_dict_path: str, strict: bool
 
 def decode_next_token(tokenizer, logits: torch.Tensor):
     """Decode next token from model logits. Replacement for xh_model_zoo.api.decode_next_token."""
-    next_token_id = torch.argmax(logits, dim=-1)
+    next_token_id = torch.argmax(logits.to(dtype=torch.float64), dim=-1)
     next_token_str = tokenizer.batch_decode(next_token_id, skip_special_tokens=True)
     return next_token_id, next_token_str
 

@@ -350,7 +350,8 @@ class HmGLM_ASR:
         prefill_output = self.prefill_sess.get_output(
             self.prefill_sess.get_output_name(0)
         )
-        next_id = np.argmax(prefill_output.numpy(), axis=-1).item()
+        prefill_logits = prefill_output.numpy().astype(np.float32, copy=False)
+        next_id = np.argmax(prefill_logits, axis=-1).item()
         return next_id
 
     def _run_decode(self, token_id: int, valid_length_val: int) -> int:
@@ -371,7 +372,8 @@ class HmGLM_ASR:
         self.decode_time += time.time() - start_time
 
         decode_output = self.decode_sess.get_output(self.decode_sess.get_output_name(0))
-        next_id = np.argmax(decode_output.numpy(), axis=-1).item()
+        decode_logits = decode_output.numpy().astype(np.float32, copy=False)
+        next_id = np.argmax(decode_logits, axis=-1).item()
         return next_id
 
     def _decode_token_ids(self, token_ids: List[int]) -> str:

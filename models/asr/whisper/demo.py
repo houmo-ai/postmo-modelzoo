@@ -274,7 +274,7 @@ class SamplingManager:
             probs = np.ones_like(probs) / len(probs)
 
         # sampled_index = np.random.choice(len(probs), p=probs)
-        sampled_index = probs.argmax(-1)
+        sampled_index = probs.astype(np.float32, copy=False).argmax(-1)
 
         return np.array([[sampled_index]])
 
@@ -436,7 +436,7 @@ def asr(whisper, processor, audio_array, language="auto", language_id=None):
         lang_logits[non_lang_mask] = -np.inf
         if torch.isneginf(lang_logits).all():
             return default_lang_id
-        return int(lang_logits.argmax(-1).item())
+        return int(lang_logits.to(dtype=torch.float64).argmax(-1).item())
 
     if language_id is not None:
         lang_id = language_id
@@ -511,7 +511,9 @@ def asr(whisper, processor, audio_array, language="auto", language_id=None):
         )
 
     # === step 2: Decode ===
-    next_token = torch.argmax(logits[:, -1, :], dim=-1).item()
+    next_token = torch.argmax(
+        logits[:, -1, :].to(dtype=torch.float64), dim=-1
+    ).item()
     generated_ids.append(next_token)
 
     ttft_time = time.time() - start_time

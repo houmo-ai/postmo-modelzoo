@@ -743,6 +743,7 @@ class MinerU:
             past_seq_len += cur_len
 
         logits = self.prefill.get_output(self.prefill.get_output_name(0)).numpy()
+        logits = logits.astype(np.float32, copy=False)
         next_token = int(logits.argmax(axis=-1)[0][0])
         return next_token, past_seq_len
 
@@ -772,6 +773,7 @@ class MinerU:
         self.decode.sync()
 
         logits = self.decode.get_output(self.decode.get_output_name(0)).numpy()
+        logits = logits.astype(np.float32, copy=False)
         self.context_length += 1
         return int(logits.argmax(axis=-1)[0][0])
 

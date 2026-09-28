@@ -978,7 +978,8 @@ class HmGLM_OCR:
 
             prefill_output = self.prefill.get_output(self.prefill.get_output_name(0))
             valid_length_data += self.prefill_length
-        next_id = prefill_output.numpy().argmax(-1)
+        prefill_logits = prefill_output.numpy().astype(np.float32, copy=False)
+        next_id = prefill_logits.argmax(-1)
 
         return next_id, valid_length_data - self.prefill_length, current_length_data
 
@@ -1080,7 +1081,8 @@ class HmGLM_OCR:
         self.decode.sync()
         self.decode_time += time.time() - start_time
         decoder_output = self.decode.get_output(self.decode.get_output_name(0))
-        self.next_id = np.argmax(decoder_output.numpy(), axis=-1)
+        decoder_logits = decoder_output.numpy().astype(np.float32, copy=False)
+        self.next_id = np.argmax(decoder_logits, axis=-1)
         self.generated_ids.append(self.next_id.item())
         if self.next_id.item() in self.stop_token_ids:
             return None
