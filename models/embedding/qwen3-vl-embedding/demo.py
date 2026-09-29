@@ -715,7 +715,9 @@ def main():
 
     print("\nBest match per query:")
     for i, query in enumerate(queries):
-        best_idx = int(similarity_scores[i].argmax().item())
+        best_idx = int(
+            similarity_scores[i].to(dtype=torch.float64).argmax().item()
+        )
         best_score = similarity_scores[i][best_idx].item()
         print(
             f"  Q{i}: \"{query['text'][:40]}\"  ->  {doc_labels[best_idx]}  "

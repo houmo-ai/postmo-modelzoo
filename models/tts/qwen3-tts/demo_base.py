@@ -634,7 +634,7 @@ class Qwen3TTSInference:
         if do_sample:
             probs = F.softmax(scores, dim=-1)
             return torch.multinomial(probs, num_samples=1).squeeze(-1)
-        return torch.argmax(scores, dim=-1)
+        return torch.argmax(scores.to(dtype=torch.float64), dim=-1)
 
     def _run_code_predictor_generate(
         self,

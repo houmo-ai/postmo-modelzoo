@@ -92,7 +92,11 @@ class MiniCPMV46Engine(HoumoEngine):
         self.module.clear_session()
 
     def _sample_token(self, logits: np.ndarray) -> int:
-        scores = np.asarray(logits).reshape(-1, logits.shape[-1])[-1].astype(np.float64)
+        scores = (
+            np.asarray(logits)
+            .reshape(-1, logits.shape[-1])[-1]
+            .astype(np.float32, copy=False)
+        )
         if not self.do_sample:
             return int(scores.argmax())
         scores /= self.temperature

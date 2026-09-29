@@ -57,7 +57,11 @@ class MiniCPMV45Engine(HoumoEngine):
         self.state = MiniCPMV45State()
 
     def _sample(self, logits) -> int:
-        scores = np.asarray(logits).reshape(-1, logits.shape[-1])[-1].astype(np.float64)
+        scores = (
+            np.asarray(logits)
+            .reshape(-1, logits.shape[-1])[-1]
+            .astype(np.float32, copy=False)
+        )
         if not self.do_sample:
             return int(scores.argmax())
         if self.temperature <= 0:

@@ -442,7 +442,7 @@ class SamplingManager:
             probs = np.ones_like(probs) / len(probs)
 
         # sampled_index = np.random.choice(len(probs), p=probs)
-        sampled_index = probs.argmax(-1)
+        sampled_index = probs.astype(np.float32, copy=False).argmax(-1)
 
         return np.array([[sampled_index]])
 
@@ -777,7 +777,7 @@ class HmQwen:
         input_data = self.prefill.get_output(self.prefill.get_output_name(0)).numpy()
         self.perf_tracker.perf_end(PERFTYPE.PREFILL_OUTPUT_TIME)
 
-        next_id = input_data.argmax(-1)[0]
+        next_id = input_data.astype(np.float32, copy=False).argmax(-1)[0]
         self.perf_tracker.perf_end(PERFTYPE.PREFILL_TOTAL_TIME)
 
         first_token_decode_start = time.time()

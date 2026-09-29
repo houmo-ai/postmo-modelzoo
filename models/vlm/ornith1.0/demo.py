@@ -510,7 +510,7 @@ class Sampling:
         self.repetition_penalty = repetition_penalty
 
     def select(self, logits, history):
-        values = np.asarray(logits, dtype=np.float64).reshape(-1).copy()
+        values = np.asarray(logits, dtype=np.float32).reshape(-1).copy()
         for token in set(history):
             if self.presence_penalty:
                 values[token] -= self.presence_penalty

@@ -291,7 +291,8 @@ class HmLaguna:
         # Some compiled graphs keep only the final logits and return sequence
         # length 1, while others return logits for the valid chunk positions.
         output_length = min(logits.shape[1], last_current_length)
-        next_id = int(np.argmax(logits[0, output_length - 1]))
+        next_logits = logits[0, output_length - 1].astype(np.float32, copy=False)
+        next_id = int(np.argmax(next_logits))
         decode_count = 0
         printed_response = ""
         pending_response = ""

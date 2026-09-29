@@ -361,7 +361,7 @@ class ThinkerSamplingManager:
         self, logits_np: np.ndarray, generated_ids: Optional[List[int]] = None
     ) -> int:
         logits_2d = logits_np.reshape(-1, logits_np.shape[-1])
-        last = logits_2d[-1].astype(np.float64)
+        last = logits_2d[-1].astype(np.float32, copy=False)
 
         if not self.do_sample:
             return int(np.argmax(last))
@@ -387,7 +387,7 @@ def greedy_or_sample(
     exactly as HF's LogitsProcessorList does.
     """
     logits_2d = logits_np.reshape(-1, logits_np.shape[-1])
-    last = logits_2d[-1].astype(np.float64)
+    last = logits_2d[-1].astype(np.float32, copy=False)
     # 1) Repetition penalty (HF: RepetitionPenaltyLogitsProcessor)
     if repetition_penalty != 1.0 and generated_ids:
         for token_id in set(generated_ids):
@@ -411,7 +411,7 @@ def greedy_or_sample(
         last[indices_to_remove] = -float("inf")
     finite_mask = np.isfinite(last)
     if not np.any(finite_mask):
-        return int(np.argmax(logits_2d[-1]))
+        return int(np.argmax(logits_2d[-1].astype(np.float32, copy=False)))
     exp_l = np.exp(last - np.max(last[finite_mask]))
     exp_l[~finite_mask] = 0.0
     probs_sum = np.sum(exp_l)
@@ -1541,7 +1541,9 @@ class Qwen3OmniHmmPipeline:
                 self.pred_prefill_engine.get_output_name(0)
             ).numpy()
         )
-        last_logits = pred_logits.float().reshape(-1, pred_logits.shape[-1])[-1]
+        last_logits = pred_logits.to(dtype=torch.float64).reshape(
+            -1, pred_logits.shape[-1]
+        )[-1]
         first_res = int(torch.argmax(last_logits[:2048]).item())
 
         step_codes = [primary_token_id, first_res]
@@ -1583,7 +1585,7 @@ class Qwen3OmniHmmPipeline:
                     ).numpy()
                 )
 
-            last_logits = pred_logits_d.float().reshape(-1)
+            last_logits = pred_logits_d.to(dtype=torch.float64).reshape(-1)
             ct = int(torch.argmax(last_logits[:2048]).item())
             step_codes.append(ct)
             mid_hiddens.append(pred_hidden_d)

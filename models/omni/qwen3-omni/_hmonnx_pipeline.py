@@ -1700,7 +1700,11 @@ def run_text_hmonnx_chain_forward(
     prefill_logits = _ensure_tensor(_extract_primary_output(prefill_logits), torch.device("cpu"), torch.float32)
     if prefill_logits.ndim == 2:
         prefill_logits = prefill_logits.unsqueeze(1)
-    next_token = torch.argmax(prefill_logits[:, -1, :], dim=-1, keepdim=True)
+    next_token = torch.argmax(
+        prefill_logits[:, -1, :].to(dtype=torch.float64),
+        dim=-1,
+        keepdim=True,
+    )
 
     # Determine EOS token ids for stopping
     eos_token_id = tokenizer.eos_token_id
@@ -1754,7 +1758,11 @@ def run_text_hmonnx_chain_forward(
         decode_logits = _ensure_tensor(_extract_primary_output(decode_logits), torch.device("cpu"), torch.float32)
         if decode_logits.ndim == 2:
             decode_logits = decode_logits.unsqueeze(1)
-        next_token = torch.argmax(decode_logits[:, -1, :], dim=-1, keepdim=True)
+        next_token = torch.argmax(
+            decode_logits[:, -1, :].to(dtype=torch.float64),
+            dim=-1,
+            keepdim=True,
+        )
         generated_tokens.append(next_token)
         decode_past_seq_length = decode_past_seq_length + 1
 
