@@ -1701,7 +1701,7 @@ def run_text_hmonnx_chain_forward(
     if prefill_logits.ndim == 2:
         prefill_logits = prefill_logits.unsqueeze(1)
     next_token = torch.argmax(
-        prefill_logits[:, -1, :].to(dtype=torch.float64),
+        prefill_logits[:, -1, :].to(dtype=torch.float32),
         dim=-1,
         keepdim=True,
     )
@@ -1759,7 +1759,7 @@ def run_text_hmonnx_chain_forward(
         if decode_logits.ndim == 2:
             decode_logits = decode_logits.unsqueeze(1)
         next_token = torch.argmax(
-            decode_logits[:, -1, :].to(dtype=torch.float64),
+            decode_logits[:, -1, :].to(dtype=torch.float32),
             dim=-1,
             keepdim=True,
         )

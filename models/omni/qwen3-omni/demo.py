@@ -1541,7 +1541,7 @@ class Qwen3OmniHmmPipeline:
                 self.pred_prefill_engine.get_output_name(0)
             ).numpy()
         )
-        last_logits = pred_logits.to(dtype=torch.float64).reshape(
+        last_logits = pred_logits.to(dtype=torch.float32).reshape(
             -1, pred_logits.shape[-1]
         )[-1]
         first_res = int(torch.argmax(last_logits[:2048]).item())
@@ -1585,7 +1585,7 @@ class Qwen3OmniHmmPipeline:
                     ).numpy()
                 )
 
-            last_logits = pred_logits_d.to(dtype=torch.float64).reshape(-1)
+            last_logits = pred_logits_d.to(dtype=torch.float32).reshape(-1)
             ct = int(torch.argmax(last_logits[:2048]).item())
             step_codes.append(ct)
             mid_hiddens.append(pred_hidden_d)

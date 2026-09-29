@@ -429,7 +429,7 @@ class Qwen3ForceAligner:
         if logits is None:
             raise RuntimeError("No suitable logits found from prefill outputs.")
 
-        output_ids = logits.to(dtype=torch.float64).argmax(dim=-1)  # [1, T]
+        output_ids = logits.to(dtype=torch.float32).argmax(dim=-1)  # [1, T]
 
         if input_ids.shape[1] != output_ids.shape[1]:
             print(

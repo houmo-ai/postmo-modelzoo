@@ -51,7 +51,27 @@ def _as_numpy(value):
 
 def _argmax_last_logits(logits) -> int:
     values = np.asarray(logits)
-    return int(np.argmax(values.reshape(-1, values.shape[-1])[-1]))
+    last = values.reshape(-1, values.shape[-1])[-1].astype(
+        np.float32, copy=False
+    )
+    return int(np.argmax(last))
+
+
+def _argmax_prefill_logits(
+    logits,
+    prefill_length: int,
+    input_length: int,
+) -> int:
+    if prefill_length <= 0:
+        raise ValueError("prefill_length must be greater than zero")
+    if input_length <= 0:
+        raise ValueError("input_length must be greater than zero")
+    values = np.asarray(logits)
+    rows = values.reshape(-1, values.shape[-1]).astype(np.float32, copy=False)
+    row_index = (input_length - 1) % prefill_length
+    if row_index >= rows.shape[0]:
+        row_index = rows.shape[0] - 1
+    return int(np.argmax(rows[row_index]))
 
 
 def _token_ids_from_outputs(metadata) -> np.ndarray | None:
@@ -149,8 +169,17 @@ class QwenMtpProcess:
             "embeddings": self.embed(token_ids),
         }
 
-    def argmax_prefill_outputs(self, outputs: MtpPrefillResult) -> int:
-        return _argmax_last_logits(outputs.logits)
+    def argmax_prefill_outputs(
+        self,
+        outputs: MtpPrefillResult,
+        prefill_length: int,
+        input_length: int,
+    ) -> int:
+        return _argmax_prefill_logits(
+            outputs.logits,
+            prefill_length,
+            input_length,
+        )
 
     def argmax_draft_outputs(self, outputs: MtpStepResult) -> int:
         if outputs.metadata:
@@ -165,7 +194,9 @@ class QwenMtpProcess:
         predicted = _token_ids_from_outputs(outputs.metadata)
         if predicted is None:
             values = np.asarray(outputs.logits)
-            rows = values.reshape(-1, values.shape[-1])
+            rows = values.reshape(-1, values.shape[-1]).astype(
+                np.float32, copy=False
+            )
             if rows.shape[0] < len(draft.tokens) + 1:
                 raise ValueError("Verify logits do not cover Draft tokens and next token")
             predicted = np.array(

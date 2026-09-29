@@ -716,7 +716,7 @@ def main():
     print("\nBest match per query:")
     for i, query in enumerate(queries):
         best_idx = int(
-            similarity_scores[i].to(dtype=torch.float64).argmax().item()
+            similarity_scores[i].to(dtype=torch.float32).argmax().item()
         )
         best_score = similarity_scores[i][best_idx].item()
         print(

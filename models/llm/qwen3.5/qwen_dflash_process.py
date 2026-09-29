@@ -193,7 +193,7 @@ class QwenDflashProcess(PostMoProcessor):
 
     def sample_prefill_token(self, logits, prefill_length: int, input_length: int) -> int:
         values = np.asarray(logits)
-        rows = values.reshape(-1, values.shape[-1])
+        rows = values.reshape(-1, values.shape[-1]).astype(np.float32, copy=False)
         # The last prefill chunk may be shorter than the graph length; the real
         # last token's logits live at (input_length - 1) % prefill_length.
         row_index = (int(input_length) - 1) % int(prefill_length)
@@ -204,8 +204,12 @@ class QwenDflashProcess(PostMoProcessor):
     def select_draft(self, result: DflashDraftResult, num_draft_tokens: int) -> tuple[int, ...]:
         """Greedily select the draft token sequence from the raw draft outputs."""
         candidates = np.asarray(result.candidate_ids).reshape(-1)
-        first = np.asarray(result.first_scores).reshape(-1)
-        transitions = np.asarray(result.transition_scores).reshape(-1)
+        first = np.asarray(result.first_scores).reshape(-1).astype(
+            np.float32, copy=False
+        )
+        transitions = np.asarray(result.transition_scores).reshape(-1).astype(
+            np.float32, copy=False
+        )
         num_candidates = int(first.size)
         if num_candidates <= 0:
             raise ValueError("DFlash2 selector_first_scores is empty")
@@ -235,7 +239,7 @@ class QwenDflashProcess(PostMoProcessor):
         """Compute the accepted draft count and the next token from the raw
         verify logits. ``verify_length`` is the block_size of the verify graph."""
         values = np.asarray(result.logits)
-        rows = values.reshape(verify_length, -1)
+        rows = values.reshape(verify_length, -1).astype(np.float32, copy=False)
         accepted = 0
         for index, token in enumerate(draft):
             if int(np.argmax(rows[index])) != token:

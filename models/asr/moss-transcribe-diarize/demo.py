@@ -361,7 +361,7 @@ class HmMossTranscribeDiarize:
             hidden_t = hidden_t[-1:]
         logits = self.lm_head(hidden_t)
         return int(
-            torch.argmax(logits.to(dtype=torch.float64), dim=-1)
+            torch.argmax(logits.to(dtype=torch.float32), dim=-1)
             .reshape(-1)[0]
             .item()
         )

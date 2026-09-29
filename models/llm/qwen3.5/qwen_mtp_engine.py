@@ -133,7 +133,11 @@ class Qwen36MtpEngine:
                 prefill = self.module.prefill(
                     self.process.build_prefill_inputs(request)
                 )
-            self.state.pending_token = self.process.argmax_prefill_outputs(prefill)
+            self.state.pending_token = self.process.argmax_prefill_outputs(
+                prefill,
+                self.module.prefill_length,
+                int(request.input_ids.size),
+            )
             self.state.draft_anchor_hidden = prefill.anchor_hidden
             initial_mtp_prefill_tokens = self.module.mtp_context_length
             self.perf.end(_TTFT_SCOPE)

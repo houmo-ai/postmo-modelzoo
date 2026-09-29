@@ -163,7 +163,7 @@ def _export_check_eager(
     second_winner = min(block_size + 3, vocab_size - 1)
     logits[:, :, first_winner] = 5.0
     logits[:, :, second_winner] = 5.0
-    expected = torch.argmax(logits, dim=-1)
+    expected = torch.argmax(logits.to(dtype=torch.float32), dim=-1)
 
     with torch.no_grad():
         inv_block, inv_offset = module(logits)
@@ -836,7 +836,8 @@ def _validate_build_cases(args: argparse.Namespace) -> list[LogitsCase]:
 
 
 def _validate_expected_argmax(logits: np.ndarray) -> np.ndarray:
-    return np.argmax(logits, axis=-1).astype(np.int32)
+    values = logits.astype(np.float32, copy=False)
+    return np.argmax(values, axis=-1).astype(np.int32)
 
 
 def _validate_rebuild_block_offset(
