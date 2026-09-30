@@ -39,7 +39,7 @@ models/<task>/<model>/
 
 1. https://houmo.feishu.cn/docx/SctBdIBOuohUAyxxHUMczcd3ndg （硬合同）
 2. https://houmo.feishu.cn/docx/BahQdy5wqoFqhlxhYFTcOZb4n0f （开发参考）
-3. `utils/python/postmo_engine/CLAUDE.md` 和 `tools/postmo_perf/CLAUDE.md`。
+3. `utils/python/postmo_engine/CLAUDE.md`。
 4. 原始 Demo 及直接调用的模型脚本。
 5. 目标模型的 `config.yaml`、`test.sh`、`README.MD`。
 6. `.github/skills/imodelzoo-postmo_engine-review/SKILL.md` 及 references。
@@ -112,7 +112,8 @@ Decode/EOS；其 session、错误失效和性能边界仍须符合 PostMo contra
 - VLM 的 Vision 循环在 Module 内；主 Prefill/Decode 与 LLM 共用。
 - TTS 和 LALM 的各 Prefill Chunk Loop 与对应 context 由 Module 维护。
 - FunAudioChat 不归类为 ASR。
-- 固定长度 `postmo_perf` 不调用 Engine；Runner 不得拥有 Chunk Loop 或 `context_length`。
+- 独立 C++ `tools/postmo_perf` 不属于本 Python Engine 迁移 skill；涉及该工具时使用
+  `postmo-perf-model-adaptation`，只有存在直接 Python Engine 耦合时才联合检查边界。
 
 ## 文件职责
 

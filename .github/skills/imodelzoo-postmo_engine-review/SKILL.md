@@ -1,6 +1,6 @@
 ---
 name: imodelzoo-postmo_engine-review
-description: "Perform static semantic review of PostMo Engine changes, including model-local Engine, Process, Module, Backend boundaries, Prefill/Decode ownership, context_length state, multimodal stages, and PostMo Perf contracts. Any confirmed contract violation is P0."
+description: "Perform static semantic review of Python PostMo Engine changes, including model-local Engine, Process, Module, Backend boundaries, Prefill/Decode ownership, context_length state, multimodal stages, and Python PerfTracker contracts. Do not use for the standalone C++ tools/postmo_perf implementation unless it directly couples to Python PostMo Engine."
 ---
 
 # iModelzoo PostMo Engine Review
@@ -10,9 +10,12 @@ description: "Perform static semantic review of PostMo Engine changes, including
 先加载 `imodelzoo-code-review`，继承其 exclusions、finding 门槛、定位方式和输出模板。
 本 skill 专门补充 PostMo Engine 的职责边界、循环归属、session 状态和性能 contract。
 
-适用于 `utils/python/postmo_engine/**`、模型目录中的 PostMo Engine/Process/Module/Types/
-Demo、`tools/postmo_perf/**` 及直接耦合的配置、README 和测试。生产入口必须根据 changed
-paths、import、工厂和调用关系动态枚举，不把某个模型目录当成永久白名单。
+适用于 `utils/python/postmo_engine/**`、模型目录中的 Python PostMo
+Engine/Process/Module/Types/Demo 及直接耦合的配置、README 和测试。生产入口必须根据
+changed paths、import、工厂和调用关系动态枚举，不把某个模型目录当成永久白名单。
+
+独立 C++ `tools/postmo_perf/**` 不使用本 skill；它由 `postmo-perf-model-adaptation` 覆盖。
+只有 C++ 工具的变更同时直接调用或修改 Python PostMo Engine 时，才审查这条跨边界耦合。
 
 开始评审时说明：`我正在使用 imodelzoo-postmo_engine-review skill 来评审代码。`
 
@@ -114,8 +117,8 @@ HMONNX 后仍固定搜索 `.hmm/.hmms`。
 - TTS 和 LALM 的各 Prefill Chunk Loop 与对应 context 由 Module 维护；FunAudioChat
   不归类为 ASR。
 - 禁止恢复公共 `postmo_engine.module`、`postmo_engine.process` 或 `postmo_engine.engine`。
-- `postmo_perf` 审查 `tools/postmo_perf/model_loader.py` 和模型目录 Process/Module；
-  Runner 不得拥有 Chunk Loop 或写入 `context_length`。
+- 若其他 Python Perf/benchmark 入口复用模型目录 Process/Module，应按真实 import 和调用链
+  检查职责边界；不要套用已删除的固定长度 Python Perf 入口或 Runner 架构。
 
 ## Perf contract
 

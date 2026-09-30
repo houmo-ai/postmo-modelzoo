@@ -38,7 +38,7 @@ Implemented today:
 - `checkpoint/` — model-independent preprocess checkpoint types and atomic writer
 
 Model-local implementations currently include Qwen3.5 text/VLM variants,
-Pipeline, MultiBatch, MTP, and Qwen3-ASR/ForceAligner. Their capabilities are
+Pipeline, MultiBatch, MTP, and Qwen3-ASR/forcedaligner. Their capabilities are
 not implied by the minimal contracts in this package.
 
 Do not create empty VLM/ASR/TTS/LALM layers or a product `FakeBackend` in this package.

@@ -1,0 +1,18 @@
+Streams:
+  - ModelName: qwen3-tts
+    text_projection: qwen3-tts/text_projection.hmm
+    talker_prefill: qwen3-tts/talker_prefill.hmm
+    talker_decode: qwen3-tts/talker_decode.hmm
+    code_predictor_prefill: qwen3-tts/code_predictor_prefill.hmm
+    code_predictor_decode: qwen3-tts/code_predictor_decode.hmm
+    stateful_decoder: qwen3-tts/stateful_decoder.hmm
+    embedding: qwen3-tts/quant_embedding.bin
+    code_embedding: qwen3-tts/quant_embedding_code_predictor.bin
+    text_embedding: qwen3-tts/text_embedding.bin
+    tts_audio_length: 10.0
+    token_per_second: 3
+    devices: "0"
+    loop: 3
+    output_wav: qwen3-tts/output.wav
+
+dump_file: tts_perf_result.yaml

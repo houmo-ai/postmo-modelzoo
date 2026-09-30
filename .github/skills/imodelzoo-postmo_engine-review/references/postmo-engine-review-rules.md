@@ -27,10 +27,11 @@ contract，不得扩大为允许 Engine 遍历语言模型 Runtime Prefill chunk
 
 ## 必查源码证据
 
-先枚举 `models/**` 中本次变更直接影响的生产入口，并检查直接耦合的
-`tools/postmo_perf/**`。按每个入口的 import、构造和调用关系确定具体 Engine、Process、
-Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的参考，不是未来入口
-白名单：
+先枚举 `models/**` 中本次变更直接影响的 Python PostMo Engine 生产入口，并检查直接耦合的
+Python benchmark 或测试入口。按每个入口的 import、构造和调用关系确定具体 Engine、
+Process、Module 与 Backend。独立 C++ `tools/postmo_perf/**` 使用
+`postmo-perf-model-adaptation`，不套用本规则。下面的 Qwen3.5 路径只用于当前 Text-only
+LLM 的参考，不是未来入口白名单：
 
 - Engine 的一次逻辑 Prefill：`models/llm/qwen3.5/qwen_engine.py` 中 `module.prefill(...)` 的调用点。
 - Engine 的 Decode 外循环：`models/llm/qwen3.5/qwen_engine.py` 中围绕 `module.decode(...)` 的 `while` 或等价控制流。
@@ -41,8 +42,9 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 - 当前 Text-only LLM 参考入口：`models/llm/qwen3.5/python/demo.py`。
 - 当前 ASR 参考入口：`models/asr/qwen3-asr/demo.py`，包含 ASR 和 ForcedAligner 两个
   生产调用分支。
-- 当前固定长度 Perf 入口：`tools/postmo_perf/model_loader.py` 加载模型目录
-  Process/Module，不得 import 已删除的 `postmo_engine.module/process/engine`。
+- 若存在直接复用模型目录 Process/Module 的 Python Perf 入口，按实际 import 检查；不得
+  import 已删除的 `postmo_engine.module/process/engine`，也不得套用已删除的固定长度
+  Python Perf 入口架构。
 
 ## P0 触发矩阵
 
@@ -64,7 +66,7 @@ Module 与 Backend。下面的 Qwen3.5 路径只用于当前 Text-only LLM 的�
 | Scope 名称不合约 | 使用未定义 root、动态路径或不稳定 synonym | 下游报告无法稳定分类 |
 | Timing 配对错误 | 非连续生命周期使用 path string 配对、异常路径泄漏 open span | E2E/TTFT 样本错误或状态污染 |
 | Count 伪造 | 手工把 token/chunk/request 数写成 timing count | 性能报告统计含义错误 |
-| 恢复已删除公共实现 | 新增或恢复 `postmo_engine.module`、`postmo_engine.process`、`postmo_engine.engine` 或 `postmo_perf` 直接 import 这些包 | 模型实现回到公共包，破坏模型目录合同 |
+| 恢复已删除公共实现 | 新增或恢复 `postmo_engine.module`、`postmo_engine.process`、`postmo_engine.engine`，或任何 Python benchmark 直接 import 这些包 | 模型实现回到公共包，破坏模型目录合同 |
 
 以上问题均为 `[P0]`，不按影响范围降级。
 

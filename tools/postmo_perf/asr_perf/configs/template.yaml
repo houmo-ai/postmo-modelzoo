@@ -1,0 +1,19 @@
+Streams:
+  - ModelName: glm_asr_perf
+    encode: glm-asr/glm-asr_encode.hmm
+    prefill: glm-asr/glm-asr_prefill.hmm
+    decode: glm-asr/glm-asr_decode.hmm
+    chunk: 1
+    token_per_second: 3
+    devices: "0"
+    loop: 3
+  - ModelName: qwen3_asr_perf
+    encode: qwen3-asr/qwen3-asr_encode.hmm
+    prefill: qwen3-asr/qwen3-asr_prefill.hmm
+    decode: qwen3-asr/qwen3-asr_decode.hmm
+    chunk: 10
+    token_per_second: 4
+    devices: "0"
+    loop: 1
+
+dump_file: asr_perf_result.yaml

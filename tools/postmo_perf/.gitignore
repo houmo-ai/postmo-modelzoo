@@ -1,1 +1,4 @@
-tests
+build/
+build_ndk/
+build-ohos/
+build_vs2022/
