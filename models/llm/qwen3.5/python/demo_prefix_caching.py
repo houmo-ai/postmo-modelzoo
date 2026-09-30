@@ -125,10 +125,10 @@ def _resolve_vision_paths(path_args, model_prefix: str) -> dict[int, str]:
 class HmQwen35PrefixCaching:
     def __init__(self, *, args: argparse.Namespace):
         from postmo_engine.sampling import SamplingParams
-        from qwen_prefix_engine import Qwen35PrefixCachingEngine
+        from qwen_prefix import HmQwen35PrefixCachingEngine
 
         self._request_sequence = 0
-        self.engine = Qwen35PrefixCachingEngine.from_model_dir(
+        self.engine = HmQwen35PrefixCachingEngine.from_model_dir(
             args.model_dir,
             model_name=args.model_name,
             model_size=args.model_size,
@@ -158,14 +158,14 @@ class HmQwen35PrefixCaching:
         )
 
     def generate(self, prompt: str, *, images, max_new_tokens: int | None):
-        from qwen_types import Qwen35Request
+        from qwen_shared import HmQwen35Request
 
         request_id = "qwen3.5-prefix-demo"
         if self.engine.checkpoint_writer is not None:
             request_id = f"{request_id}-{self._request_sequence:06d}"
             self._request_sequence += 1
         yield from self.engine.generate(
-            Qwen35Request(
+            HmQwen35Request(
                 request_id=request_id,
                 prompt=prompt,
                 max_new_tokens=max_new_tokens,

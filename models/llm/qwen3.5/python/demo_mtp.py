@@ -4,7 +4,7 @@
 #
 # File: demo_mtp.py
 # Description:
-#   Run Qwen3.6 MTP speculative generation through the PostMo Engine.
+#   Run Qwen3.5 MTP speculative generation through the PostMo Engine.
 # Inference on HOUMO AI device.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -42,8 +42,8 @@ DEFAULT_CONFIG_PATH = MODEL_DIR / "config.yaml"
 DEFAULT_OUTPUT_DIR = MODEL_DIR / "output" / HOUMO_TARGET
 
 
-class HmQwen36Mtp:
-    """User-facing Qwen3.6 MTP wrapper around one Qwen36MtpEngine."""
+class HmQwen35Mtp:
+    """User-facing Qwen3.5 MTP wrapper around one HmQwen35MtpEngine."""
 
     def __init__(
         self,
@@ -64,14 +64,14 @@ class HmQwen36Mtp:
         token_argmax_single=None,
         token_argmax_sequence=None,
     ):
-        from qwen_mtp_engine import Qwen36MtpEngine
+        from qwen_mtp import HmQwen35MtpEngine
 
         lora_path = None
         if lora:
             lora_path = self._discover_lora_path(model_name, model_size)
             if lora_path is None:
                 logger.warning("LoRA mode requested, but no LoRA input directory was found")
-        self.engine = Qwen36MtpEngine(
+        self.engine = HmQwen35MtpEngine(
             prefill_path,
             prefill_mtp_path,
             decode_mtp_path,
@@ -130,7 +130,7 @@ def _read_question():
         return None
 
 
-def _switch_lora(model: HmQwen36Mtp) -> None:
+def _switch_lora(model: HmQwen35Mtp) -> None:
     if not model.engine.module.lora_input_names:
         logger.warning("This model does not support LoRA import")
         return
@@ -264,7 +264,7 @@ def get_args() -> argparse.ArgumentParser:
         dest="batch",
         type=int,
         default=1,
-        help="inference batch size; Qwen3.6 MTP currently supports 1",
+        help="inference batch size; Qwen3.5 MTP currently supports 1",
     )
     parser.add_argument(
         "--max-new-tokens",
@@ -364,7 +364,7 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
     return args
 
 
-def _run_once(model: HmQwen36Mtp, args: argparse.Namespace, question: str) -> None:
+def _run_once(model: HmQwen35Mtp, args: argparse.Namespace, question: str) -> None:
     print(f"\033[1;95m\nQ: {question}\nA: ", end="", flush=True)
     for chunk in model.generate(
         question,
@@ -378,7 +378,7 @@ def _run_once(model: HmQwen36Mtp, args: argparse.Namespace, question: str) -> No
         model.print_perf()
 
 
-def _run_interactive(model: HmQwen36Mtp, args: argparse.Namespace) -> None:
+def _run_interactive(model: HmQwen35Mtp, args: argparse.Namespace) -> None:
     while True:
         question = _read_question()
         if question is None or question.lower() in {"", "stop", "exit", "quit"}:
@@ -391,7 +391,7 @@ def _run_interactive(model: HmQwen36Mtp, args: argparse.Namespace) -> None:
 
 def main():
     args = _resolve_args(get_args().parse_args())
-    model = HmQwen36Mtp(
+    model = HmQwen35Mtp(
         prefill_path=args.prefill_path,
         prefill_mtp_path=args.prefill_mtp_path,
         decode_mtp_path=args.decode_mtp_path,

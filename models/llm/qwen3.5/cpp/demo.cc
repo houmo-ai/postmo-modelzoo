@@ -288,7 +288,7 @@ static void exampleBasicInference(houmo::LLMModel& model,
   printSeparator("Basic Inference");
 
   auto ctx = model.create_context();
-  // Match Qwen35Engine.generate(): text-only requests use this default
+  // Match HmQwen35Engine.generate(): text-only requests use this default
   // system prompt when the caller does not provide one.
   std::vector<Message> msgs = {
       {"system", system_prompt.empty() ? "You are a helpful assistant." : system_prompt},
@@ -334,7 +334,7 @@ static void exampleImageUnderstanding(houmo::LLMModel& model,
 
   std::string content =
       BuildImageUserContent(prompt, images.size(), image_after);
-  // Match Qwen35Engine.generate(): multimodal requests use this default
+  // Match HmQwen35Engine.generate(): multimodal requests use this default
   // system prompt when the caller does not provide one.
   std::vector<Message> msgs = {
       {"system", system_prompt.empty() ? "介绍一下这些图片" : system_prompt},

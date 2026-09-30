@@ -7,17 +7,20 @@ description: 将现有模型 Demo 迁移为模型目录内自包含的 PostMo En
 
 ## 目标
 
-将现有 Demo 按 PostMo contract 拆分到模型目录：
+将现有 Demo 按 PostMo contract 落到模型目录。职责边界由具体类和调用关系决定，不由文件
+数量决定；实现既可以按职责拆成多个文件，也可以在模型目录内合并为一个模型专属模块：
 
 ```text
 models/<task>/<model>/
 ├── demo.py
-├── <model>_engine.py
-├── <model>_process.py
-├── <model>_module.py
-├── <model>_types.py
-└── <model>_signature.py
+└── <model>.py
 ```
+
+拆分布局仍然允许使用 `<model>_engine.py`、`<model>_process.py`、
+`<model>_module.py`、`<model>_types.py` 和 `<model>_signature.py`。Qwen3.5 当前采用合并布局：
+普通模式为 `qwen.py`，Prefix Cache 为 `qwen_prefix.py`，DFlash 为 `qwen_dflash.py`，MTP 为
+`qwen_mtp.py`，Pipeline 为 `qwen_pipeline/qwen_pipeline.py`，MultiBatch 为
+`qwen_multibatch/qwen_multibatch.py`。
 
 调用链为：`demo.py -> XxxEngine -> XxxProcess -> XxxModule -> PostMoBackend -> Runtime`。
 具体类直接继承 `PostMoEngine`、`PostMoProcessor`、`PostMoModule`。模型专属实现默认不放回
@@ -115,26 +118,30 @@ Decode/EOS；其 session、错误失效和性能边界仍须符合 PostMo contra
 - 独立 C++ `tools/postmo_perf` 不属于本 Python Engine 迁移 skill；涉及该工具时使用
   `postmo-perf-model-adaptation`，只有存在直接 Python Engine 耦合时才联合检查边界。
 
-## 文件职责
+## 类职责与文件布局
 
-### `<model>_types.py`
+以下职责约束作用于对应类，无论这些类位于独立文件还是同一个模型专属模块。不得仅因
+Engine、Process、Module、Types 和 signature 合并在同一文件中判定分层违规；应根据类定义、
+调用关系、状态写入点和 Backend 边界判断。
+
+### Types / signature
 
 定义请求、准备结果、阶段输入输出、生成状态、采样参数和结果事件。Runtime handle、设备
 tensor、真实 cache 不放入 Engine CPU state。
 
-### `<model>_process.py`
+### Process
 
 放置 tokenizer/processor、chat template、音频/视觉 CPU 前处理、CPU embedding、逻辑输入、
 输出解析、无状态 Sampler 调用、detokenization 和稳定增量。应可在无 NPU 环境做纯 CPU 验证，不得导入
 `tcim_lite` 或调用 Backend。
 
-### `<model>_module.py`
+### Module
 
 放置图加载、signature、`set_input`/`run`/`get_output`、Runtime padding/length、cache
 bind/reset/copy/commit 和 session invalidation。`prefill(inputs)` 可在内部执行 Runtime
 chunk loop；`decode(inputs)` 一次只执行一个逻辑 Decode step。
 
-### `<model>_engine.py`
+### Engine
 
 放置请求校验、session 时机、阶段顺序、Decode 外循环、SamplingContext 管理、停止、流式结果和
 请求级性能。普通阶段显式执行 Process prepare -> Module set/run/get。
@@ -171,7 +178,7 @@ git diff --check
 ## 交付清单
 
 - [ ] 原始 Demo 基线已记录且未被无必要修改。
-- [ ] Engine、Process、Module、Types 位于模型目录并直接继承 PostMo 基类。
+- [ ] Engine、Process、Module、Types 位于模型目录；适用的具体类直接继承对应 PostMo 基类。
 - [ ] Engine 不调用 Runtime，Process 不调用 Backend，Module 独占设备状态。
 - [ ] Prefill Runtime chunk loop 在 Module，Decode token loop 在 Engine。
 - [ ] ASR feature chunk 与 Runtime Prefill chunk 的边界明确。

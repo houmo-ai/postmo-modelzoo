@@ -48,8 +48,8 @@ DEFAULT_IMAGE_PATHS = [str(HOUMO_EXAMPLES_PATH / "data" / "pic" / "beach.jpeg")]
 VISION_GEARS = (96, 196, 384, 704, 1536)
 
 
-class HmQwen38Dflash:
-    """User-facing Qwen3.8-27B DFlash2 wrapper around one QwenDflashEngine."""
+class HmQwen35Dflash:
+    """User-facing Qwen3.8-27B DFlash2 wrapper around one HmQwen35DflashEngine."""
 
     def __init__(
         self,
@@ -67,9 +67,9 @@ class HmQwen38Dflash:
         perf: bool = False,
         vision_paths: dict[int, str] | None = None,
     ):
-        from qwen_dflash_engine import QwenDflashEngine
+        from qwen_dflash import HmQwen35DflashEngine
 
-        self.engine = QwenDflashEngine(
+        self.engine = HmQwen35DflashEngine(
             prefill_path,
             decode_path,
             draft_context_path,
@@ -347,23 +347,22 @@ def _perf_metrics(report) -> dict:
     return {}
 
 
-def _scope_speed(display: str, metrics: dict) -> tuple[float | None, str]:
+def _scope_speed(
+    display: str, metrics: dict, total_ms: float
+) -> tuple[float | None, str]:
     parts = display.split(".")
     stage = parts[0]
-    if len(parts) > 1 and parts[-1] != "run":
+    if total_ms <= 0 or len(parts) > 1:
         return None, ""
     if stage == "prefill":
         tokens = metrics.get("input_tokens")
         unit = "tokens/s"
-    elif stage == "decode":
-        tokens = metrics.get("decode_tokens")
-        unit = "tokens/s"
     elif stage == "draft":
         tokens = metrics.get("draft_tokens")
-        unit = "tokens/s"
+        unit = "proposals/s"
     elif stage == "verify":
         tokens = metrics.get("verify_tokens")
-        unit = "tokens/s"
+        unit = "positions/s"
     elif stage == "vision":
         tokens = metrics.get("num_images")
         unit = "images/s"
@@ -371,7 +370,7 @@ def _scope_speed(display: str, metrics: dict) -> tuple[float | None, str]:
         return None, ""
     if tokens is None or tokens <= 0:
         return None, ""
-    return float(tokens), unit
+    return float(tokens) * 1000.0 / total_ms, unit
 
 
 def _print_dflash_perf(engine) -> None:
@@ -387,7 +386,7 @@ def _print_dflash_perf(engine) -> None:
     speed_cols = []
     for path in scopes:
         display = path[len(root) + 1 :]
-        speed, unit = _scope_speed(display, metrics)
+        speed, unit = _scope_speed(display, metrics, report.scopes[path].total_ms)
         if speed is not None:
             speed_cols.append((f"{speed:.2f} {unit}", unit))
         else:
@@ -431,10 +430,17 @@ def _print_dflash_perf(engine) -> None:
     if e2e_tps is not None:
         print(f"E2E TPS (Throughput): {e2e_tps:.2f} tokens/s")
     print(f"DFlash2 Acceptance Rate: {stats['acceptance_rate']:.2f}%")
-    print(f"DFlash2 Accepted Per Round: {stats['accepted_per_round']:.2f} tokens/round")
+    print(
+        "DFlash2 Accepted Draft Tokens Per Round: "
+        f"{stats['accepted_per_round']:.2f} tokens/round"
+    )
+    print(
+        "DFlash2 Emitted Tokens Per Round: "
+        f"{stats['emitted_per_round']:.2f} tokens/round"
+    )
 
 
-def _run_once(model: HmQwen38Dflash, args: argparse.Namespace, question: str) -> None:
+def _run_once(model: HmQwen35Dflash, args: argparse.Namespace, question: str) -> None:
     print(f"\033[1;95m\nQ: {question}\nA: ", end="", flush=True)
     for delta in model.generate(
         question,
@@ -447,7 +453,7 @@ def _run_once(model: HmQwen38Dflash, args: argparse.Namespace, question: str) ->
         model.print_perf()
 
 
-def _run_interactive(model: HmQwen38Dflash, args: argparse.Namespace) -> None:
+def _run_interactive(model: HmQwen35Dflash, args: argparse.Namespace) -> None:
     while True:
         question = _read_question()
         if question is None or question.lower() in {"", "stop", "exit", "quit"}:
@@ -457,7 +463,7 @@ def _run_interactive(model: HmQwen38Dflash, args: argparse.Namespace) -> None:
 
 def main():
     args = _resolve_args(get_args().parse_args())
-    model = HmQwen38Dflash(
+    model = HmQwen35Dflash(
         prefill_path=args.prefill_path,
         decode_path=args.decode_path,
         draft_context_path=args.draft_context_path,

@@ -59,12 +59,12 @@ def _vision_paths(model_path: str, model_prefix: str) -> dict[int, str]:
     return result
 
 
-class HmQwenPipeline:
+class HmQwen35Pipeline:
     def __init__(self, args: argparse.Namespace):
         from postmo_engine.sampling import SamplingParams
-        from qwen_pipeline_engine import QwenPipelineEngine
+        from qwen_pipeline import HmQwen35PipelineEngine
 
-        self.engine = QwenPipelineEngine.from_model_dir(
+        self.engine = HmQwen35PipelineEngine.from_model_dir(
             args.model_path,
             model_prefix=f"{args.model_name}-{args.model_size}",
             tokenizer_path=args.tokenizer_dir,
@@ -91,9 +91,9 @@ class HmQwenPipeline:
     def generate(
         self, prompt: str, *, images, max_new_tokens: int | None, system_prompt: str | None, image_after: bool = False
     ):
-        from qwen_pipeline_engine import QwenPipelineEngineRequest
+        from qwen_pipeline import HmQwen35PipelineEngineRequest
 
-        request = QwenPipelineEngineRequest(
+        request = HmQwen35PipelineEngineRequest(
             "qwen3.8-pipeline-demo",
             prompt,
             (self.engine.module.context_max_length if max_new_tokens is None else max_new_tokens),
@@ -223,7 +223,7 @@ def main() -> None:
         args.model_path,
         f"{args.model_name}-{args.model_size}",
     )
-    model = HmQwenPipeline(args)
+    model = HmQwen35Pipeline(args)
     print(f"\033[1;95m\nQ: {args.question}\nA: ", end="", flush=True)
     for chunk in model.generate(
         args.question,

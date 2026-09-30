@@ -171,6 +171,10 @@ class Qwen35MLLMModel : public VLMModel {
   // Clear KV Cache (for resetting dialogue state)
   void ClearKVCache();
 
+  // Commit ping-pong local state after a successful Runtime execution.
+  void CommitPrefillLocalStates();
+  void CommitDecodeLocalStates();
+
   // ========== VLM methods ==========
 
   // Run vision model to get image embeddings
@@ -201,13 +205,25 @@ class Qwen35MLLMModel : public VLMModel {
   std::string preprocessor_config_path() const;
 
  private:
+  struct LocalStateBuffers {
+    std::string input_name;
+    std::string prefill_output_name;
+    std::string decode_input_name;
+    std::string decode_output_name;
+    std::array<tcim::Tensor, 2> buffers;
+    size_t active = 0;
+  };
+
   void load();
+  void BindLocalStates();
+  void CommitLocalStates(bool prefill);
 
   // Internal state
   int n_blocks_ = 0;
   int batch_ = 0;
   int embedding_length_ = 0;
   int context_max_length_ = 0;
+  std::vector<LocalStateBuffers> local_state_buffers_;
 
   // Vision configuration
   std::string vision_input_name_;

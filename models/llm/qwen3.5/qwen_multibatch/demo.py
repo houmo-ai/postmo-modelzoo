@@ -142,8 +142,10 @@ def main() -> None:
             DEFAULT_PROMPTS[index % len(DEFAULT_PROMPTS)] for index in range(len(prompts), args.request_count)
         )
     prompts = prompts[: args.request_count]
-    from qwen35_multibatch_engine import Qwen35MultiBatchEngine
-    from qwen35_multibatch_types import Qwen35BatchRequest
+    from qwen_multibatch import (
+        HmQwen35MultiBatchEngine,
+        HmQwen35MultiBatchRequest,
+    )
     from postmo_engine.sampling import SamplingParams
 
     vision_paths = None
@@ -156,7 +158,7 @@ def main() -> None:
             if match is None:
                 raise ValueError(f"cannot infer dynamic Vision gear from: {path}")
             vision_paths[int(match.group(1))] = path
-    engine = Qwen35MultiBatchEngine.from_model_dir(
+    engine = HmQwen35MultiBatchEngine.from_model_dir(
         args.model_dir,
         batch=4,
         ndevice=args.ndevice,
@@ -178,7 +180,7 @@ def main() -> None:
         perf=args.perf,
     )
     requests = [
-        Qwen35BatchRequest(
+        HmQwen35MultiBatchRequest(
             f"qwen3.5-batch-{index}",
             prompt,
             args.max_new_tokens,

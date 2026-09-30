@@ -1,8 +1,8 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen_mtp_module.py
+# File: qwen_mtp.py
 # Description:
-#   Qwen3.6 MTP Runtime graphs, caches, and execution for PostMo Engine.
+#   Qwen3.5 MTP model-local types, CPU processing, Runtime module, and engine.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,20 +18,265 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Qwen MTP Runtime Module using the PostMo Backend contract."""
+"""Qwen3.5 MTP model-local PostMo implementation."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from postmo_engine.argmax import (
+    find_inv_outputs,
+    inv_metadata,
+    layout_from_model_info,
+    rebuild_from_metadata,
+)
 from postmo_engine.backend import PostMoBackend
 from postmo_engine.perf import PerfTracker
+from postmo_engine.sampling import SamplingContext, SamplingParams, TokenSampler
 
-from qwen_mtp_types import MtpPrefillResult, MtpStepResult, QwenMtpPrefillInputs
-from postmo_engine.argmax import find_inv_outputs, inv_metadata, layout_from_model_info
+
+@dataclass(frozen=True)
+class HmQwen35MtpPreparedRequest:
+    input_ids: np.ndarray
+
+
+@dataclass(frozen=True)
+class HmQwen35MtpPrefillInputs:
+    token_ids: np.ndarray
+    embeddings: np.ndarray
+
+
+@dataclass
+class HmQwen35MtpGenerationState:
+    generated_ids: list[int] = field(default_factory=list)
+    emitted_text: str = ""
+    pending_token: int | None = None
+    draft_anchor_hidden: np.ndarray | None = None
+    finish_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class HmQwen35MtpPrefillResult:
+    logits: np.ndarray
+    anchor_hidden: np.ndarray
+
+
+@dataclass(frozen=True)
+class HmQwen35MtpStepResult:
+    logits: Any
+    hidden: np.ndarray
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HmQwen35MtpDraftResult:
+    tokens: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class HmQwen35MtpVerifyResult:
+    draft_tokens: tuple[int, ...]
+    accepted_count: int
+    next_token: int
+    next_hidden: np.ndarray
+
+_ARGMAX_CONTEXT = SamplingContext.create(SamplingParams(do_argmax=True))
+
+
+def _as_numpy(value):
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "numpy"):
+        value = value.numpy()
+    return np.asarray(value)
+
+
+def _argmax_last_logits(logits) -> int:
+    values = np.asarray(logits)
+    last = values.reshape(-1, values.shape[-1])[-1].astype(
+        np.float32, copy=False
+    )
+    return int(np.argmax(last))
+
+
+def _argmax_prefill_logits(
+    logits,
+    prefill_length: int,
+    input_length: int,
+) -> int:
+    if prefill_length <= 0:
+        raise ValueError("prefill_length must be greater than zero")
+    if input_length <= 0:
+        raise ValueError("input_length must be greater than zero")
+    values = np.asarray(logits)
+    rows = values.reshape(-1, values.shape[-1]).astype(np.float32, copy=False)
+    row_index = (input_length - 1) % prefill_length
+    if row_index >= rows.shape[0]:
+        row_index = rows.shape[0] - 1
+    return int(np.argmax(rows[row_index]))
+
+
+def _token_ids_from_outputs(metadata) -> np.ndarray | None:
+    token_ids = rebuild_from_metadata(metadata)
+    if token_ids is None:
+        return None
+    return np.asarray(token_ids, dtype=np.int32).reshape(-1)
+
+
+def _stable(character: str) -> bool:
+    value = ord(character)
+    return (
+        0x3400 <= value <= 0x4DBF
+        or 0x4E00 <= value <= 0x9FFF
+        or 0xF900 <= value <= 0xFAFF
+        or 0x0041 <= value <= 0x005A
+        or 0x0061 <= value <= 0x007A
+    )
+
+
+class HmQwen35MtpProcess:
+    def __init__(
+        self,
+        tokenizer_path,
+        embedding_path,
+        embedding_size: int,
+        *,
+        perf,
+    ):
+        from transformers import AutoTokenizer
+        import torch
+
+        self.perf = perf
+        self.embedding_size = int(embedding_size)
+        self.sampler = TokenSampler()
+        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=True)
+        value = torch.load(Path(embedding_path), map_location="cpu", weights_only=False)
+        if isinstance(value, dict):
+            value = value["weight"]
+        elif hasattr(value, "weight"):
+            value = value.weight
+        self.embedding_weight = np.ascontiguousarray(
+            _as_numpy(value).reshape(-1, self.embedding_size), dtype=np.float16
+        )
+        eos = self.tokenizer.eos_token_id
+        values = eos if isinstance(eos, (list, tuple, set)) else (eos,)
+        self.stop_token_ids = {int(token) for token in values if token is not None}
+        for token in ("<|im_end|>", "<|endoftext|>"):
+            token_id = self.tokenizer.convert_tokens_to_ids(token)
+            if token_id is not None and int(token_id) >= 0:
+                self.stop_token_ids.add(int(token_id))
+
+    def preprocess(self, prompt: str, system_prompt: str | None) -> HmQwen35MtpPreparedRequest:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+        text = self.tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+        )
+        values = self.tokenizer(text, return_tensors="np", add_special_tokens=False)
+        ids = np.asarray(values["input_ids"], dtype=np.int64).reshape(-1)
+        if ids.size == 0:
+            raise ValueError("tokenizer produced an empty prompt")
+        return HmQwen35MtpPreparedRequest(np.ascontiguousarray(ids))
+
+    def embed(self, token_ids) -> np.ndarray:
+        ids = np.asarray(token_ids, dtype=np.int64).reshape(-1)
+        if np.any(ids < 0) or np.any(ids >= self.embedding_weight.shape[0]):
+            raise ValueError("token ID is outside the embedding vocabulary")
+        return np.ascontiguousarray(self.embedding_weight[ids][None, ...])
+
+    def build_prefill_inputs(self, request: HmQwen35MtpPreparedRequest) -> HmQwen35MtpPrefillInputs:
+        return HmQwen35MtpPrefillInputs(
+            token_ids=request.input_ids.copy(),
+            embeddings=self.embed(request.input_ids),
+        )
+
+    def build_mtp_prefill_inputs(self, hidden_states, token_ids) -> dict:
+        ids = np.ascontiguousarray(np.asarray(token_ids, dtype=np.int64).reshape(-1))
+        return {
+            "hidden_states": np.ascontiguousarray(_as_numpy(hidden_states), dtype=np.float16),
+            "token_ids": ids,
+            "embeddings": self.embed(ids),
+        }
+
+    def build_draft_inputs(self, hidden_state, token_id: int) -> dict:
+        return {
+            "hidden_state": np.ascontiguousarray(_as_numpy(hidden_state), dtype=np.float16),
+            "token_embedding": self.embed([token_id]),
+        }
+
+    def build_verify_inputs(self, token_ids) -> dict:
+        return {
+            "embeddings": self.embed(token_ids),
+        }
+
+    def argmax_prefill_outputs(
+        self,
+        outputs: HmQwen35MtpPrefillResult,
+        prefill_length: int,
+        input_length: int,
+    ) -> int:
+        return _argmax_prefill_logits(
+            outputs.logits,
+            prefill_length,
+            input_length,
+        )
+
+    def argmax_draft_outputs(self, outputs: HmQwen35MtpStepResult) -> int:
+        if outputs.metadata:
+            return self.sampler.argmax(outputs.logits, _ARGMAX_CONTEXT, outputs.metadata).token_id
+        return _argmax_last_logits(outputs.logits)
+
+    def verify_speculative(
+        self,
+        outputs: HmQwen35MtpStepResult,
+        draft: HmQwen35MtpDraftResult,
+    ) -> HmQwen35MtpVerifyResult:
+        predicted = _token_ids_from_outputs(outputs.metadata)
+        if predicted is None:
+            values = np.asarray(outputs.logits)
+            rows = values.reshape(-1, values.shape[-1]).astype(
+                np.float32, copy=False
+            )
+            if rows.shape[0] < len(draft.tokens) + 1:
+                raise ValueError("Verify logits do not cover Draft tokens and next token")
+            predicted = np.array(
+                [int(np.argmax(rows[index])) for index in range(rows.shape[0])]
+            )
+        if predicted.shape[0] < len(draft.tokens) + 1:
+            raise ValueError("Verify logits do not cover Draft tokens and next token")
+        accepted = 0
+        for index, token in enumerate(draft.tokens):
+            if int(predicted[index]) != token:
+                break
+            accepted += 1
+        next_token = int(predicted[accepted])
+        return HmQwen35MtpVerifyResult(
+            draft.tokens,
+            accepted,
+            next_token,
+            self.select_verify_hidden(outputs, accepted),
+        )
+
+    @staticmethod
+    def select_verify_hidden(outputs: HmQwen35MtpStepResult, index: int) -> np.ndarray:
+        return np.asarray(outputs.hidden)[:, index : index + 1, :].copy()
+
+    def decode_text(self, state: HmQwen35MtpGenerationState, *, final: bool = False) -> str:
+        text = self.tokenizer.decode(state.generated_ids, skip_special_tokens=True)
+        delta = text[len(state.emitted_text) :]
+        if final or (delta and _stable(delta[-1])):
+            state.emitted_text = text
+            return delta
+        return ""
 
 _MTP_PREFILL_SCOPE = "llm_mtp.mtp_prefill"
 
@@ -67,7 +312,7 @@ def _scalar(names: tuple[str, ...], backend: PostMoBackend, model, *keywords: st
     return matches[0]
 
 
-class Qwen36MtpModule:
+class HmQwen35MtpModule:
     """Own MTP graphs, device caches, and committed context lengths."""
 
     def __init__(
@@ -295,32 +540,89 @@ class Qwen36MtpModule:
         self.backend.bind_device_input(self.draft_model, self.draft_value, self.backend.get_device_input(self.mtp_prefill_model, self.mtp_value))
         prefill_outputs = set(self.prefill_outputs)
         verify_inputs = set(self.verify_inputs)
+        self._local_state_buffers: dict[str, tuple[Any, ...]] = {}
+        self._local_state_active: dict[str, int] = {}
+        self._prefill_local_state_next: dict[str, int] = {}
+        self._verify_local_state_candidates: dict[str, tuple[str, ...]] = {}
+        self._verify_local_state_outputs: dict[str, dict[str, int]] = {}
         for name in self.prefill_inputs:
             if "conv_cache" not in name and "recurrent_state" not in name:
                 continue
-            output = name.replace("past_conv_cache_", "conv_cache_out_").replace(
-                "past_recurrent_state_", "recurrent_state_out_"
-            )
-            tensor = self.backend.get_device_input(self.prefill_model, name)
+            output = self._local_state_output_name(name)
+            ping = self.backend.get_device_input(self.prefill_model, name)
             if output in prefill_outputs:
-                self.backend.bind_device_output(self.prefill_model, output, tensor)
-            if name in verify_inputs:
-                self.backend.bind_device_input(self.verify_model, name, tensor)
+                pong = self.backend.get_device_output(self.prefill_model, output)
+            else:
+                pong = self.backend.clone_tensor(ping)
+            candidates = self._verify_state_candidates(name)
+            if not candidates:
+                raise ValueError(f"Verify model is missing local-state outputs for {name!r}")
+            verify_buffers = tuple(
+                self.backend.get_device_output(self.verify_model, candidate)
+                for candidate in candidates
+            )
+            self._local_state_buffers[name] = (ping, pong, *verify_buffers)
+            self._local_state_active[name] = 0
+            self._verify_local_state_candidates[name] = candidates
+            if name not in verify_inputs:
+                raise ValueError(f"Verify model is missing local-state input {name!r}")
+        self._rebind_local_states()
+
+    @staticmethod
+    def _local_state_output_name(name: str) -> str:
+        return name.replace("past_conv_cache_", "conv_cache_out_").replace(
+            "past_recurrent_state_", "recurrent_state_out_"
+        )
+
+    def _verify_state_candidates(self, input_name: str) -> tuple[str, ...]:
+        prefix = self._local_state_output_name(input_name)
+        candidates = [
+            name
+            for name in self.verify_outputs
+            if name == prefix or name.startswith(f"{prefix}_")
+        ]
+        candidates.sort(
+            key=lambda name: int(name.rsplit("_", maxsplit=1)[-1])
+            if name != prefix
+            else -1
+        )
+        return tuple(candidates)
+
+    def _rebind_local_states(self) -> None:
+        prefill_outputs = set(self.prefill_outputs)
+        for name, buffers in self._local_state_buffers.items():
+            active = self._local_state_active[name]
+            current = buffers[active]
+            free = [index for index in range(len(buffers)) if index != active]
+            output = self._local_state_output_name(name)
+            self.backend.bind_device_input(self.prefill_model, name, current)
+            if output in prefill_outputs:
+                prefill_next = free[0]
+                self._prefill_local_state_next[name] = prefill_next
+                self.backend.bind_device_output(
+                    self.prefill_model, output, buffers[prefill_next]
+                )
+            self.backend.bind_device_input(self.verify_model, name, current)
+            candidate_bindings = {}
+            for candidate, buffer_index in zip(
+                self._verify_local_state_candidates[name], free
+            ):
+                self.backend.bind_device_output(
+                    self.verify_model, candidate, buffers[buffer_index]
+                )
+                candidate_bindings[candidate] = buffer_index
+            self._verify_local_state_outputs[name] = candidate_bindings
+
+    def _commit_prefill_local_states(self) -> None:
+        prefill_outputs = set(self.prefill_outputs)
+        for name in self._local_state_buffers:
+            if self._local_state_output_name(name) in prefill_outputs:
+                self._local_state_active[name] = self._prefill_local_state_next[name]
+        self._rebind_local_states()
 
     def _restore_verify_cache_bindings(self) -> None:
         """Point verify local-state inputs back to the current Prefill caches."""
-        verify_inputs = set(self.verify_inputs)
-        for name in self.prefill_inputs:
-            if (
-                ("conv_cache" not in name and "recurrent_state" not in name)
-                or name not in verify_inputs
-            ):
-                continue
-            self.backend.bind_device_input(
-                self.verify_model,
-                name,
-                self.backend.get_device_input(self.prefill_model, name),
-            )
+        self._rebind_local_states()
 
     @staticmethod
     def _positions(names, start: int, length: int) -> dict[str, np.ndarray]:
@@ -335,8 +637,15 @@ class Qwen36MtpModule:
             for name in names:
                 if self._is_lora_input(name):
                     continue
+                if model is self.prefill_model and name in self._local_state_buffers:
+                    continue
                 if "cache" in name or "model_layers" in name or "recurrent_state" in name:
                     self.backend.zero_tensor(self.backend.get_device_input(model, name))
+        for buffers in self._local_state_buffers.values():
+            for cache in buffers:
+                self.backend.zero_tensor(cache)
+        for name in self._local_state_active:
+            self._local_state_active[name] = 0
         self._restore_verify_cache_bindings()
         self.context_length = 0
         self.mtp_context_length = 0
@@ -349,7 +658,7 @@ class Qwen36MtpModule:
         self.backend.run(model)
         return tuple(self.backend.get_output(model, name) for name in outputs)
 
-    def prefill(self, inputs: QwenMtpPrefillInputs) -> MtpPrefillResult:
+    def prefill(self, inputs: HmQwen35MtpPrefillInputs) -> HmQwen35MtpPrefillResult:
         ids = np.asarray(inputs.token_ids, dtype=np.int64).reshape(-1)
         embeddings = np.asarray(inputs.embeddings)
         if self.context_length + ids.size > self.context_max_length:
@@ -370,6 +679,7 @@ class Qwen36MtpModule:
             values[mask] = np.concatenate((np.ones((1, current), np.float16), np.zeros((1, self.prefill_length - current), np.float16)), axis=1)
             outputs = self._run(self.prefill_model, values, "llm_mtp.prefill", (self.prefill_logits, self.prefill_hidden_out))
             last_logits, hidden = outputs
+            self._commit_prefill_local_states()
             last_hidden = np.asarray(hidden)[:, current - 1 : current, :].copy()
             hidden_parts = [] if pending_hidden is None else [pending_hidden]
             embedding_parts = [] if pending_hidden is None else [embeddings[:, start : start + 1]]
@@ -408,7 +718,7 @@ class Qwen36MtpModule:
             raise ValueError("empty prompt is not supported")
         self.context_length += int(ids.size)
         self._draft_context_length = self.mtp_context_length
-        return MtpPrefillResult(np.asarray(last_logits), last_hidden)
+        return HmQwen35MtpPrefillResult(np.asarray(last_logits), last_hidden)
 
     def mtp_prefill(self, inputs: dict[str, Any]) -> None:
         hidden = np.asarray(inputs["hidden_states"])
@@ -457,7 +767,7 @@ class Qwen36MtpModule:
             return {}
         return self._pack_inv(inv[0], inv[1], hmm)
 
-    def draft(self, inputs: dict[str, Any]) -> MtpStepResult:
+    def draft(self, inputs: dict[str, Any]) -> HmQwen35MtpStepResult:
         hidden = np.asarray(inputs["hidden_state"])
         token_embedding = np.asarray(inputs["token_embedding"])
         position = self._draft_context_length
@@ -486,9 +796,9 @@ class Qwen36MtpModule:
             logits = np.asarray(self.backend.get_output(self.draft_model, self.draft_logits))
         hidden_out = np.asarray(self.backend.get_output(self.draft_model, self.draft_hidden_out))
         self._draft_context_length += 1
-        return MtpStepResult(logits, hidden_out[:, -1:, :].copy(), metadata)
+        return HmQwen35MtpStepResult(logits, hidden_out[:, -1:, :].copy(), metadata)
 
-    def verify(self, inputs: dict[str, Any]) -> MtpStepResult:
+    def verify(self, inputs: dict[str, Any]) -> HmQwen35MtpStepResult:
         embeddings = np.asarray(inputs["embeddings"])
         position = self.context_length
         values = {
@@ -516,37 +826,225 @@ class Qwen36MtpModule:
         if not metadata:
             logits = np.asarray(self.backend.get_output(self.verify_model, self.verify_logits))
         hidden = np.asarray(self.backend.get_output(self.verify_model, self.verify_hidden_out))
-        return MtpStepResult(logits, hidden, metadata)
+        return HmQwen35MtpStepResult(logits, hidden, metadata)
 
     def commit_verify_cache(self, accepted_steps: int) -> None:
         if accepted_steps <= 0 or accepted_steps > self.verify_length:
             raise ValueError("accepted_steps is outside verify block")
         accepted_position = accepted_steps - 1
-        outputs = self.verify_outputs
-        for input_name in self.verify_inputs:
-            if "conv_cache" not in input_name and "recurrent_state" not in input_name:
-                continue
-            prefix = input_name.replace("past_conv_cache_", "conv_cache_out_").replace(
-                "past_recurrent_state_", "recurrent_state_out_"
-            )
-            candidates = [
-                name
-                for name in outputs
-                if name == prefix or name.startswith(f"{prefix}_")
-            ]
-            candidates.sort(
-                key=lambda name: int(name.rsplit("_", maxsplit=1)[-1])
-                if name != prefix
-                else -1
-            )
-            if not candidates:
-                continue
+        for input_name in self._local_state_buffers:
+            candidates = self._verify_local_state_candidates[input_name]
             selected = candidates[min(accepted_position, len(candidates) - 1)]
-            self.backend.bind_device_input(
-                self.verify_model,
-                input_name,
-                self.backend.get_device_output(self.verify_model, selected),
-            )
+            self._local_state_active[input_name] = self._verify_local_state_outputs[
+                input_name
+            ][selected]
+        self._rebind_local_states()
         self.context_length += accepted_steps
         self.mtp_context_length += accepted_steps
         self._draft_context_length = self.mtp_context_length
+
+_E2E_SCOPE = "llm_mtp.e2e"
+_TTFT_SCOPE = "llm_mtp.ttft"
+
+
+class HmQwen35MtpEngine:
+    """Own speculative scheduling; the Module owns Runtime state and caches."""
+
+    def __init__(
+        self,
+        prefill_path,
+        prefill_mtp_path,
+        decode_mtp_path,
+        decode_verify_path,
+        embedding_path,
+        tokenizer_path,
+        *,
+        lora_path=None,
+        token_argmax_single=None,
+        token_argmax_sequence=None,
+        ndevice: int = 1,
+        batch: int = 1,
+        perf: bool | PerfTracker = False,
+        debug: bool = False,
+    ) -> None:
+        if batch != 1:
+            raise ValueError("HmQwen35MtpEngine only supports batch=1")
+        self.perf = perf if isinstance(perf, PerfTracker) else PerfTracker.create(bool(perf))
+        from postmo_engine.backend import TcimBackend
+
+        backend = TcimBackend(perf=self.perf)
+        self.module = HmQwen35MtpModule(
+            backend,
+            prefill_path,
+            prefill_mtp_path,
+            decode_mtp_path,
+            decode_verify_path,
+            ndevice=ndevice,
+            perf=self.perf,
+            debug=debug,
+            lora_path=lora_path,
+            token_argmax_single=token_argmax_single,
+            token_argmax_sequence=token_argmax_sequence,
+        )
+        self.process = HmQwen35MtpProcess(
+            tokenizer_path,
+            embedding_path,
+            self.module.embedding_size,
+            perf=self.perf,
+        )
+        self.state = HmQwen35MtpGenerationState()
+
+    @property
+    def context_length(self) -> int:
+        return self.module.context_length
+
+    def clear_session(self) -> None:
+        self.module.clear_session()
+        self.state = HmQwen35MtpGenerationState()
+
+    def _draft(self) -> HmQwen35MtpDraftResult:
+        drafts = []
+        token = self.state.pending_token
+        hidden = self.state.draft_anchor_hidden
+        if token is None or hidden is None:
+            raise RuntimeError("draft requires a pending token and anchor hidden state")
+        with self.perf.scope("llm_mtp.draft"):
+            for _ in range(self.module.draft_block_size):
+                result = self.module.draft(
+                    self.process.build_draft_inputs(
+                        hidden,
+                        token,
+                    )
+                )
+                token = self.process.argmax_draft_outputs(result)
+                drafts.append(token)
+                hidden = result.hidden
+        return HmQwen35MtpDraftResult(tuple(drafts))
+
+    def _verify(self, draft: HmQwen35MtpDraftResult) -> HmQwen35MtpVerifyResult:
+        with self.perf.scope("llm_mtp.verify"):
+            tokens = [self.state.pending_token, *draft.tokens]
+            result = self.module.verify(
+                self.process.build_verify_inputs(tokens)
+            )
+            return self.process.verify_speculative(result, draft)
+
+    def generate(self, prompt: str, *, max_new_tokens: int | None = None, keep_history: bool = False, system_prompt: str | None = None) -> Iterator[str]:
+        if keep_history:
+            raise NotImplementedError("Qwen3.5 MTP history is not supported")
+        limit = max_new_tokens or self.module.context_max_length
+        if limit <= 0:
+            raise ValueError("max_new_tokens must be greater than zero")
+        self.perf.reset(preserve_prefixes=("llm_mtp.load",))
+        self.clear_session()
+        self.perf.start(_E2E_SCOPE)
+        self.perf.start(_TTFT_SCOPE)
+        ttft_open = e2e_open = True
+        rounds = draft_total = accepted_total = 0
+        try:
+            request = self.process.preprocess(prompt, system_prompt or "You are a helpful assistant.")
+            with self.perf.scope("llm_mtp.prefill"):
+                prefill = self.module.prefill(
+                    self.process.build_prefill_inputs(request)
+                )
+            self.state.pending_token = self.process.argmax_prefill_outputs(
+                prefill,
+                self.module.prefill_length,
+                int(request.input_ids.size),
+            )
+            self.state.draft_anchor_hidden = prefill.anchor_hidden
+            initial_mtp_prefill_tokens = self.module.mtp_context_length
+            self.perf.end(_TTFT_SCOPE)
+            ttft_open = False
+            if self.state.pending_token in self.process.stop_token_ids:
+                self.state.finish_reason = "stop"
+                self.state.pending_token = None
+            else:
+                self.state.generated_ids.append(self.state.pending_token)
+                text = self.process.decode_text(self.state)
+                if text:
+                    self.perf.end(_E2E_SCOPE)
+                    e2e_open = False
+                    yield text
+                    self.perf.start(_E2E_SCOPE)
+                    e2e_open = True
+            while self.state.pending_token is not None and len(self.state.generated_ids) < limit:
+                if (
+                    self.module.context_length + self.module.verify_length
+                    > self.module.context_max_length
+                ):
+                    self.state.finish_reason = "context_capacity"
+                    break
+                rounds += 1
+                draft = self._draft()
+                draft_total += len(draft.tokens)
+                result = self._verify(draft)
+                accepted_total += result.accepted_count
+                candidates = [*result.draft_tokens[: result.accepted_count], result.next_token]
+                candidates = candidates[: max(0, limit - len(self.state.generated_ids))]
+                eos_index = next(
+                    (index for index, token in enumerate(candidates) if token in self.process.stop_token_ids),
+                    None,
+                )
+                visible = candidates if eos_index is None else candidates[:eos_index]
+                accepted_steps = 1 + min(result.accepted_count, len(visible))
+                self.module.commit_verify_cache(accepted_steps)
+                continues = (
+                    eos_index is None
+                    and candidates
+                    and candidates[-1] == result.next_token
+                    and len(self.state.generated_ids) + len(visible) < limit
+                )
+                self.state.pending_token = result.next_token if continues else None
+                self.state.draft_anchor_hidden = result.next_hidden if continues else None
+                for token in visible:
+                    self.state.generated_ids.append(token)
+                    text = self.process.decode_text(self.state)
+                    if text:
+                        self.perf.end(_E2E_SCOPE)
+                        e2e_open = False
+                        yield text
+                        self.perf.start(_E2E_SCOPE)
+                        e2e_open = True
+                if eos_index is not None:
+                    self.state.finish_reason = "stop"
+            remainder = self.process.decode_text(self.state, final=True)
+            if remainder:
+                self.perf.end(_E2E_SCOPE)
+                e2e_open = False
+                yield remainder
+                self.perf.start(_E2E_SCOPE)
+                e2e_open = True
+            self.perf.set_metrics(
+                "llm_mtp",
+                input_tokens=int(request.input_ids.size),
+                output_tokens=len(self.state.generated_ids),
+                decode_tokens=max(0, len(self.state.generated_ids) - 1),
+                mtp_prefill_tokens=initial_mtp_prefill_tokens,
+                verify_tokens=rounds * self.module.verify_length,
+                speculative_rounds=rounds,
+                draft_tokens=draft_total,
+                accepted_draft_tokens=accepted_total,
+            )
+            self.perf.end(_E2E_SCOPE)
+            e2e_open = False
+        finally:
+            if ttft_open:
+                self.perf.end(_TTFT_SCOPE)
+            if e2e_open:
+                self.perf.end(_E2E_SCOPE)
+
+
+__all__ = [
+    "HmQwen35MtpDraftResult",
+    "HmQwen35MtpEngine",
+    "HmQwen35MtpGenerationState",
+    "HmQwen35MtpModule",
+    "HmQwen35MtpPrefillInputs",
+    "HmQwen35MtpPrefillResult",
+    "HmQwen35MtpPreparedRequest",
+    "HmQwen35MtpProcess",
+    "HmQwen35MtpStepResult",
+    "HmQwen35MtpVerifyResult",
+]
+

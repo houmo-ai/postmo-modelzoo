@@ -11,8 +11,9 @@ description: "Perform static semantic review of Python PostMo Engine changes, in
 本 skill 专门补充 PostMo Engine 的职责边界、循环归属、session 状态和性能 contract。
 
 适用于 `utils/python/postmo_engine/**`、模型目录中的 Python PostMo
-Engine/Process/Module/Types/Demo 及直接耦合的配置、README 和测试。生产入口必须根据
-changed paths、import、工厂和调用关系动态枚举，不把某个模型目录当成永久白名单。
+Engine/Process/Module/Types/Demo 及直接耦合的配置、README 和测试。这些职责类可以拆分在
+多个文件中，也可以共置于一个模型专属模块。生产入口必须根据 changed paths、类定义、import、
+工厂和调用关系动态枚举，不按文件名推断职责，也不把某个模型目录当成永久白名单。
 
 独立 C++ `tools/postmo_perf/**` 不使用本 skill；它由 `postmo-perf-model-adaptation` 覆盖。
 只有 C++ 工具的变更同时直接调用或修改 Python PostMo Engine 时，才审查这条跨边界耦合。
@@ -30,7 +31,8 @@ changed paths、import、工厂和调用关系动态枚举，不把某个模型�
 4. https://houmo.feishu.cn/docx/BahQdy5wqoFqhlxhYFTcOZb4n0f （开发参考）
 5. `utils/python/postmo_engine/CLAUDE.md`。
 6. `references/postmo-engine-review-rules.md`。
-7. 受影响模型的实际 Demo、Engine、Process、Module、Types、signature 和 Backend 调用链。
+7. 受影响模型的实际 Demo，以及拆分或合并布局中的 Engine、Process、Module、Types、
+   signature 和 Backend 调用链。
 
 若同时涉及模型示例、README、测试配置、HMATC 或根 README，叠加对应专项 skill，不以本
 skill 替代所属专项 review。
@@ -41,8 +43,12 @@ Qwen3.5：
 
 ```text
 models/llm/qwen3.5/python/demo*.py
- -> Qwen35*Engine -> Qwen35*Process -> Qwen35*Module -> PostMoBackend -> Runtime
+ -> HmQwen35*Engine -> HmQwen35*Process -> HmQwen35*Module -> PostMoBackend -> Runtime
 ```
+
+Qwen3.5 当前实现分布在 `qwen.py`、`qwen_prefix.py`、`qwen_dflash.py`、`qwen_mtp.py`、
+`qwen_pipeline/qwen_pipeline.py` 和 `qwen_multibatch/qwen_multibatch.py`。文件合并不改变
+层间 contract，也不得仅因多个职责类位于同一文件形成 finding。
 
 Qwen3-ASR：
 

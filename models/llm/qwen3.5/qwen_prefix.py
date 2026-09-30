@@ -1,6 +1,6 @@
 # Copyright (c) 2026 HOUMO AI
 #
-# File: qwen_prefix_engine.py
+# File: qwen_prefix.py
 # Description:
 #   Qwen3.5 Prefix Caching orchestration for PostMo Engine.
 #
@@ -33,8 +33,8 @@ from postmo_engine.core import (
 from postmo_engine.perf import PerfTracker
 from postmo_engine.sampling import SamplingContext
 
-from qwen_engine import Qwen35Engine, _local_dump_images
-from qwen_types import Qwen35Request
+from qwen import HmQwen35Engine
+from qwen_shared import HmQwen35Request, _local_dump_images
 
 _E2E_SCOPE = "llm.e2e"
 _TTFT_SCOPE = "llm.ttft"
@@ -42,7 +42,7 @@ _PREFILL_SCOPE = "llm.prefill"
 _DECODE_SCOPE = "llm.decode"
 
 
-class Qwen35PrefixCachingEngine(Qwen35Engine):
+class HmQwen35PrefixCachingEngine(HmQwen35Engine):
     """Reuse an exact previously committed logical prompt prefix."""
 
     def __init__(self, *args, enable_prefix_cache: bool = True, **kwargs):
@@ -53,6 +53,9 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
         self._prefix_snapshots: dict[int, dict] = {}
         self._cached_image_grid: tuple[int, ...] = ()
         self._cached_vision = None
+        self._perf_input_tokens = 0
+        self._perf_output_tokens = 0
+        self._perf_decode_tokens = 0
 
     @classmethod
     def from_model_dir(cls, *args, enable_prefix_cache: bool = True, **kwargs):
@@ -69,7 +72,7 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
             length += 1
         return length
 
-    def _prepare(self, request: Qwen35Request, image_key: tuple[str, ...]):
+    def _prepare(self, request: HmQwen35Request, image_key: tuple[str, ...]):
         prepared = self.process.preprocess(
             request.prompt,
             images=request.images,
@@ -101,9 +104,9 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
             prepared = replace(prepared, positions=positions)
         return prepared, rope_delta
 
-    def generate(self, request: Qwen35Request) -> Iterator[OutputChunk]:
-        if not isinstance(request, Qwen35Request):
-            raise TypeError("request must be a Qwen35Request")
+    def generate(self, request: HmQwen35Request) -> Iterator[OutputChunk]:
+        if not isinstance(request, HmQwen35Request):
+            raise TypeError("request must be an HmQwen35Request")
         if request.images and not self.module.vision_models:
             raise ValueError("no Qwen3.5 Vision graphs are loaded")
         self.last_result = None
@@ -295,11 +298,14 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
                 request.request_id, stop_reason, len(input_ids), len(sampled),
                 len(visible), decode_count, sequence_no,
             )
+            self._perf_input_tokens += len(input_ids)
+            self._perf_output_tokens += len(sampled)
+            self._perf_decode_tokens += decode_count
             self.perf.set_metrics(
                 "llm",
-                input_tokens=len(input_ids),
-                output_tokens=len(sampled),
-                decode_tokens=decode_count,
+                input_tokens=self._perf_input_tokens,
+                output_tokens=self._perf_output_tokens,
+                decode_tokens=self._perf_decode_tokens,
                 restored_prefix_tokens=restored,
             )
             self.perf.end(_E2E_SCOPE)
@@ -314,4 +320,4 @@ class Qwen35PrefixCachingEngine(Qwen35Engine):
                 self.perf.end(_E2E_SCOPE)
 
 
-__all__ = ["Qwen35PrefixCachingEngine"]
+__all__ = ["HmQwen35PrefixCachingEngine"]

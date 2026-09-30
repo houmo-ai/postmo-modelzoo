@@ -171,7 +171,7 @@ class HmQwen35:
     """User-facing wrapper around one model-local PostMo Engine."""
 
     def __init__(self, *, args: argparse.Namespace):
-        from qwen_engine import Qwen35Engine
+        from qwen import HmQwen35Engine
         from postmo_engine.sampling import SamplingParams
 
         self._request_sequence = 0
@@ -182,7 +182,7 @@ class HmQwen35:
 
             tracker = PerfTracker.create(enabled=args.perf, aggregate_parents=False)
             backend = RuntimeBackend(perf=tracker, runtime=hmonnx_runtime)
-        self.engine = Qwen35Engine.from_model_dir(
+        self.engine = HmQwen35Engine.from_model_dir(
             args.model_dir,
             model_name=args.model_name,
             model_size=args.model_size,
@@ -226,13 +226,13 @@ class HmQwen35:
         enable_thinking=False,
         image_after=False,
     ):
-        from qwen_types import Qwen35Request
+        from qwen_shared import HmQwen35Request
 
         request_id = "qwen3.5-demo"
         if self.engine.checkpoint_writer is not None:
             request_id = f"{request_id}-{self._request_sequence:06d}"
             self._request_sequence += 1
-        request = Qwen35Request(
+        request = HmQwen35Request(
             request_id=request_id,
             prompt=prompt,
             max_new_tokens=max_new_tokens,

@@ -700,10 +700,11 @@ void Qwen35MLLMContext::prefill_preprocess_chunk(
 }
 
 void Qwen35MLLMContext::prefill_inference_chunk() {
-  auto* model = static_cast<LLMModel*>(model_);
+  auto* model = static_cast<Qwen35MLLMModel*>(model_);
   auto prefill_module = model->prefill_module();
   prefill_module->Run();
   prefill_module->Sync();
+  model->CommitPrefillLocalStates();
 }
 
 Token Qwen35MLLMContext::prefill_postprocess(Sampler* sampler,
@@ -827,10 +828,11 @@ void Qwen35MLLMContext::decode_preprocess(Token prev_token) {
 }
 
 void Qwen35MLLMContext::decode_inference() {
-  auto* model = static_cast<LLMModel*>(model_);
+  auto* model = static_cast<Qwen35MLLMModel*>(model_);
   auto decode_module = model->decode_module();
   decode_module->Run();
   decode_module->Sync();
+  model->CommitDecodeLocalStates();
 }
 
 Token Qwen35MLLMContext::decode_postprocess(Sampler* sampler) {
@@ -910,15 +912,67 @@ std::unique_ptr<Context> Qwen35MLLMModel::create_context(int n_ctx) {
 void Qwen35MLLMModel::ClearKVCache() {
   if (!prefill_module_ || !decode_module_) return;
 
-  // Clear every shared cache, including the global attention KV cache.
+  // Clear shared global-attention caches. Local states are cleared below on
+  // both sides of their ping-pong buffers.
   for (int idx = 0; idx < prefill_module_->GetInputNum(); ++idx) {
     const std::string input_name = prefill_module_->GetInputName(idx);
     if (!IsCacheInput(input_name)) continue;
+    const std::string bare_name = BareTensorName(input_name);
+    if (bare_name.find("past_conv_cache") != std::string::npos ||
+        bare_name.find("past_recurrent_state") != std::string::npos) {
+      continue;
+    }
     auto cache = prefill_module_->GetDevInput(input_name);
     std::vector<uint8_t> zeros(cache.MemSize(), 0);
     CHECK_TCIM_RET_STATUS(
         cache.Buffer().CopyFromHost(zeros.data(), zeros.size()));
   }
+
+  for (auto& state : local_state_buffers_) {
+    for (auto& buffer : state.buffers) {
+      std::vector<uint8_t> zeros(buffer.MemSize(), 0);
+      CHECK_TCIM_RET_STATUS(
+          buffer.Buffer().CopyFromHost(zeros.data(), zeros.size()));
+    }
+    state.active = 0;
+  }
+  BindLocalStates();
+}
+
+void Qwen35MLLMModel::BindLocalStates() {
+  for (auto& state : local_state_buffers_) {
+    auto& current = state.buffers[state.active];
+    auto& next = state.buffers[1 - state.active];
+    CHECK_TCIM_RET_STATUS(
+        prefill_module_->SetDevInput(state.input_name, current));
+    if (!state.prefill_output_name.empty()) {
+      CHECK_TCIM_RET_STATUS(
+          prefill_module_->SetDevOutput(state.prefill_output_name, next));
+    }
+    CHECK_TCIM_RET_STATUS(
+        decode_module_->SetDevInput(state.decode_input_name, current));
+    if (!state.decode_output_name.empty()) {
+      CHECK_TCIM_RET_STATUS(
+          decode_module_->SetDevOutput(state.decode_output_name, next));
+    }
+  }
+}
+
+void Qwen35MLLMModel::CommitLocalStates(bool prefill) {
+  for (auto& state : local_state_buffers_) {
+    const bool produced = prefill ? !state.prefill_output_name.empty()
+                                  : !state.decode_output_name.empty();
+    if (produced) state.active = 1 - state.active;
+  }
+  BindLocalStates();
+}
+
+void Qwen35MLLMModel::CommitPrefillLocalStates() {
+  CommitLocalStates(true);
+}
+
+void Qwen35MLLMModel::CommitDecodeLocalStates() {
+  CommitLocalStates(false);
 }
 
 void Qwen35MLLMModel::load() {
@@ -1163,14 +1217,14 @@ void Qwen35MLLMModel::load() {
         }
       }
 
-      // conv_cache: set prefill output, decode input, decode output
+      // conv_cache and recurrent_state use separate input/output buffers.
+      // The active side is swapped after every successful Runtime execution.
       if (bare_layer_name.find("conv_cache") != std::string::npos) {
         std::string output_name = bare_layer_name;
         const std::string prefix = "past_conv_cache_";
         if (output_name.rfind(prefix, 0) == 0) {
           output_name.replace(0, prefix.size(), "conv_cache_out_");
         }
-        auto cache = prefill_module_->GetDevInput(layer_name);
         const std::string actual_prefill_output =
             FindOutputByBare(prefill_module_, output_name);
         const std::string decode_input =
@@ -1182,21 +1236,22 @@ void Qwen35MLLMModel::load() {
           throw Exception("conv cache graph contract mismatch for " +
                           bare_layer_name);
         }
-        CHECK_TCIM_RET_STATUS(
-            prefill_module_->SetDevOutput(actual_prefill_output, cache));
-        CHECK_TCIM_RET_STATUS(decode_module_->SetDevInput(decode_input, cache));
-        CHECK_TCIM_RET_STATUS(
-            decode_module_->SetDevOutput(actual_decode_output, cache));
+        local_state_buffers_.push_back(
+            {layer_name,
+             actual_prefill_output,
+             decode_input,
+             actual_decode_output,
+             {prefill_module_->GetDevInput(layer_name),
+              prefill_module_->GetDevOutput(actual_prefill_output)},
+             0});
       }
 
-      // recurrent_state: set prefill output, decode input, decode output
       if (bare_layer_name.find("recurrent_state") != std::string::npos) {
         std::string output_name = bare_layer_name;
         const std::string prefix = "past_recurrent_state_";
         if (output_name.rfind(prefix, 0) == 0) {
           output_name.replace(0, prefix.size(), "recurrent_state_out_");
         }
-        auto cache = prefill_module_->GetDevInput(layer_name);
         // Newer Qwen graphs (including the Qwen3.8 input contract) can keep
         // recurrent state only as an input tensor and omit the prefill output.
         const std::string actual_prefill_output =
@@ -1205,21 +1260,29 @@ void Qwen35MLLMModel::load() {
             FindInputByBare(decode_module_, bare_layer_name);
         const std::string actual_decode_output =
             FindOutputByBare(decode_module_, output_name);
-        if (!actual_prefill_output.empty()) {
-          CHECK_TCIM_RET_STATUS(
-              prefill_module_->SetDevOutput(actual_prefill_output, cache));
-        }
         if (decode_input.empty()) {
           throw Exception("decode recurrent input is missing for " +
                           bare_layer_name);
         }
-        CHECK_TCIM_RET_STATUS(decode_module_->SetDevInput(decode_input, cache));
-        if (!actual_decode_output.empty()) {
-          CHECK_TCIM_RET_STATUS(
-              decode_module_->SetDevOutput(actual_decode_output, cache));
+        if (actual_decode_output.empty()) {
+          throw Exception("decode recurrent output is missing for " +
+                          bare_layer_name);
         }
+        const auto pong = !actual_prefill_output.empty()
+                              ? prefill_module_->GetDevOutput(
+                                    actual_prefill_output)
+                              : decode_module_->GetDevOutput(
+                                    actual_decode_output);
+        local_state_buffers_.push_back(
+            {layer_name,
+             actual_prefill_output,
+             decode_input,
+             actual_decode_output,
+             {prefill_module_->GetDevInput(layer_name), pong},
+             0});
       }
     }
+    BindLocalStates();
     std::cout << "KV Cache shared" << std::endl;
   }
 

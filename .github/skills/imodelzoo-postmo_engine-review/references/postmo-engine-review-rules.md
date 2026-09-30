@@ -8,9 +8,9 @@
 
 | Layer | Current responsibility | Hard prohibition |
 |---|---|---|
-| `Qwen35Engine` | 请求编排、一次逻辑 Prefill、Decode 外循环、SamplingContext、停止和流式输出 | Chunk loop、Runtime API、写 `context_length`、接触 logits 布局/TCIM/Tensor |
-| `Qwen35Process` | Chat Template、Tokenize、CPU Embedding、逻辑 Position/Mask、输出布局解析、调用无状态 Sampler、文本增量 | 生成历史/RNG/可变请求采样状态、真实 Cache 长度、Runtime Chunk、Cache binding、Runtime execution |
-| `Qwen35Module` | 图加载、Cache/session、Prefill Chunk Loop、Padding/Mask/Length、单步 Decode、`context_length` | EOS/max token/streaming/完整 Decode loop |
+| `HmQwen35Engine` 及 `HmQwen35*Engine` 变体 | 请求编排、一次逻辑 Prefill、Decode 外循环、SamplingContext、停止和流式输出 | Chunk loop、Runtime API、写 `context_length`、接触 logits 布局/TCIM/Tensor |
+| `HmQwen35Process` 及 `HmQwen35*Process` 变体 | Chat Template、Tokenize、CPU Embedding、逻辑 Position/Mask、输出布局解析、调用无状态 Sampler、文本增量 | 生成历史/RNG/可变请求采样状态、真实 Cache 长度、Runtime Chunk、Cache binding、Runtime execution |
+| `HmQwen35Module` 及 `HmQwen35*Module` 变体 | 图加载、Cache/session、Prefill Chunk Loop、Padding/Mask/Length、单步 Decode、`context_length` | EOS/max token/streaming/完整 Decode loop |
 | `RuntimeBackend` (`TcimBackend` compatibility alias) | Load、Host input、Run+Sync、Output，以及 Tensor/Cache Runtime primitives；转发通用 artifact group | Token、EOS、Sampling、Prefill/Decode 业务语义、请求调度、`context_length` |
 
 Qwen3-ASR 的模型本地实现补充以下职责：
@@ -31,13 +31,20 @@ contract，不得扩大为允许 Engine 遍历语言模型 Runtime Prefill chunk
 Python benchmark 或测试入口。按每个入口的 import、构造和调用关系确定具体 Engine、
 Process、Module 与 Backend。独立 C++ `tools/postmo_perf/**` 使用
 `postmo-perf-model-adaptation`，不套用本规则。下面的 Qwen3.5 路径只用于当前 Text-only
-LLM 的参考，不是未来入口白名单：
+LLM 的参考，不是未来入口白名单。Qwen3.5 当前允许多个职责类共置于一个模型专属文件，审查
+必须定位类和调用点，不得用旧文件名是否存在判断 contract 是否满足：
 
-- Engine 的一次逻辑 Prefill：`models/llm/qwen3.5/qwen_engine.py` 中 `module.prefill(...)` 的调用点。
-- Engine 的 Decode 外循环：`models/llm/qwen3.5/qwen_engine.py` 中围绕 `module.decode(...)` 的 `while` 或等价控制流。
-- Module 的 Prefill Chunk Loop：`models/llm/qwen3.5/qwen_module.py` 中根据 `prefill_length` 计算和遍历 Chunk 的代码。
+- 普通模式的 Engine、Process、Module 和 signature：`models/llm/qwen3.5/qwen.py`。
+- Prefix Cache Engine：`models/llm/qwen3.5/qwen_prefix.py`；共享普通模式的 Process/Module。
+- DFlash：`models/llm/qwen3.5/qwen_dflash.py`。
+- MTP：`models/llm/qwen3.5/qwen_mtp.py`。
+- Pipeline：`models/llm/qwen3.5/qwen_pipeline/qwen_pipeline.py`。
+- MultiBatch：`models/llm/qwen3.5/qwen_multibatch/qwen_multibatch.py`。
+- Engine 的一次逻辑 Prefill：上述文件中对应 `HmQwen35*Engine` 的 `module.prefill(...)` 调用点。
+- Engine 的 Decode 外循环：上述文件中对应 Engine 围绕 `module.decode(...)` 的 `while` 或等价控制流。
+- Module 的 Prefill Chunk Loop：上述文件中对应 `HmQwen35*Module` 根据 `prefill_length` 计算和遍历 Chunk 的代码。
 - Module 的状态提交：Prefill 成功后和 Decode 成功后的 `context_length` 写入。
-- Processor 的完整逻辑输入：`models/llm/qwen3.5/qwen_process.py` 中不包含 Chunk/runtime context 的 Prefill 构造。
+- Processor 的完整逻辑输入：上述文件中对应 `HmQwen35*Process` 不包含 Chunk/runtime context 的 Prefill 构造。
 - Backend 的 Runtime boundary：`backend/base.py` 和 `backend/runtime_backend.py` 中 load/set/run+sync/get 的计时与调用顺序；HMONNX 变更还需检查 `backend/hmonnx_runtime.py`。
 - 当前 Text-only LLM 参考入口：`models/llm/qwen3.5/python/demo.py`。
 - 当前 ASR 参考入口：`models/asr/qwen3-asr/demo.py`，包含 ASR 和 ForcedAligner 两个
@@ -92,4 +99,6 @@ LLM 的参考，不是未来入口白名单：
 - 测试没有替代真实设备验证，除非本次变更已经静态引入 contract 错误。
 - 历史设计文档或 `docs/*.mmd` 描述未来 VLM/ASR/TTS/LALM 能力，且本次变更未把它们宣称为当前实现。
 - Module 内部有一次 Decode 的 `set/run/get` 调用；硬规则是 Module 只能执行单步，而不是禁止底层 Runtime 调用。
+- Engine、Process、Module、Types 和 signature 共置于同一个模型专属 Python 文件；只要类职责、
+  状态所有权和调用边界仍满足 contract，文件合并本身不是 finding。
 - 纯 scope 名称风格偏好，若名称符合已声明的 PostMo 命名 contract 且没有消费者错误。

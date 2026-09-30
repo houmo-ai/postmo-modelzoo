@@ -144,6 +144,10 @@ python3 build.py \
 
 ### 2.5 演示
 
+当前 `demo.py` 使用模型目录本地的 `qwen_multibatch.py`，入口类为
+`HmQwen35MultiBatchEngine`，MultiBatch 的 Engine、Process、Module、Types 和 signature
+集中在该模块中。
+
 Demo 默认从 `output/xh2` 加载 prefill、decode、visual HMM，以及 `hmquant/hf_config` 和 `hmquant/quant_embedding.pt`。默认提交 8 个请求，最多使用四个活跃 decode 槽位，每个请求最多生成 1024 个 token：
 
 ```bash
