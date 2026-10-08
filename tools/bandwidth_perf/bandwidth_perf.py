@@ -20,6 +20,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import argparse
 import json
+import logging
 import math
 import os
 import shutil
@@ -27,6 +28,7 @@ import platform
 import numpy as np
 import time
 import multiprocessing
+import threading
 from itertools import zip_longest
 
 try:
@@ -37,6 +39,44 @@ except ImportError:
 
 import onnx
 from hmatc.utils.utils import get_file_from_jfrog
+
+logging.basicConfig(level=logging.INFO)
+
+# Status codes related to the tcim_runtime_lite auto-reset mechanism.
+# See tcim_runtime_lite docs: functions/autoreset.rst
+#   TIMEOUT              : this task timed out, auto-reset finished, safe to retry
+#   UNAVAILABLE          : device is resetting, wait and retry
+#   ERR_KERNEL           : queued tasks aborted by the reset, wait and retry
+#   RESOURCE_EXHAUSTED   : resources not fully released during reset, wait and retry
+#   RECOVERING           : runtime in recovery/reset phase, retry after reset
+RESET_RETRIABLE_STATUSES = (
+    tcim_lite.runtime.pytcim.TIMEOUT,
+    tcim_lite.runtime.pytcim.UNAVAILABLE,
+    tcim_lite.runtime.pytcim.ERR_KERNEL,
+    tcim_lite.runtime.pytcim.RESOURCE_EXHAUSTED,
+    tcim_lite.runtime.pytcim.RECOVERING,
+)
+# Auto-reset usually completes within 3~4 seconds, wait a bit longer before retry.
+RESET_RETRY_WAIT_SECONDS = 5.0
+# TIMEOUT is retried at most this many times before giving up.
+TIMEOUT_MAX_RETRIES = 5
+# Reset-window statuses (UNAVAILABLE/ERR_KERNEL/RESOURCE_EXHAUSTED/RECOVERING)
+# keep being retried until this much time has elapsed.
+RESET_RETRY_TIMEOUT_SECONDS = 10.0
+
+
+def is_reset_retriable_error(error):
+    """Check whether the exception carries an auto-reset status code.
+
+    Only the specific TCIM status codes produced by the device auto-reset
+    mechanism are retriable. Any other error, including a plain RuntimeError
+    without a status, is treated as a real failure and must not be retried.
+    """
+    if isinstance(error, tcim_lite.runtime.FatalError):
+        # Auto-reset failed, the device cannot recover by itself.
+        return False
+    status = getattr(error, "status", None)
+    return status in RESET_RETRIABLE_STATUSES
 
 
 def gen_copy_model_and_data_size():
@@ -118,7 +158,9 @@ def run_model_wrapper(
     inner_round_num,
     outer_round_num,
     barrier,
-    queue_for_start_time,
+    queue_for_timing,
+    reset_event,
+    timeout_event,
     verbose,
 ):
 
@@ -126,30 +168,70 @@ def run_model_wrapper(
         0.1 * tid
     )  # stagger thread start time a bit to avoid loading model at the same time
 
-    # load model, create a stream and set to the model
-    option = tcim_lite.runtime.Option(wm)
-    run_option = tcim_lite.runtime.RunOption(inner_round_num)
-    model = tcim_lite.runtime.load(model_path, option=option)
-    if verbose:
-        print(f"thread {tid} on device {did} load model done.")
-    stream = tcim_lite.runtime.Stream(True)
-    model.set_stream(stream)
-    # set input to the model
-    for input_name, input_data in zip(input_names, input_datas):
-        input_info = model.get_input_info(input_name)
-        model.set_input(input_name, tcim_lite.runtime.Tensor(input_info, input_data))
+    try:
+        option = tcim_lite.runtime.Option(wm)
+        run_option = tcim_lite.runtime.RunOption(inner_round_num)
+        model = tcim_lite.runtime.load(model_path, option=option)
+        if verbose:
+            print(f"thread {tid} on device {did} load model done.")
+        stream = tcim_lite.runtime.Stream(True)
+        model.set_stream(stream)
+        for input_name, input_data in zip(input_names, input_datas):
+            input_info = model.get_input_info(input_name)
+            model.set_input(
+                input_name, tcim_lite.runtime.Tensor(input_info, input_data)
+            )
+    except tcim_lite.runtime.FatalError:
+        barrier.abort()
+        raise
+    except Exception as error:  # pylint: disable=broad-except
+        if not is_reset_retriable_error(error):
+            barrier.abort()
+            raise
+        reset_event.set()
+        if getattr(error, "status", None) == tcim_lite.runtime.pytcim.TIMEOUT:
+            timeout_event.set()
+        barrier.abort()
+        return
 
-    # wait until all threads ready
     if verbose:
         print(
             f"thread {tid} on device {did} will start run when all threads are ready..."
         )
-    barrier.wait()
-    queue_for_start_time.put(time.time())
-    # infer loop
-    for _ in range(outer_round_num):
-        model.run(False, run_option)
-    model.sync()
+    try:
+        barrier.wait()
+    except threading.BrokenBarrierError:
+        if reset_event.is_set():
+            return
+        raise
+
+    try:
+        attempt_start = time.monotonic()
+        for _ in range(outer_round_num):
+            if reset_event.is_set():
+                break
+            model.run(False, run_option)
+        # Drain or observe the reset status for work already submitted by this
+        # worker before leaving the discarded round.
+        model.sync()
+        if reset_event.is_set():
+            return
+        attempt_end = time.monotonic()
+        queue_for_timing.put((attempt_start, attempt_end))
+    except tcim_lite.runtime.FatalError:
+        raise
+    except Exception as error:  # pylint: disable=broad-except
+        if not is_reset_retriable_error(error):
+            raise
+        status = getattr(error, "status", "unknown")
+        reset_event.set()
+        if status == tcim_lite.runtime.pytcim.TIMEOUT:
+            timeout_event.set()
+        print(
+            f"[WARNING] thread {tid} on device {did}: device auto-reset "
+            f"occurred during run/sync (status={status}); discarding this "
+            "measurement round."
+        )
 
 
 # pylint: disable=too-many-arguments
@@ -177,57 +259,88 @@ def run_multi_streams(
             for input_info in model_info["Model"]["inputs"]
         ]
 
-    queue_for_start_time = multiprocessing.Queue()
-
-    # 1. prepare input data
+    # Prepare host input data once. Each retry creates fresh runtime tensors.
     input_datas = [
         gen_random_data(input_shape, input_dtype)
         for input_shape, input_dtype in zip_longest(input_shapes, input_dtypes)
     ]
 
-    # 2. define barrier
-    barrier = multiprocessing.Barrier(process_num)
+    timeout_retries = 0
+    reset_deadline = None
+    reset_occurred = False
+    attempt = 0
+    while True:
+        attempt += 1
+        timing_queue = multiprocessing.Queue()
+        reset_event = multiprocessing.Event()
+        timeout_event = multiprocessing.Event()
+        barrier = multiprocessing.Barrier(process_num)
+        processes = []
+        for tid in range(process_num):
+            wm = tcim_lite.runtime.WeightManager(device_id)
+            process = multiprocessing.Process(
+                target=run_model_wrapper,
+                args=(
+                    tid,
+                    device_id,
+                    hmm_path,
+                    wm,
+                    input_names,
+                    input_datas,
+                    inner_round_num,
+                    outer_round_num,
+                    barrier,
+                    timing_queue,
+                    reset_event,
+                    timeout_event,
+                    verbose,
+                ),
+            )
+            processes.append(process)
 
-    # 3. create processes
-    processes = []
-    tid = 0
-    for _ in range(process_num):
-        wm = tcim_lite.runtime.WeightManager(device_id)
-        p = multiprocessing.Process(
-            target=run_model_wrapper,
-            args=(
-                tid,
-                device_id,
-                hmm_path,
-                wm,
-                input_names,
-                input_datas,
-                inner_round_num,
-                outer_round_num,
-                barrier,
-                queue_for_start_time,
-                verbose,
-            ),
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join()
+
+        failed_exitcodes = [
+            process.exitcode for process in processes if process.exitcode != 0
+        ]
+        if failed_exitcodes:
+            raise RuntimeError(
+                f"{len(failed_exitcodes)} worker process(es) failed with exit "
+                f"code(s) {failed_exitcodes}, aborting the performance test."
+            )
+
+        if not reset_event.is_set():
+            timings = [timing_queue.get() for _ in range(process_num)]
+            start_time = min(start for start, _ in timings)
+            end_time = max(end for _, end in timings)
+            return end_time - start_time, reset_occurred
+
+        reset_occurred = True
+        if timeout_event.is_set():
+            timeout_retries += 1
+            if timeout_retries > TIMEOUT_MAX_RETRIES:
+                raise RuntimeError(
+                    "Unable to obtain a reset-free measurement after "
+                    f"{TIMEOUT_MAX_RETRIES} TIMEOUT retries."
+                )
+        elif reset_deadline is None:
+            reset_deadline = time.monotonic() + RESET_RETRY_TIMEOUT_SECONDS
+        elif time.monotonic() >= reset_deadline:
+            raise RuntimeError(
+                "Unable to obtain a reset-free measurement before the "
+                "reset recovery deadline."
+            )
+
+        logging.warning(
+            "Discarding concurrent measurement attempt %d because a device "
+            "auto-reset occurred; retrying the entire round in %.1fs.",
+            attempt,
+            RESET_RETRY_WAIT_SECONDS,
         )
-        processes.append(p)
-        tid += 1
-
-    # 4. start processes
-    for p in processes:
-        p.start()
-
-    # 5. wait for processes to finish
-    for p in processes:
-        p.join()
-    end_time = time.time()
-
-    # 6. get start time
-    start_time_list = []
-    while not queue_for_start_time.empty():
-        start_time_list.append(queue_for_start_time.get())
-    start_time = min(start_time_list)  # use the earliest start time
-
-    return end_time - start_time
+        time.sleep(RESET_RETRY_WAIT_SECONDS)
 
 
 if __name__ == "__main__":
@@ -344,7 +457,7 @@ if __name__ == "__main__":
         json_path = os.path.join(output_dir, "model.json")
         PROCESS_NUM = 4
         # warm up
-        _ = run_multi_streams(
+        _, _ = run_multi_streams(
             hmm_path=hmm_path,
             json_path=json_path,
             process_num=PROCESS_NUM,
@@ -358,7 +471,7 @@ if __name__ == "__main__":
         print(
             f"Running model using {PROCESS_NUM} processes for {SAMPLE_NUM_PER_PROCESS} samples per thread"
         )
-        elapsed_time = run_multi_streams(
+        elapsed_time, reset_occurred = run_multi_streams(
             hmm_path=hmm_path,
             json_path=json_path,
             process_num=PROCESS_NUM,
@@ -380,6 +493,13 @@ if __name__ == "__main__":
             model_data_size_info["data_size"] * total_round_num / elapsed_time
         )  # Bytes per second
         bandwidth_GBps = bandwidth / (1024**3)  # GB per second
+        if reset_occurred:
+            logging.warning(
+                "Device auto-reset occurred during an earlier measurement "
+                "attempt. All affected attempts were discarded; the reported "
+                "bandwidth (%.2f GiB/s) comes from a complete reset-free retry.",
+                bandwidth_GBps,
+            )
 
         print("\n" + "=" * 60)
         print(f"      {bandwidth_type} Bandwidth Test Summary")

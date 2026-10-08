@@ -54,6 +54,20 @@ static constexpr const char *COMPUTE_MODE = "bFP16";
 static constexpr const char *COMPUTE_UNIT = "TFLOPS";
 static std::string HOUMO_TARGET = "xh2";
 
+// Auto-reset retry configuration, mirroring tcim_runtime_lite's autoreset docs.
+//   TIMEOUT            : task timed out, auto-reset finished, safe to retry
+//   UNAVAILABLE        : device is resetting, wait and retry
+//   ERR_KERNEL         : queued tasks aborted by the reset, wait and retry
+//   RESOURCE_EXHAUSTED : resources not fully released during reset, wait and retry
+//   RECOVERING         : runtime in recovery/reset phase, retry after reset
+// ERR_FATAL is not retriable: the device must be reset manually via hm_smi -rd.
+static constexpr int32_t TIMEOUT_MAX_RETRIES = 5;
+// A formal concurrent measurement is accepted only if the whole round is
+// reset-free; otherwise all workers rerun the same workload together.
+static constexpr int32_t MEASUREMENT_MAX_RETRIES = 5;
+static constexpr double RESET_RETRY_WAIT_SECONDS = 5.0;
+static constexpr double RESET_RETRY_TIMEOUT_SECONDS = 10.0;
+
 typedef enum CheckStatus { PASS = 0, FAIL, WARN } checkStatus_t;
 
 typedef struct CheckItem {
@@ -98,6 +112,9 @@ typedef struct HmDeviceInfo {
     float ddr_bandwidth_write{0};            // in GB/s
     float pcie_bandwidth_H2D{0};
     float pcie_bandwidth_D2H{0};
+    bool compute_reset{false};   // auto-reset occurred during compute test
+    bool ddr_read_reset{false};  // auto-reset occurred during DDR read test
+    bool ddr_write_reset{false}; // auto-reset occurred during DDR write test
 } hmDeviceInfo_t;
 
 typedef struct StatsInfo {
@@ -517,7 +534,7 @@ static bool fill_input_tensor(const tcim::TensorInfo &info,
     return true;
 }
 
-static int32_t set_input_data(tcim::Module &module) {
+static tcim::Status set_input_data(tcim::Module &module) {
     std::random_device rd;
     std::mt19937 rng(rd());
     for (size_t i = 0; i < module.GetInputNum(); ++i) {
@@ -525,13 +542,14 @@ static int32_t set_input_data(tcim::Module &module) {
         const auto info = module.GetInputInfo(name);
         auto tensor = tcim::Tensor::CreateHostTensor(info.AsContiguous());
         if (tensor.Data() == nullptr || !fill_input_tensor(info, tensor, rng)) {
-            return -1;
+            return tcim::Status::ERR_UNDEFINED;
         }
-        if (module.SetInput(name, tensor) != tcim::Status::OK) {
-            return -1;
+        const auto status = module.SetInput(name, tensor);
+        if (status != tcim::Status::OK) {
+            return status;
         }
     }
-    return 0;
+    return tcim::Status::OK;
 }
 
 class Barrier {
@@ -572,58 +590,135 @@ private:
     bool cancelled{false};
 };
 
-static bool run_warmup(tcim::Module &module, int32_t warmup) {
+static bool is_reset_retriable_status(tcim::Status status) {
+    switch (status) {
+    case tcim::Status::TIMEOUT:
+    case tcim::Status::UNAVAILABLE:
+    case tcim::Status::ERR_KERNEL:
+    case tcim::Status::RESOURCE_EXHAUSTED:
+    case tcim::Status::RECOVERING:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Runs the queued inference work (Run + Sync) with auto-reset recovery.
+// Transient reset statuses are retried after a short wait; ERR_FATAL and any
+// other non-retriable status surface immediately. Sets reset_occurred if a
+// reset was observed. This helper is used for warmup only; formal concurrent
+// measurements are retried as a whole by run_model.
+static tcim::Status
+run_with_reset_retry(int32_t tid, const std::function<tcim::Status()> &work,
+                     std::atomic<bool> &reset_occurred) {
+    int32_t timeout_retries = 0;
+    std::optional<steady_clock::time_point> reset_deadline;
+    while (true) {
+        const auto status = work();
+        if (status == tcim::Status::OK || !is_reset_retriable_status(status)) {
+            return status;
+        }
+        reset_occurred.store(true);
+        printf("%s[WARNING]%s Infer %d: device auto-reset occurred during "
+               "input/run/sync (status=%d), retrying in %.1fs...\n",
+               COLOR_YELLOW, COLOR_RESET, tid, static_cast<int>(status),
+               RESET_RETRY_WAIT_SECONDS);
+        if (status == tcim::Status::TIMEOUT) {
+            if (++timeout_retries > TIMEOUT_MAX_RETRIES) {
+                return status;
+            }
+        } else {
+            if (!reset_deadline) {
+                reset_deadline =
+                    steady_clock::now() +
+                    duration_cast<steady_clock::duration>(
+                        duration<double>(RESET_RETRY_TIMEOUT_SECONDS));
+            } else if (steady_clock::now() >= *reset_deadline) {
+                return status;
+            }
+        }
+        std::this_thread::sleep_for(duration<double>(RESET_RETRY_WAIT_SECONDS));
+    }
+}
+
+static bool run_warmup(tcim::Module &module, int32_t warmup, int32_t tid,
+                       std::atomic<bool> &reset_occurred) {
     tcim::Module::RunOption option;
     option.Rounds(1);
-    for (int32_t index = 0; index < warmup; ++index) {
-        const auto status = module.Run(false, option);
-        if (status != tcim::Status::OK) {
-            printf("%s[ERROR] Failed to run warmup, error code: %d%s\n",
-                   COLOR_RED, status, COLOR_RESET);
-            return false;
+    auto work = [&]() {
+        // Auto-reset preserves the module and stream, but inputs must be
+        // prepared again before retrying inference.
+        const auto input_status = set_input_data(module);
+        if (input_status != tcim::Status::OK) {
+            return input_status;
         }
-    }
-    const auto status = module.Sync();
+        for (int32_t index = 0; index < warmup; ++index) {
+            const auto status = module.Run(false, option);
+            if (status != tcim::Status::OK) {
+                return status;
+            }
+        }
+        return module.Sync();
+    };
+    const auto status = run_with_reset_retry(tid, work, reset_occurred);
     if (status != tcim::Status::OK) {
-        printf("%s[ERROR] Failed to sync warmup, error code: %d%s\n", COLOR_RED,
-               status, COLOR_RESET);
+        printf("%s[ERROR] Failed to run/sync warmup, error code: %d%s\n",
+               COLOR_RED, static_cast<int>(status), COLOR_RESET);
         return false;
     }
     return true;
 }
 
 static bool run_measurement(tcim::Module &module, int32_t rounds,
-                            statsInfo_t &stats) {
+                            statsInfo_t &stats, int32_t tid,
+                            std::atomic<bool> &reset_occurred) {
     tcim::Module::RunOption option;
     option.Rounds(rounds);
-    bool success = true;
-    stats.start_timestamp =
-        duration_cast<microseconds>(steady_clock::now().time_since_epoch())
-            .count();
-    for (int32_t index = 0; index < stats.repeat; ++index) {
-        const auto status = module.Run(false, option);
-        if (status != tcim::Status::OK) {
-            printf("%s[ERROR] Failed to run, error code: %d%s\n", COLOR_RED,
-                   status, COLOR_RESET);
-            success = false;
-            break;
+    auto work = [&]() {
+        stats.start_timestamp =
+            duration_cast<microseconds>(steady_clock::now().time_since_epoch())
+                .count();
+        bool peer_reset = false;
+        for (int32_t index = 0; index < stats.repeat; ++index) {
+            if (reset_occurred.load()) {
+                peer_reset = true;
+                break;
+            }
+            const auto status = module.Run(false, option);
+            if (status != tcim::Status::OK) {
+                return status;
+            }
         }
-    }
-    const auto status = module.Sync();
-    if (status != tcim::Status::OK) {
-        printf("%s[ERROR] Failed to sync, error code: %d%s\n", COLOR_RED,
-               status, COLOR_RESET);
-        success = false;
-    }
+        // Stop submitting new work after a peer reports reset, then sync once
+        // so this worker safely drains or observes the reset status of work it
+        // already queued before exiting the discarded round.
+        const auto sync_status = module.Sync();
+        if (sync_status != tcim::Status::OK) {
+            return sync_status;
+        }
+        return peer_reset ? tcim::Status::RECOVERING : tcim::Status::OK;
+    };
+    // Do not retry an individual worker here. A reset invalidates the common
+    // concurrency window, so run_model discards and retries the entire round.
+    const auto status = work();
     stats.end_timestamp =
         duration_cast<microseconds>(steady_clock::now().time_since_epoch())
             .count();
-    stats.success = success;
-    return success;
+    stats.success = status == tcim::Status::OK;
+    if (!stats.success) {
+        if (is_reset_retriable_status(status)) {
+            reset_occurred.store(true);
+        }
+        printf("%s[ERROR] Infer %d failed to run/sync measurement, error code: "
+               "%d%s\n",
+               COLOR_RED, tid, static_cast<int>(status), COLOR_RESET);
+    }
+    return stats.success;
 }
 
 static void infer(int32_t tid, const EmbeddedModel &model, int32_t warmup,
                   int32_t rounds, statsInfo_t &stats, std::atomic<bool> &failed,
+                  std::atomic<bool> &reset_occurred,
                   tcim::Module::WeightManager &wm, Barrier &barrier) {
     const auto abort_startup = [&failed, &barrier]() {
         failed.store(true);
@@ -649,20 +744,37 @@ static void infer(int32_t tid, const EmbeddedModel &model, int32_t warmup,
         abort_startup();
         return;
     }
-    if (set_input_data(module) != 0) {
-        printf("%s[ERROR] Failed to set input data%s\n", COLOR_RED,
-               COLOR_RESET);
+    // Warmup runs before the barrier and may trigger a transient auto-reset.
+    // Use a dedicated flag so a warmup-only reset does not mark the formal
+    // measurement result as unreliable.
+    std::atomic<bool> warmup_reset{false};
+    if (!run_warmup(module, warmup, tid, warmup_reset)) {
+        if (warmup_reset.load()) {
+            reset_occurred.store(true);
+        }
         abort_startup();
         return;
     }
-    if (!run_warmup(module, warmup)) {
+    // Input preparation is outside the measurement interval. Synchronize all
+    // workers only after every worker has prepared its input so the accepted
+    // round starts with the requested concurrency.
+    const auto input_status = set_input_data(module);
+    if (input_status != tcim::Status::OK) {
+        if (is_reset_retriable_status(input_status)) {
+            reset_occurred.store(true);
+        }
+        printf("%s[ERROR] Failed to set measurement input, error code: %d%s\n",
+               COLOR_RED, static_cast<int>(input_status), COLOR_RESET);
         abort_startup();
         return;
     }
     if (!barrier.Wait()) {
         return;
     }
-    if (!run_measurement(module, rounds, stats)) {
+    // reset_occurred is shared and starts false; warmup used a separate flag.
+    // Never clear it here: it coordinates every worker's exit and tells
+    // run_model to discard and retry the complete concurrent round.
+    if (!run_measurement(module, rounds, stats, tid, reset_occurred)) {
         failed.store(true);
     }
 }
@@ -680,7 +792,8 @@ static std::string get_backend_name() {
 static void launch_inference_threads(
     const EmbeddedModel &model, int32_t samples, int32_t rounds,
     tcim::Module::WeightManager &weight_manager,
-    std::vector<statsInfo_t> &stats, std::atomic<bool> &failed) {
+    std::vector<statsInfo_t> &stats, std::atomic<bool> &failed,
+    std::atomic<bool> &reset_occurred) {
     constexpr int32_t warmup = 1;
     const int32_t thread_num = static_cast<int32_t>(stats.size());
     const int32_t repeat = samples / thread_num;
@@ -691,6 +804,7 @@ static void launch_inference_threads(
         stats[index].repeat = repeat + (index < remainder ? 1 : 0);
         threads.emplace_back(infer, index, std::cref(model), warmup, rounds,
                              std::ref(stats[index]), std::ref(failed),
+                             std::ref(reset_occurred),
                              std::ref(weight_manager), std::ref(barrier));
     }
     for (auto &thread : threads) {
@@ -713,29 +827,55 @@ calculate_elapsed_time(const std::vector<statsInfo_t> &stats) {
     return elapsed_ms > 0.0 ? std::optional<double>(elapsed_ms) : std::nullopt;
 }
 
-static std::optional<double> run_model(const EmbeddedModel &model,
-                                       int32_t device_id, int32_t core_count,
-                                       int32_t samples, int32_t rounds) {
+struct ModelRunResult {
+    std::optional<double> elapsed;
+    bool reset_occurred{false};
+};
+
+static ModelRunResult run_model(const EmbeddedModel &model,
+                                int32_t device_id, int32_t core_count,
+                                int32_t samples, int32_t rounds) {
     if (core_count <= 0 || samples <= 0 || rounds <= 0) {
         printf("%s[ERROR] Invalid performance test parameters: cores=%d, "
                "samples=%d, rounds=%d%s\n",
                COLOR_RED, core_count, samples, rounds, COLOR_RESET);
-        return std::nullopt;
+        return {};
     }
 
-    auto device_manager =
-        tcim::DevManager::Create(device_id, get_backend_name());
-    auto weight_manager =
-        tcim::Module::WeightManager::CreateWeightManager(device_manager);
     const int32_t thread_num = std::min(core_count * 2, samples);
-    std::vector<statsInfo_t> stats(thread_num);
-    std::atomic<bool> failed{false};
-    launch_inference_threads(model, samples, rounds, weight_manager, stats,
-                             failed);
-    if (failed.load()) {
-        return std::nullopt;
+    bool any_reset = false;
+    for (int32_t attempt = 0; attempt <= MEASUREMENT_MAX_RETRIES; ++attempt) {
+        auto device_manager =
+            tcim::DevManager::Create(device_id, get_backend_name());
+        auto weight_manager =
+            tcim::Module::WeightManager::CreateWeightManager(device_manager);
+        std::vector<statsInfo_t> stats(thread_num);
+        std::atomic<bool> failed{false};
+        std::atomic<bool> reset_occurred{false};
+        launch_inference_threads(model, samples, rounds, weight_manager, stats,
+                                 failed, reset_occurred);
+        any_reset = any_reset || reset_occurred.load();
+        if (!failed.load()) {
+            return {calculate_elapsed_time(stats), any_reset};
+        }
+        if (!reset_occurred.load()) {
+            return {std::nullopt, any_reset};
+        }
+        if (attempt == MEASUREMENT_MAX_RETRIES) {
+            printf("%s[ERROR] Unable to obtain a reset-free concurrent "
+                   "measurement after %d retries%s\n",
+                   COLOR_RED, MEASUREMENT_MAX_RETRIES, COLOR_RESET);
+            return {std::nullopt, any_reset};
+        }
+        printf("%s[WARNING]%s Discarding concurrent measurement attempt %d "
+               "because a device auto-reset occurred; retrying the entire "
+               "round in %.1fs...\n",
+               COLOR_YELLOW, COLOR_RESET, attempt + 1,
+               RESET_RETRY_WAIT_SECONDS);
+        std::this_thread::sleep_for(
+            duration<double>(RESET_RETRY_WAIT_SECONDS));
     }
-    return calculate_elapsed_time(stats);
+    return {std::nullopt, any_reset};
 }
 
 typedef enum PCIE_TRANSFER_TYPE {
@@ -1020,11 +1160,12 @@ static bool run_compute_test(std::vector<hmDeviceInfo_t> &devices,
         return false;
     }
     for (auto &device : devices) {
-        const auto elapsed =
+        const auto result =
             run_model(*model, device.device_id, device.core_count, repeat, 1);
-        if (elapsed) {
+        device.compute_reset = result.reset_occurred;
+        if (result.elapsed) {
             device.compute_tflops =
-                model->compute_tflops_per_run * repeat * 1000.0 / *elapsed;
+                model->compute_tflops_per_run * repeat * 1000.0 / *result.elapsed;
             printf("Device %d Computing Power: %.2f %s@%s\n",
                    static_cast<int>(device.device_id), device.compute_tflops,
                    COMPUTE_UNIT, COMPUTE_MODE);
@@ -1052,25 +1193,27 @@ static void run_device_ddr_test(hmDeviceInfo_t &device,
                                 const EmbeddedModel &write_model) {
     constexpr int32_t rounds = 100;
     const int32_t samples = device.core_count * 4;
-    auto elapsed = run_model(read_model, device.device_id, device.core_count,
+    auto result = run_model(read_model, device.device_id, device.core_count,
                              samples, rounds);
+    device.ddr_read_reset = result.reset_occurred;
     device.ddr_bandwidth_read = calculate_ddr_bandwidth(
-        read_model.read_data_size, samples, rounds, elapsed);
+        read_model.read_data_size, samples, rounds, result.elapsed);
     printf("Device %d DDR Read Bandwidth: %s\n",
            static_cast<int>(device.device_id),
            format_bandwidth(device.ddr_bandwidth_read).c_str());
-    if (elapsed) {
+    if (result.elapsed) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     }
 
-    elapsed = run_model(write_model, device.device_id, device.core_count,
+    result = run_model(write_model, device.device_id, device.core_count,
                         samples, rounds);
+    device.ddr_write_reset = result.reset_occurred;
     device.ddr_bandwidth_write = calculate_ddr_bandwidth(
-        write_model.write_data_size, samples, rounds, elapsed);
+        write_model.write_data_size, samples, rounds, result.elapsed);
     printf("Device %d DDR Write Bandwidth: %s\n",
            static_cast<int>(device.device_id),
            format_bandwidth(device.ddr_bandwidth_write).c_str());
-    if (elapsed) {
+    if (result.elapsed) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     }
 }
@@ -1199,34 +1342,51 @@ static void add_frequency_checks(CheckReport &report,
 
 static void add_performance_checks(CheckReport &report,
                                    const std::vector<hmDeviceInfo_t> &devices) {
+    static const std::string reset_desc =
+        "Device auto-reset occurred in a discarded attempt; the reported "
+        "value comes from a complete reset-free retry.";
     for (const auto &device : devices) {
         char value[32];
         snprintf(value, sizeof(value), "%.2f %s@%s", device.compute_tflops,
                  COMPUTE_UNIT, COMPUTE_MODE);
         auto status = threshold_status(device.compute_tflops,
                                        0.75 * device.max_compute_tflops);
-        const std::string compute_details =
-            status == CheckStatus::WARN
-                ? "bFP16 computing power is below 75% of the maximum"
-                : "";
+        std::string compute_details;
+        if (device.compute_reset && device.compute_tflops > 0) {
+            status = CheckStatus::WARN;
+            compute_details = reset_desc;
+        } else if (status == CheckStatus::WARN) {
+            compute_details = "bFP16 computing power is below 75% of the maximum";
+        }
         report.Add("Device" + std::to_string(device.device_id) +
                        " Measured Compute",
                    status, value, compute_details);
 
         status = threshold_status(device.ddr_bandwidth_read, 0.95 * 125.0);
+        std::string read_details;
+        if (device.ddr_read_reset && device.ddr_bandwidth_read > 0) {
+            status = CheckStatus::WARN;
+            read_details = reset_desc;
+        } else if (status == CheckStatus::WARN) {
+            read_details = "DDR read bandwidth is below 95% of 125 GB/s";
+        }
         report.Add("Device" + std::to_string(device.device_id) +
                        " Measured DDR Read",
                    status, format_bandwidth(device.ddr_bandwidth_read),
-                   status == CheckStatus::WARN
-                       ? "DDR read bandwidth is below 95% of 125 GB/s"
-                       : "");
+                   read_details);
+
         status = threshold_status(device.ddr_bandwidth_write, 0.95 * 120.0);
+        std::string write_details;
+        if (device.ddr_write_reset && device.ddr_bandwidth_write > 0) {
+            status = CheckStatus::WARN;
+            write_details = reset_desc;
+        } else if (status == CheckStatus::WARN) {
+            write_details = "DDR write bandwidth is below 95% of 120 GB/s";
+        }
         report.Add("Device" + std::to_string(device.device_id) +
                        " Measured DDR Write",
                    status, format_bandwidth(device.ddr_bandwidth_write),
-                   status == CheckStatus::WARN
-                       ? "DDR write bandwidth is below 95% of 120 GB/s"
-                       : "");
+                   write_details);
     }
 }
 

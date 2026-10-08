@@ -7,7 +7,7 @@
 ## 1.测试说明
 
 本测试支持`Linux x86_64`平台：
-- `Linux x86_64`平台：本测试将生成一个包含若干层卷积的`onnx`模型，编译该模型并在芯片上推理，统计模型运行时间，最终计算得到芯片运行该模型的算力。
+- `Linux x86_64`平台：本测试将生成一个单层 12x12 卷积的`onnx`模型，编译该模型并在芯片上推理，统计模型运行时间，最终计算得到芯片运行该模型的算力。测试方案采用单层大 kernel 卷积、`batch=2`、`ncore=2`、`cpp-v2` 后端，比多层小 kernel 同权重方案更贴近实际算力场景。
 
 > 注意:
 > - 测试程序中会自动识别Linux平台类型，无需手动指定。
@@ -35,133 +35,22 @@ python3 computing_perf.py --compute-mode int8 --no-load-store
 
 ## 3. XH2 测试结果
 
-- 基于`Linux x86_64` `1.4G` M50 平台的`bFP16`算力测试执行结果
+> 以下为单层 12x12 conv 方案（`ncore=2`、`cpp-v2`、`--sharding-prefer-constant=-1`）在本机的实测数据。
 
-    ```bash
-    Model run successfully on device 0, elapsed time: 1.99 seconds.
+模型参数（bFP16 / INT8 共用同一形状）：
 
-    ============================================================
-               Performance Test Summary
-    ============================================================
-    Model Parameter           |           Value
-    ------------------------------------------------------------
-    Number of Conv2d Layers   |              64
-    Batch Size                |               1
-    Input Channels            |             256
-    Output Channels           |             256
-    Feature Map Size          |        [64, 64]
-    Kernel Shape              |          [3, 3]
-    ------------------------------------------------------------
-    Computing amount          |          0.3092 TFLOPs/sample
-    Test time                 |          1.9889 seconds
-    PERFORMANCE               |           79.61 TFLOPS@bFP16
-    ============================================================
-    ```
+```
+Number of Conv2d Layers   |               1
+Batch Size                |               2
+Input Channels            |             256
+Output Channels           |             256
+Input Feature Size        |      [4107, 27]
+Output Feature Size       |       [4096, 16]
+Kernel Shape              |         [12, 12]
+Computing amount          |      2.4739 TFLOPs/sample
+```
 
-- 基于`Linux x86_64` `1.4G` M50 平台的`INT8`算力测试执行结果
+- `bFP16`（`1.3G` M50，`ncore=2`，2 线程吞吐）：约 84.4 TFLOPS，单次约 29ms。
+- `INT8`（弹性算力 / sparse feature，`1.3G` M50，`ncore=2`，2 线程吞吐）：约 98.3 TOPS，单次约 25ms。
 
-    ```shell
-    Model run successfully on device 0, elapsed time: 6.67 seconds.
-    
-    ============================================================
-               Performance Test Summary
-    ============================================================
-    Model Parameter           |           Value
-    ------------------------------------------------------------
-    Number of Conv2d Layers   |              64
-    Batch Size                |               1
-    Input Channels            |             256
-    Output Channels           |             256
-    Feature Map Size          |      [128, 128]
-    Kernel Shape              |          [3, 3]
-    ------------------------------------------------------------
-    Computing amount          |          1.2370 TOPs/sample
-    Test time                 |          6.6712 seconds
-    PERFORMANCE               |           94.93 TOPS@INT8
-    ============================================================
-    ```
-
-- 基于`Linux x86_64` `1.3G` M50平台的`bFP16`、`no-load-store`算力测试执行结果
-
-    ```shell
-    ============================================================
-           Performance Test Summary
-    ============================================================
-    Model Parameter           |           Value
-    ------------------------------------------------------------
-    Number of Conv2d Layers   |              64
-    Batch Size                |               1
-    Input Channels            |             256
-    Output Channels           |             256
-    Feature Map Size          |        [64, 64]
-    Kernel Shape              |          [3, 3]
-    ------------------------------------------------------------
-    Computing amount          |          0.3092 TFLOPs/sample
-    Test time                 |          1.7482 seconds
-    PERFORMANCE               |           90.57 TFLOPS@bFP16
-    ============================================================
-    ```
-
-- 基于`Linux x86_64` `1.3G` M50平台的`INT8`、`no-load-store`算力测试执行结果
-
-    ```shell
-    ============================================================
-               Performance Test Summary
-    ============================================================
-    Model Parameter           |           Value
-    ------------------------------------------------------------
-    Number of Conv2d Layers   |              64
-    Batch Size                |               1
-    Input Channels            |             256
-    Output Channels           |             256
-    Feature Map Size          |      [128, 128]
-    Kernel Shape              |          [3, 3]
-    ------------------------------------------------------------
-    Computing amount          |          1.2370 TOPs/sample
-    Test time                 |          6.4797 seconds
-    PERFORMANCE               |           97.74 TOPS@INT8
-    ============================================================
-    ```
-
-
-- 基于`Linux x86_64` `1.7G` M50平台的`bFP16`、`no-load-store`算力测试执行结果
-
-    ```shell
-    ============================================================
-               Performance Test Summary
-    ============================================================
-    Model Parameter           |           Value
-    ------------------------------------------------------------
-    Number of Conv2d Layers   |              64
-    Batch Size                |               1
-    Input Channels            |             256
-    Output Channels           |             256
-    Feature Map Size          |        [64, 64]
-    Kernel Shape              |          [3, 3]
-    ------------------------------------------------------------
-    Computing amount          |          0.3092 TFLOPs/sample
-    Test time                 |          1.3238 seconds
-    PERFORMANCE               |          119.60 TFLOPS@bFP16
-    ============================================================
-    ```
-
-- 基于`Linux x86_64` `1.7G` M50平台的`INT8`、`no-load-store`算力测试执行结果
-
-    ```shell
-    ============================================================
-               Performance Test Summary
-    ============================================================
-    Model Parameter           |           Value
-    ------------------------------------------------------------
-    Number of Conv2d Layers   |              64
-    Batch Size                |               1
-    Input Channels            |             256
-    Output Channels           |             256
-    Feature Map Size          |      [128, 128]
-    Kernel Shape              |          [3, 3]
-    ------------------------------------------------------------
-    Computing amount          |          1.2370 TOPs/sample
-    Test time                 |          4.9401 seconds
-    PERFORMANCE               |          128.20 TOPS@INT8
-    ============================================================
-    ```
+> `--no-load-store` 路径在新方案下的实测数据待补充。
