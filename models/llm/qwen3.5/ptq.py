@@ -108,7 +108,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mtp", dest="mtp", action="store_true", default=False, help="enable mtp optimization")
     parser.add_argument("--lora", dest="lora", action="store_true", default=False, help="enable lora workflow")
     parser.add_argument("--dflash", dest="dflash", action="store_true", default=False, help="enable DFlash2 workflow for qwen3.8-27b")
-    parser.add_argument("--context_length", type=str, default=None, help="DFlash2 workflow context length; supports 8k or 256k")
+    parser.add_argument("--context_length", type=str, default=None, help="DFlash2 workflow context length; supports 8k, 128k, or 256k")
     args = parser.parse_args()
 
     default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
@@ -121,6 +121,8 @@ def parse_args() -> argparse.Namespace:
         context_length_aliases = {
             "8k": "8k",
             "8192": "8k",
+            "128k": "128k",
+            "131072": "128k",
             "256k": "256k",
             "262144": "256k",
         }
@@ -128,7 +130,7 @@ def parse_args() -> argparse.Namespace:
         dflash_context_length = context_length_aliases.get(requested_context_length)
         if dflash_context_length is None:
             raise ValueError(
-                "DFlash2 --context_length only supports 8k/8192 or 256k/262144."
+                "DFlash2 --context_length only supports 8k/8192, 128k/131072, or 256k/262144."
             )
     args.dflash_context_length = dflash_context_length
 
@@ -152,7 +154,10 @@ def parse_args() -> argparse.Namespace:
                 raise FileNotFoundError(
                     f"DFlash2 requires a base workflow_config for {args.model_name}.{args.model_size}"
                 )
-            dflash_suffix = "_dflash2_256k_fa" if args.dflash_context_length == "256k" else "_dflash2_8k"
+            # Only the 8k and 256k FlashAttention workflows are shipped.
+            # 128k has no dedicated yaml yet, so it reuses the 8k workflow.
+            dflash_workflow = {"8k": "_dflash2_8k", "128k": "_dflash2_8k", "256k": "_dflash2_256k_fa"}
+            dflash_suffix = dflash_workflow[args.dflash_context_length]
             workflow_config = workflow_config.removesuffix(".yaml") + dflash_suffix + ".yaml"
         args.quant_config_path = os.path.join(find_configs_merak_dir(), workflow_config)
     if not os.path.isfile(args.quant_config_path):
@@ -160,7 +165,8 @@ def parse_args() -> argparse.Namespace:
 
     default_output_dir = f"./output/{HOUMO_TARGET}/hmquant"
     if args.dflash and args.output_dir == default_output_dir:
-        dflash_suffix = "_256k" if args.dflash_context_length == "256k" else "_8k"
+        dflash_output = {"8k": "_8k", "128k": "_128k", "256k": "_256k"}
+        dflash_suffix = dflash_output[args.dflash_context_length]
         args.output_dir = f"./output/{HOUMO_TARGET}/hmquant_dflash2{dflash_suffix}"
 
     # fmt: on
@@ -195,7 +201,8 @@ def main() -> None:
 
     # quant
     if args.dflash:
-        dflash_suffix = "_256k" if args.dflash_context_length == "256k" else ""
+        dflash_work = {"8k": "", "128k": "_128k", "256k": "_256k"}
+        dflash_suffix = dflash_work[args.dflash_context_length]
         quant_output_dir = f"{args.work_dir}/qwen3.8_27b_dflash2{dflash_suffix}_quant"
         export_output_dir = f"{args.work_dir}/qwen3.8_27b_dflash2{dflash_suffix}_export"
     else:

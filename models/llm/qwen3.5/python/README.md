@@ -371,10 +371,14 @@ python3 demo.py \
 - 需要交互输入或保留多轮会话历史时使用 `demo.py`。
 - 已准备 Qwen3.6 MTP 模型并希望验证推测生成时使用 `demo_mtp.py`。
 - 连续提交多个具有长公共前缀的文本问题，或针对同一图片回答多个相似问题，并希望验证 prompt prefix cache 时使用 `demo_prefix_caching.py`；图片请求还可验证 vision embedding 复用。
-- Qwen3.8-27B DFlash2 HMM 运行使用 `demo_dflash.py`，运行前需要先编译出 DFlash2 各段 HMM，`demo_dflash.py` 会自动在 `output/${HOUMO_TARGET}` 下查找：
+- Qwen3.8-27B DFlash2 HMM 运行使用 `demo_dflash.py`。未传 `--model_path` 时，会在 `output/${HOUMO_TARGET}` 下按 `--ndevice` 查找 `.hmm`（1 卡）或 `.hmms`（2/4 卡）。传入模型目录后，会根据目录里的图自动判断单卡还是多卡：
 
 ```bash
-python3 demo_dflash.py --model_name qwen3.8 --model_size 27b
+python3 demo_dflash.py --model_name qwen3.8 --model_size 27b \
+  --model_path ../model_qwen3.8-27b-dflash_128k_hmm
+
+python3 demo_dflash.py --model_name qwen3.8 --model_size 27b \
+  --model_path ../model_qwen3.8-27b-dflash_256k_2device_hmm
 ```
 
-如需显式指定模型路径，可通过 `--prefill_path`、`--decode_path`、`--draft_context_path`、`--draft_context_decode_path`、`--draft_decode_path`、`--embedding_path`、`--tokenizer_dir` 覆盖。embedding 与 tokenizer 默认从 `output/${HOUMO_TARGET}/hmquant` 读取；若使用 256k DFlash2 编译产物，可加 `--context_length 256k` 优先读取 `hmquant_dflash2_256k`。DFlash2 采用 draft/verify 投机解码（7 个 draft tokens、verify block 8、sliding window 2048），运行后打印 acceptance rate 等统计信息。
+embedding 与 tokenizer 优先读模型目录下的 `hmquant/`，否则回退到 `output/${HOUMO_TARGET}/hmquant`。各段图仍可用 `--prefill_path`、`--decode_path`、`--draft_context_path`、`--draft_context_decode_path`、`--draft_decode_path` 覆盖。未显式指定 `--context_length` 时，1 卡默认 128k，2/4 卡默认 256k。DFlash2 采用 draft/verify 投机解码（7 个 draft tokens、verify block 8、sliding window 2048），运行后打印 acceptance rate 等统计信息。

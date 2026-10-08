@@ -159,12 +159,15 @@ def get_args() -> argparse.Namespace:
     if args.dflash:
         default_hmquant = os.path.join("output", HOUMO_TARGET, "hmquant")
         if args.context_length is None:
-            args.context_length = parse_context_length("8k")
+            args.context_length = parse_context_length("256k" if args.ndevice > 1 else "128k")
         if args.model_dir == default_hmquant:
-            # The 8K producer (ptq.py) and the demo consumer (test.sh) both use
-            # hmquant_dflash2_8k; only an explicit 256K context switches to the
-            # independent hmquant_dflash2_256k directory.
-            dflash_suffix = "_256k" if args.context_length == 262144 else "_8k"
+            # Match ptq.py outputs: hmquant_dflash2_{8k,128k,256k}.
+            if args.context_length == 262144:
+                dflash_suffix = "_256k"
+            elif args.context_length == 131072:
+                dflash_suffix = "_128k"
+            else:
+                dflash_suffix = "_8k"
             args.model_dir = os.path.join("output", HOUMO_TARGET, f"hmquant_dflash2{dflash_suffix}")
     if args.context_length is None:
         args.context_length = parse_context_length(model_config.get("context_length", "256k"))
@@ -462,11 +465,13 @@ def append_dflash_build_tasks(
                 "ndevice": ndevice,
             },
             {
+                # Draft decode KV and attn_mask are a fixed window (2320), not
+                # the target context. Passing context_length makes the compiler
+                # reshape attn_mask to (1, 1, block, context_length).
                 "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_decode),
                 "hmm_name": f"{model_name}-{model_size}_dflash_draft_decode",
                 "llm_batch": 1,
-                "flash_attn": llm_flash_attention,
-                "context_length": context_length,
+                "flash_attn": 0,
                 "ndevice": ndevice,
             },
         ]

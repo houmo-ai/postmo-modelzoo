@@ -106,6 +106,63 @@ def _infer_vision_gear(path: str) -> int | None:
     return None
 
 
+_LLM_ROLES = (
+    "prefill",
+    "decode",
+    "dflash_draft_context",
+    "dflash_draft_context_decode",
+    "dflash_draft_decode",
+)
+_ROLE_TO_ARG = {
+    "prefill": "prefill_path",
+    "decode": "decode_path",
+    "dflash_draft_context": "draft_context_path",
+    "dflash_draft_context_decode": "draft_context_decode_path",
+    "dflash_draft_decode": "draft_decode_path",
+}
+
+
+def _device_count(compile_dir: Path) -> int:
+    devices = {
+        match.group(1)
+        for path in compile_dir.rglob("*")
+        for match in [re.search(r"device(\d+)", path.name)]
+        if match
+    }
+    return len(devices)
+
+
+def _detect_ndevice(model_dir: Path, model_prefix: str) -> int:
+    suffixes = set()
+    for role in _LLM_ROLES:
+        for suffix in ("hmm", "hmms"):
+            if (model_dir / f"{model_prefix}_{role}.{suffix}").is_file():
+                suffixes.add(suffix)
+    if not suffixes:
+        raise FileNotFoundError(
+            f"no DFlash2 LLM graphs found for {model_prefix} under {model_dir}"
+        )
+    if suffixes == {"hmm"}:
+        return 1
+    if "hmm" in suffixes:
+        raise ValueError(
+            f"{model_dir} mixes .hmm and .hmms DFlash2 graphs; pass --ndevice explicitly"
+        )
+    counts = set()
+    for role in _LLM_ROLES:
+        compile_dir = model_dir / "tcim" / f"{model_prefix}_{role}"
+        if compile_dir.is_dir():
+            count = _device_count(compile_dir)
+            if count:
+                counts.add(count)
+    if len(counts) != 1:
+        raise ValueError(f"cannot infer ndevice from {model_dir}; pass --ndevice 2 or 4")
+    ndevice = counts.pop()
+    if ndevice not in (2, 4):
+        raise ValueError(f"unsupported DFlash2 ndevice={ndevice} under {model_dir}")
+    return ndevice
+
+
 def _discover_vision_paths(model_prefix: str, model_dir: Path) -> dict[int, str]:
     paths: dict[int, str] = {}
     candidates = sorted(model_dir.glob(f"{model_prefix}_visual_m*.hmm"))
@@ -235,11 +292,22 @@ def get_args() -> argparse.ArgumentParser:
         help="image paths",
     )
     parser.add_argument(
+        "--model_path",
+        "--model-path",
+        dest="model_path",
+        type=str,
+        default=None,
+        help="directory containing the compiled DFlash2 graphs; "
+        "single-device .hmm and multi-device .hmms are detected automatically",
+    )
+    parser.add_argument(
         "--ndevice",
         dest="ndevice",
         type=int,
+        choices=(1, 2, 4),
         default=None,
-        help="number of Houmo devices used for inference",
+        help="number of Houmo devices used for inference: 1, 2, or 4; "
+        "inferred from --model_path when omitted",
     )
     parser.add_argument(
         "--max-new-tokens",
@@ -252,10 +320,9 @@ def get_args() -> argparse.ArgumentParser:
         "--context_length",
         dest="context_length",
         type=str,
-        default="8k",
-        help="context length of the DFlash2 resource, such as 8k or 256k; "
-        "informational only, the embedding/tokenizer are always read from "
-        "output/<target>/hmquant (default: 8k)",
+        default=None,
+        help="context length of the DFlash2 resource, such as 128k or 256k; "
+        "informational only. Defaults to 128k for 1 device and 256k for 2 or 4 devices",
     )
     parser.add_argument(
         "--perf",
@@ -291,26 +358,22 @@ def _load_model_config(args: argparse.Namespace):
 
 
 def _resolve_model_paths(args: argparse.Namespace, model_config) -> None:
-    args.ndevice = args.ndevice or int(model_config.get("ndevice", 1))
     model_prefix = f"{args.model_name}-{args.model_size}"
-    # The DFlash2 qwen3.8-27b model is extracted flat under the output root.
-    model_dir = DEFAULT_OUTPUT_DIR
-    # The DFlash2 producer (ptq.py) writes the embedding and tokenizer into
-    # output/${HOUMO_TARGET}/hmquant regardless of context length; the demo
-    # always reads them from that directory (--context_length is informational).
+    model_dir = Path(args.model_path).expanduser().resolve() if args.model_path else DEFAULT_OUTPUT_DIR
+    if not model_dir.is_dir():
+        raise FileNotFoundError(f"model path does not exist: {model_dir}")
+    if args.ndevice is None and args.model_path:
+        args.ndevice = _detect_ndevice(model_dir, model_prefix)
+    args.ndevice = args.ndevice or int(model_config.get("ndevice", 1))
+    if args.ndevice not in (1, 2, 4):
+        raise ValueError("DFlash2 only supports ndevice=1, 2, or 4")
+    suffix = "hmms" if args.ndevice > 1 else "hmm"
     quant_dir = model_dir / "hmquant"
-    if args.prefill_path is None:
-        args.prefill_path = str(model_dir / f"{model_prefix}_prefill.hmm")
-    if args.decode_path is None:
-        args.decode_path = str(model_dir / f"{model_prefix}_decode.hmm")
-    if args.draft_context_path is None:
-        args.draft_context_path = str(model_dir / f"{model_prefix}_dflash_draft_context.hmm")
-    if args.draft_context_decode_path is None:
-        args.draft_context_decode_path = str(
-            model_dir / f"{model_prefix}_dflash_draft_context_decode.hmm"
-        )
-    if args.draft_decode_path is None:
-        args.draft_decode_path = str(model_dir / f"{model_prefix}_dflash_draft_decode.hmm")
+    if not quant_dir.is_dir():
+        quant_dir = DEFAULT_OUTPUT_DIR / "hmquant"
+    for role, arg_name in _ROLE_TO_ARG.items():
+        if getattr(args, arg_name) is None:
+            setattr(args, arg_name, str(model_dir / f"{model_prefix}_{role}.{suffix}"))
     if args.embedding_path is None:
         args.embedding_path = str(quant_dir / "quant_embedding.pt")
     if args.tokenizer_dir is None:
@@ -318,6 +381,8 @@ def _resolve_model_paths(args: argparse.Namespace, model_config) -> None:
             quant_dir / "hf_config",
             model_dir / "tokenizer",
             model_dir / "hf_config",
+            DEFAULT_OUTPUT_DIR / "hmquant" / "hf_config",
+            DEFAULT_OUTPUT_DIR / "tokenizer",
         ]
         tokenizer_dir = next((d for d in tokenizer_candidates if d.is_dir()), None)
         if tokenizer_dir is not None:
@@ -332,6 +397,15 @@ def _resolve_model_paths(args: argparse.Namespace, model_config) -> None:
             raise FileNotFoundError(f"no vision HMM found for {model_prefix}")
     else:
         args.vision_paths = {}
+    if args.context_length is None:
+        args.context_length = "256k" if args.ndevice > 1 else "128k"
+    logger.info(
+        "DFlash2 model_dir=%s ndevice=%s suffix=.%s context_length=%s",
+        model_dir,
+        args.ndevice,
+        suffix,
+        args.context_length,
+    )
 
 
 def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:

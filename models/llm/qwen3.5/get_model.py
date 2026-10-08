@@ -195,16 +195,12 @@ if __name__ == "__main__":
     model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(model_name, {}).get(model_size, {})
 
-    if args.dflash:
-        default_dir = args.extract_dir or args.download_dir
-        dflash_context_length = "256k" if (default_dir and "_256k" in default_dir) else "8k"
-
-    context_length = first_not_none(
-        args.context_length,
-        dflash_context_length if args.dflash else model_config.get("context_length", "256k"),
-    )
     batch = first_not_none(args.batch, model_config.get("batch", 1))
     ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
+    context_length = first_not_none(
+        args.context_length,
+        model_config.get("context_length", "256k"),
+    )
     quant_type = first_not_none(
         args.quant_type, model_config.get("quant_type", "wmix_amix")
     )

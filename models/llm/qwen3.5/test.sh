@@ -20,7 +20,7 @@ show_model_help() {
     echo "  --lora                   Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
     echo "  --ndevice               Number of devices for python demos, cpp demo, and llm_perf. Default: 1."
     echo "  --context_length        Context length for get_model.py and build.py, such as 128k, 256k, or a token count."
-    echo "                          Default: MTP 128k; DFlash2 8k; otherwise config.yaml for the selected model."
+    echo "                          Default: MTP 128k; DFlash2 128k (256k when ndevice>1); otherwise config.yaml."
     echo "  --quant_type            Quantization type passed to get_model.py. Quant and demo-only download."
     echo "  --system_prompt, --system-prompt"
     echo "                          System prompt for python/demo.py and python/demo_mtp.py. Demo step only."
@@ -76,6 +76,13 @@ if [ "${DFLASH}" = "true" ]; then
     fi
     if [ "${MODEL_SIZE_EXPLICIT}" = "false" ]; then
         MODEL_SIZE="27b"
+    fi
+    if [ -z "${CONTEXT_LENGTH}" ]; then
+        if [ "${NDEVICE}" -gt 1 ]; then
+            CONTEXT_LENGTH="256k"
+        else
+            CONTEXT_LENGTH="128k"
+        fi
     fi
 fi
 
@@ -206,7 +213,7 @@ if should_run_step "build"; then
         BUILD_ARGS+=(--mtp)
     fi
     if [ "${DFLASH}" = "true" ]; then
-        BUILD_ARGS+=(--dflash)
+        BUILD_ARGS+=(--dflash --ndevice "${NDEVICE}")
     fi
     if [ -n "${CONTEXT_LENGTH}" ]; then
         BUILD_ARGS+=(--context_length "${CONTEXT_LENGTH_TOKENS}")
@@ -225,7 +232,7 @@ if should_run_step "demo"; then
             GET_MODEL_ARGS+=(--lora)
         fi
         if [ "${DFLASH}" = "true" ]; then
-            GET_MODEL_ARGS+=(--dflash)
+            GET_MODEL_ARGS+=(--dflash --ndevice "${NDEVICE}")
         fi
         if [ "${ARGMAX}" = "true" ]; then
             GET_MODEL_ARGS+=(--argmax)

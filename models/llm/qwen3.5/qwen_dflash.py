@@ -345,8 +345,8 @@ class HmQwen35DflashModule(PostMoModule):
     ) -> None:
         self.backend = backend
         self.perf = perf if perf is not None else backend.perf
-        if ndevice != 1:
-            raise ValueError("DFlash2 only supports ndevice=1")
+        if ndevice not in (1, 2, 4):
+            raise ValueError("DFlash2 only supports ndevice=1, 2, or 4")
         self.num_draft_tokens = int(num_draft_tokens)
         self.verify_length = int(verify_length)
         if self.num_draft_tokens < 1 or self.num_draft_tokens > self.verify_length:
@@ -363,7 +363,14 @@ class HmQwen35DflashModule(PostMoModule):
         self.num_position_embeddings = int(num_position_embeddings)
         self.visual_rope_cache_length = int(visual_rope_cache_length)
         self.patch_size = int(patch_size)
-        manager = backend.create_weight_manager(0)
+        self.ndevice = int(ndevice)
+        if self.ndevice == 1:
+            device_ids = (0,)
+        else:
+            from hmatc.python.get_hm_devices import get_hm_devices
+
+            device_ids = tuple(get_hm_devices(self.ndevice))
+        manager = backend.create_weight_manager(device_ids=device_ids)
         backend.prepare_model_group(
             manager,
             model_paths=(
@@ -524,7 +531,11 @@ class HmQwen35DflashModule(PostMoModule):
         self.draft_anchor = _pick(self.draft_decode_inputs, "anchor_token_id")
         self.draft_past = _pick(self.draft_decode_inputs, "past_seq_length", "past_seq", "valid_length")
         self.draft_current = _pick(self.draft_decode_inputs, "current_input_length", "current_length", "current_input")
+        self.draft_cache_position = next(
+            (name for name in self.draft_decode_inputs if "cache_position" in name), None
+        )
         self.draft_attn_mask = _pick(self.draft_decode_inputs, "attn_mask", "query_kv_range_abs")
+        self.draft_cache_length = int(b.input_info(self.draft_decode_model, self.draft_attn_mask).shape[-1])
         self.draft_candidate_ids = _pick(self.draft_decode_outputs, "candidate_ids")
         self.draft_first_scores = _pick(self.draft_decode_outputs, "selector_first_scores")
         self.draft_transition_scores = _pick(self.draft_decode_outputs, "selector_transition_scores")
@@ -587,6 +598,7 @@ class HmQwen35DflashModule(PostMoModule):
         self._decode_local_state_outputs: dict[str, dict[str, int]] = {}
         self._draft_cache_buffers: dict[str, tuple[Any, Any]] = {}
         self._draft_cache_active: dict[str, int] = {}
+        self._draft_cache_alias: dict[str, bool] = {}
         for name in self.prefill_inputs:
             if "conv_cache" not in name and "recurrent_state" not in name:
                 continue
@@ -657,33 +669,58 @@ class HmQwen35DflashModule(PostMoModule):
         self._rebind_local_states()
 
     def _share_draft_cache(self, cache_name: str, out_name: str, *other_input_sets: tuple[str, ...]) -> None:
-        ping = self.backend.get_device_input(self.draft_context_model, cache_name)
-        pong = self.backend.get_device_output(self.draft_context_model, out_name)
-        self._draft_cache_buffers[cache_name] = (ping, pong)
+        past = self.backend.get_device_input(self.draft_context_model, cache_name)
+        present = self.backend.get_device_output(self.draft_context_model, out_name)
+        alias = self.backend.tensor_info(past).matches(self.backend.tensor_info(present))
+        self._draft_cache_buffers[cache_name] = (past, present)
         self._draft_cache_active[cache_name] = 0
+        self._draft_cache_alias[cache_name] = alias
         self._rebind_draft_cache(cache_name, out_name, *other_input_sets)
 
     def _rebind_draft_cache(
         self, cache_name: str, out_name: str, *other_input_sets: tuple[str, ...]
     ) -> None:
         buffers = self._draft_cache_buffers[cache_name]
-        active = self._draft_cache_active[cache_name]
-        current = buffers[active]
-        next_buffer = buffers[1 - active]
+        if self._draft_cache_alias[cache_name]:
+            active = self._draft_cache_active[cache_name]
+            current = buffers[active]
+            next_buffer = buffers[1 - active]
+        else:
+            # past is longer than present (2320 vs 2304/2064). Keep the past
+            # buffer as the shared input and copy the shorter present into it.
+            current = buffers[0]
+            next_buffer = buffers[1]
         self.backend.bind_device_input(
             self.draft_context_model, cache_name, current
         )
-        self.backend.bind_device_output(
-            self.draft_context_model, out_name, next_buffer
-        )
+        if self._draft_cache_alias[cache_name]:
+            self.backend.bind_device_output(self.draft_context_model, out_name, next_buffer)
         for model_obj, names in (
             (self.draft_context_decode_model, other_input_sets[0]),
             (self.draft_decode_model, other_input_sets[1]),
         ):
-            if cache_name in names:
+            if self.ndevice == 1 and cache_name in names:
                 self.backend.bind_device_input(model_obj, cache_name, current)
-            if out_name in self.backend.output_names(model_obj):
-                self.backend.bind_device_output(model_obj, out_name, next_buffer)
+            if (
+                self.ndevice == 1
+                and self._draft_cache_alias[cache_name]
+                and out_name in self.backend.output_names(model_obj)
+            ):
+                self._bind_output_if_compatible(model_obj, out_name, next_buffer)
+
+    def _copy_tensor_via_host(self, source, destination) -> None:
+        host = np.ascontiguousarray(self.backend.tensor_to_host(source))
+        raw = self.backend._unwrap_tensor(destination)
+        copied = raw.to_host(True)
+        copied.numpy()[...] = host.reshape(copied.numpy().shape)
+        copied.copy_to(raw)
+
+    def _bind_output_if_compatible(self, model, out_name: str, tensor) -> bool:
+        output = self.backend.get_device_output(model, out_name)
+        if not self.backend.tensor_info(output).matches(self.backend.tensor_info(tensor)):
+            return False
+        self.backend.bind_device_output(model, out_name, tensor)
+        return True
 
     def _rebind_all_draft_caches(self) -> None:
         for key_name, value_name in zip(self.draft_key_inputs, self.draft_value_inputs):
@@ -701,9 +738,49 @@ class HmQwen35DflashModule(PostMoModule):
             )
 
     def _commit_draft_caches(self) -> None:
-        for name in self._draft_cache_active:
-            self._draft_cache_active[name] = 1 - self._draft_cache_active[name]
+        for name, alias in self._draft_cache_alias.items():
+            if alias:
+                self._draft_cache_active[name] = 1 - self._draft_cache_active[name]
         self._rebind_all_draft_caches()
+        self._publish_unshared_draft_outputs()
+        if self.ndevice == 1:
+            return
+        for name, buffers in self._draft_cache_buffers.items():
+            current = buffers[self._draft_cache_active[name]]
+            for model_obj in (self.draft_context_decode_model, self.draft_decode_model):
+                if name not in self.backend.input_names(model_obj):
+                    continue
+                destination = self.backend.get_device_input(model_obj, name)
+                if destination is current:
+                    continue
+                # Multi-device KV tensors are CompND shards with different
+                # sub-tensor offsets, so a device copy_to is rejected.
+                self._copy_tensor_via_host(current, destination)
+
+    def _publish_unshared_draft_outputs(self) -> None:
+        """Copy a present cache whose shape cannot alias the shared buffer."""
+        for past_name, buffers in self._draft_cache_buffers.items():
+            present_name = past_name.replace("past_", "present_")
+            destination = buffers[0] if not self._draft_cache_alias[past_name] else buffers[self._draft_cache_active[past_name]]
+            destination_info = self.backend.tensor_info(destination)
+            for model in (
+                self.draft_context_model,
+                self.draft_context_decode_model,
+                self.draft_decode_model,
+            ):
+                if present_name not in self.backend.output_names(model):
+                    continue
+                source = self.backend.get_device_output(model, present_name)
+                source_info = self.backend.tensor_info(source)
+                if source_info.matches(destination_info):
+                    continue
+                self.backend.copy_tensor_roi(
+                    source,
+                    destination,
+                    source_start=(0,) * len(source_info.shape),
+                    destination_start=(0,) * len(destination_info.shape),
+                    shape=source_info.shape,
+                )
 
     @staticmethod
     def _positions(names: tuple[str, ...], start: int, length: int,
@@ -836,6 +913,10 @@ class HmQwen35DflashModule(PostMoModule):
         }
         if self.draft_attn_mask in self.draft_decode_inputs:
             values[self.draft_attn_mask] = self._draft_attn_mask(past_seq_len)
+        if self.draft_cache_position is not None:
+            # KVcache writes at cache_position % cache_len. Leaving it unset
+            # hangs the device on an out-of-range dynamic index.
+            values[self.draft_cache_position] = np.array([past_seq_len], dtype=np.int32)
         self.backend.set_host_inputs(self.draft_decode_model, values)
         with self.perf.scope("llm_dflash.draft"):
             self.backend.run(self.draft_decode_model)
@@ -847,16 +928,18 @@ class HmQwen35DflashModule(PostMoModule):
         )
 
     def _draft_attn_mask(self, past_seq_len: int) -> np.ndarray:
+        # Draft KV is a linear window of length cache_len (sliding_window +
+        # block), indexed by the absolute sequence position. The mask must
+        # match that graph input, e.g. (1, 8, 2320), not the target context.
         window = self.sliding_window
-        cache_len = self.context_max_length
+        cache_len = self.draft_cache_length
         fill = np.float16(-65504.0)
         mask = np.full((self.block_size, cache_len), fill, dtype=np.float16)
         valid_length = min(cache_len, past_seq_len + self.block_size)
         for q in range(self.block_size):
             query_pos = past_seq_len + self.rope_delta + q
-            for k in range(cache_len):
-                visible = k < valid_length and query_pos - k < window and k - query_pos < window
-                if visible:
+            for k in range(valid_length):
+                if query_pos - k < window and k - query_pos < window:
                     mask[q, k] = np.float16(0.0)
         return mask[None, ...]
 
@@ -953,8 +1036,8 @@ class HmQwen35DflashEngine(PostMoEngine):
         vision_max_pixels: int = 1536 * 32 * 32,
         patch_size: int = 16,
     ) -> None:
-        if ndevice != 1:
-            raise ValueError("HmQwen35DflashEngine only supports ndevice=1")
+        if ndevice not in (1, 2, 4):
+            raise ValueError("HmQwen35DflashEngine only supports ndevice=1, 2, or 4")
         self.perf = perf if isinstance(perf, PerfTracker) else PerfTracker.create(bool(perf))
         from postmo_engine.backend import TcimBackend
 
