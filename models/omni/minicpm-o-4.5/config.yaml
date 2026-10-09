@@ -1,0 +1,16 @@
+default_model_name: "minicpm-o-4.5"
+default_model_size: "9b"
+
+model_configs:
+  minicpm-o-4.5:
+    "9b":
+      modelscope_repo: ["OpenBMB/MiniCPM-o-4_5"]
+      model_name: "minicpm-o-4.5"
+      model_size: "9b"
+      ncore: 2
+      ndevice: 1
+      context_length: "32k"
+      prefill_length: 256
+      batch: 1
+      vision_size: 448
+      workflow_config: "workflows/xh2a/llm_models/minicpm_o_4_5/minicpm_o_4_5_xh2a_w4a8_gptq.yaml"

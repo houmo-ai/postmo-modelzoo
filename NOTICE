@@ -106,6 +106,7 @@ Qwen3-30B-A3B - https://www.modelscope.cn/models/Qwen/Qwen3-30B-A3B
 Qwen2.5-VL 7B - https://modelscope.cn/models/Qwen/Qwen2.5-VL-7B-Instruct
 Qwen3-VL 8B - https://www.modelscope.cn/models/Qwen/Qwen3-VL-8B-Instruct
 MiniCPM-O-2.6 - https://github.com/OpenBMB/MiniCPM-V
+MiniCPM-o-4.5 (Apache-2.0) - https://www.modelscope.cn/models/OpenBMB/MiniCPM-o-4_5
 CoPaw-Flash-9B - https://www.modelscope.cn/models/AgentScope/CoPaw-Flash-9B
 CosyVoice3 - https://github.com/FunAudioLLM/CosyVoice
 PaddleOCR-VL - https://www.modelscope.cn/models/PaddlePaddle/PaddleOCR-VL

@@ -17,6 +17,7 @@ gte
 laguna_s_2dot1
 lprnet
 mineru2dot5
+minicpm_o_4dot5
 minicpm_v_4dot5
 minicpm_v_4dot6
 minicpmo

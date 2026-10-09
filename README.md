@@ -190,6 +190,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | paddleocr-vl            | ocr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
 | paddleocr-vl-1.6        | ocr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | minicpmo                | omni         | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.3.0  |
+| minicpm-o-4.5           | omni         | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-omni              | omni         | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-reranker          | reranker     | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | sam2                    | segmentation | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |

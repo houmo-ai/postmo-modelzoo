@@ -1790,6 +1790,60 @@ Users are responsible for complying with the Apache License, Version 2.0
 when using, redistributing, or modifying the model.
 
 ----------------------------------------------------------------------
+MiniCPM-o-4.5 (Omni Multimodal Large Language Model)
+----------------------------------------------------------------------
+
+Component Name: MiniCPM-o-4.5
+Also Known As: minicpm-o-4.5, MiniCPM-o-4_5
+Version / Revision:
+    ModelScope OpenBMB/MiniCPM-o-4_5, master;
+    processing_minicpmo.py revision ed1892166c319f460d571d2f8e78c4b761dd65a1
+Usage Location:
+    models/omni/minicpm-o-4.5/
+    models/omni/minicpm-o-4.5/local_processor/processing_minicpmo.py
+Usage Type: model reference; modified vendored source (processor)
+Distribution:
+    The processor file is included in source form. The model weights,
+    tokenizer and Token2Wav assets are downloaded at runtime by the user and
+    are not included in this repository.
+
+Source:
+https://www.modelscope.cn/models/OpenBMB/MiniCPM-o-4_5
+https://github.com/OpenBMB/MiniCPM-o
+
+Copyright Statement:
+Copyright 2026 The OpenBMB Team. All rights reserved.
+
+License:
+Apache-2.0 (Apache License, Version 2.0), as declared by the model card
+
+License Text:
+https://github.com/OpenBMB/MiniCPM-V/blob/main/LICENSE
+
+Modifications:
+local_processor/processing_minicpmo.py (Original source: processing_minicpmo.py
+of OpenBMB/MiniCPM-o-4_5) is modified by HOUMO AI for statically shaped
+HMONNX inference:
+
+    1. MiniCPMVImageProcessor.get_sliced_images letterboxes every image slice
+       onto a fixed STATIC_SLICE_MAX_SIZE canvas (_rescale_to_static_canvas).
+    2. MiniCPMOProcessor.audio_feature_extract pads/truncates mel features to
+       nb_max_frames (_pad_features_to_static_frames).
+    3. MiniCPMOProcessor.from_local builds the processor from this local copy
+       instead of the checkpoint's remote code.
+    4. AutoImageProcessor.register tolerates an already registered class.
+
+The file retains the original OpenBMB copyright and Apache License 2.0 notice
+and states that it has been modified, in accordance with Section 4(b) of the
+Apache License 2.0.
+
+Compliance Notes:
+This project references MiniCPM-o-4.5 as a third-party component and does not
+grant or extend any rights to its model weights, tokenizer, Token2Wav assets
+or generated outputs. Users must obtain the model from its official source
+and comply with its original license and usage terms.
+
+----------------------------------------------------------------------
 CoPaw-Flash-9B (Multimodal Large Language Model)
 ----------------------------------------------------------------------
 
