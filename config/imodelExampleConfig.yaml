@@ -557,6 +557,22 @@ llm_qwen-agentworld:
     - llm_qwen-agentworld_test
 
 #####################################################
+# ====================== vla ====================== #
+#####################################################
+vla_pi0.5:
+  include:
+    - models/vla/pi0.5
+  exclude:
+    - models/vla/pi0.5/README.md
+  example_case:
+    - vla_pi0.5_test:
+        test_type: models_tests
+        script: pi0dot5
+        args: all
+  test:
+    - vla_pi0.5_test
+
+#####################################################
 # ====================== vlm ====================== #
 #####################################################
 vlm_minicpm-v-4.6:

@@ -325,6 +325,16 @@ def test_ocr_paddleocr_v5_get_model(setup_logging) -> None:
     _get_model_func("paddleocr_v5", setup_logging)
 
 
+@pytest.mark.pi0dot5
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_vla_pi0dot5_get_model")
+def test_vla_pi0dot5_get_model(setup_logging) -> None:
+    """test_vla_pi0dot5_get_model"""
+    _get_model_func("pi0.5", setup_logging)
+
+
 @pytest.mark.ppocrv3_det
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

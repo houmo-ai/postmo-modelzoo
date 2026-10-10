@@ -1,0 +1,4 @@
+-r requirements.txt
+hf-libero==0.1.4
+scipy>=1.14.0,<2.0.0
+av>=15.0.0,<16.0.0

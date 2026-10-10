@@ -296,6 +296,15 @@ def test_ocr_paddleocr_v5_demo(setup_logging) -> None:
     _demo_func("paddleocr_v5", setup_logging)
 
 
+@pytest.mark.pi0dot5
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.demo
+def test_vla_pi0dot5_demo(setup_logging) -> None:
+    """test_vla_pi0dot5_demo"""
+    _demo_func("pi0.5", setup_logging)
+
+
 @pytest.mark.ppocrv3_det
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

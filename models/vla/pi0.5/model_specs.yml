@@ -1,0 +1,31 @@
+default_model_name: "pi0.5"
+default_model_size: "libero"
+
+model_configs:
+  pi0.5:
+    libero:
+      model_name: "pi0.5"
+      model_size: "libero"
+      modelscope_repo:
+        - repo_id: "lerobot/pi05_libero_finetuned"
+          local_dir: "./models/pi05-libero"
+        - repo_id: "AI-ModelScope/paligemma-3b-pt-224"
+          local_dir: "./models/paligemma-3b-pt-224"
+      # 本发布规格对应的 HMATC 配置；相对本文件所在目录解析。
+      config_path: ./configs/pi0.5-libero.yml
+      # 发布展示字段：表示模型主体的 W16/A16 精度，不表示各 HMONNX 组件的部署精度。
+      quant_type: w16a16
+      # Gemma prefill 的静态输入长度：2 路图像各 256 token，加 200 token 文本。
+      prefill_len: 712
+      # 发布名中的 context 规格；编译时保留 HMONNX 原图的 1024-token KV cache。
+      context_len: 1k
+      # 单设备编译时使用 2 个计算核，与 HMATC build.ncore 保持一致。
+      ncore: 2
+      # 发布拓扑使用 1 个 XH2 设备，对应生成 .hmm 产物。
+      ndevice: 1
+      # 编译 batch 为 1，与 HMATC build.batch 保持一致。
+      batch: 1
+      # 已发布 HMM 在 JFrog 中的相对路径；由 get_model.py 下载并解压供 demo 使用。
+      hmm_path: models/xh2-v1.6.0/pi0.5-libero/hmm_xh2_pi0.5-libero_w16a16_712_1k_b1_1chip_2cores_v1.6.0.zip
+      # 仿真 demo 的内部离线资源；仅 --with-libero-assets 时下载到 HMM 根目录。
+      libero_assets_path: models/dataset/libero_assets_hf-libero-0.1.4.zip

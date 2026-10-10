@@ -1,0 +1,7 @@
+--extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+modelscope
+PyYAML
+lerobot==0.6.0
+transformers==5.16.1
+opencv-python-headless==4.10.0.84
+Pillow

@@ -352,9 +352,7 @@ class XH2LmRunner(object):
             else:
                 removed.append(candidate.name)
         if removed:
-            logger.info(
-                f"Removed xh2modelzoo temporary entries: {sorted(removed)}"
-            )
+            logger.info(f"Removed xh2modelzoo temporary entries: {sorted(removed)}")
 
     @staticmethod
     def format_xh2modelzoo_error(exc):
@@ -699,9 +697,7 @@ class XH2LmRunner(object):
 
         for component, quant_type in resolved.items():
             shared_with = components[component].get("shared_with", [])
-            shared_values = {
-                resolved[name] for name in shared_with if name in resolved
-            }
+            shared_values = {resolved[name] for name in shared_with if name in resolved}
             if len(shared_values) > 1:
                 logger.fatal(
                     f"Deployment precision components {shared_with} share one "
@@ -1061,9 +1057,10 @@ class XH2LmRunner(object):
             artifact_path = os.path.join(hmquant_dir, *relative_path.split("/"))
             resolved_artifact_path = os.path.realpath(artifact_path)
             try:
-                confined = os.path.commonpath(
-                    (hmquant_dir, resolved_artifact_path)
-                ) == hmquant_dir
+                confined = (
+                    os.path.commonpath((hmquant_dir, resolved_artifact_path))
+                    == hmquant_dir
+                )
             except ValueError:
                 confined = False
             if not confined:
@@ -1116,9 +1113,10 @@ class XH2LmRunner(object):
             if hmonnx is not None:
                 resolved_hmonnx = os.path.realpath(hmonnx)
                 try:
-                    confined = os.path.commonpath(
-                        (hmquant_dir, resolved_hmonnx)
-                    ) == hmquant_dir
+                    confined = (
+                        os.path.commonpath((hmquant_dir, resolved_hmonnx))
+                        == hmquant_dir
+                    )
                 except ValueError:
                     confined = False
                 if (

@@ -1,0 +1,49 @@
+# HMATC 配置协议版本。
+version: 2
+# 量化导出和编译的目标芯片。
+target: xh2
+# 正式产物根目录；相对当前工作目录解析，实际按 <save_dir>/<target> 组织。
+save_dir: output
+
+# 原始模型及 xh2modelzoo 注册信息。
+model:
+  # xh2modelzoo 统一接口中的模型注册 ID，与 model_specs.yml 的发布身份相互独立。
+  model_id: pi0.5-libero
+  # 原始 policy snapshot；相对当前工作目录解析，test.sh 会先进入示例目录。
+  model_dir: ./models/pi05-libero
+
+# PI0.5 导出需要完整的 PaliGemma tokenizer snapshot。
+resources:
+  # 相对当前工作目录解析。
+  tokenizer: ./models/paligemma-3b-pt-224
+
+# 量化与 HMONNX 导出配置。
+quant:
+  # auto 按 xh2modelzoo 注册的 workflow 导出。PI0.5 的 quant_methods 为空，
+  # 只配置主体精度；组件部署精度跟随注册值，不在这里写。
+  method: auto
+  # checkpoint 的 weight/activation。PI0.5 只支持这一对，与 model_specs.yml 的源精度一致。
+  precision:
+    weight: w16
+    activation: a16
+
+# HMONNX 编译配置。
+build:
+  # 每个设备使用的计算核数；与 model_specs.yml 的 ncore 一致。
+  ncore: 2
+  # 编译目标设备数；1 生成 .hmm。与 model_specs.yml 的 ndevice 一致。
+  ndevice: 1
+  # 编译批大小；与 model_specs.yml 的 batch 一致。
+  batch: 1
+  # PI0.5 没有 LLM context 角色，显式关闭，避免套用 LLM 缺省上下文。
+  context_length: null
+  components:
+    gemma_prefill:
+      # 2 路相机各 256 token，加上 workflow 的 text_max_length 200。
+      prefill_chunk_length: 712
+    gemma_decode:
+      # PI0.5 policy 只使用主体 Gemma 的 prefill 图生成共享 KV Cache。
+      enable_build: false
+    expert_prefill:
+      # PI0.5 policy 的动作去噪只调用 Expert decode 图。
+      enable_build: false
