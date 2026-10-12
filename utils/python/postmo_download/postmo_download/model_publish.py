@@ -1,0 +1,539 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# Copyright (c) 2026 HOUMO AI
+#
+# File: model_publish.py
+# Description:
+#   Package HMM model directories and publish archives to JFrog.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Package HMM model directories and publish archives to JFrog."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sys
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import quote
+
+import requests
+
+try:
+    from tqdm import tqdm
+except ImportError:  # pragma: no cover
+    tqdm = None
+
+from .model_config import ResolvedModelConfig, list_model_specs, resolve_model_config
+from .hmm_naming import HMMNameSpec, generate_hmm_archive_name
+
+JFROG_RELEASE_MODELS_URL = "http://artifactory.houmo.ai/artifactory/Dadao/models"
+DOWNLOAD_RECEIPT_NAME = ".postmo-download-artifact.json"
+
+
+class ModelPublishError(RuntimeError):
+    """Raised when packaging or publishing cannot complete safely."""
+
+
+@dataclass(frozen=True)
+class PublishSpec:
+    hmm_dir: Path
+    archive_path: Path
+    archive_name: str
+    model_name: str
+    model_size: str
+    target: str
+    version: str
+    quant_type: str = ""
+    prefill_len: Optional[int] = None
+    context_len: Optional[int] = None
+    batch: Optional[int] = None
+    device: Optional[int] = None
+    core: Optional[int] = None
+    hmm_suffix: str = ""
+    repository_dir: str = ""
+
+
+@dataclass(frozen=True)
+class PublishResult:
+    archive_path: Path
+    upload_url: str = ""
+    uploaded: bool = False
+    already_exists: bool = False
+
+
+def resolve_publish_spec(
+    hmm_dir: str,
+    model_dir: str = "",
+    config_path: str = "",
+    model_name: str = "",
+    model_size: str = "",
+    target: str = "",
+    version: str = "",
+    quant_type: str = "",
+    prefill_len: Optional[int] = None,
+    context_len: Optional[int] = None,
+    batch: Optional[int] = None,
+    device: Optional[int] = None,
+    core: Optional[int] = None,
+    hmm_suffix: str = "",
+    output_dir: str = "",
+    archive_name: str = "",
+) -> PublishSpec:
+    """Resolve package metadata from config/environment plus CLI overrides."""
+    source = Path(hmm_dir).expanduser().resolve()
+    if not source.is_dir():
+        raise ModelPublishError(f"HMM model directory does not exist: {source}")
+
+    config = _resolve_optional_config(
+        source, model_dir, config_path, model_name, model_size, quant_type
+    )
+    resolved_name = model_name.strip() or (config.model_name if config else "")
+    resolved_size = model_size.strip() or (config.model_size if config else "")
+    resolved_target = target.strip() or os.getenv("HOUMO_TARGET", "").strip()
+    if not resolved_target and re.fullmatch(r"[A-Za-z0-9.-]+", source.name):
+        if source.name.lower().startswith(("xh", "xg")):
+            resolved_target = source.name
+    resolved_version = version.strip() or os.getenv("HOUMO_VERSION", "").strip()
+    resolved_version = (
+        resolved_version[1:]
+        if resolved_version.lower().startswith("v")
+        else resolved_version
+    )
+
+    missing = [
+        name
+        for name, value in (
+            ("model name (--name)", resolved_name),
+            ("model size (--size)", resolved_size),
+            ("target (--target or HOUMO_TARGET)", resolved_target),
+            ("version (--version or HOUMO_VERSION)", resolved_version),
+        )
+        if not value
+    ]
+    if missing:
+        raise ModelPublishError(
+            "cannot generate HMM archive name; missing " + ", ".join(missing)
+        )
+
+    for label, value in (
+        ("model name", resolved_name),
+        ("model size", resolved_size),
+        ("target", resolved_target),
+        ("version", resolved_version),
+    ):
+        _validate_name_component(label, value)
+
+    spec_values = {
+        "quant_type": quant_type.strip() or (config.quant_type if config else ""),
+        "prefill_len": (
+            prefill_len
+            if prefill_len is not None
+            else (config.prefill_len if config else None)
+        ),
+        "context_len": (
+            context_len
+            if context_len is not None
+            else (config.context_len if config else None)
+        ),
+        "batch": batch if batch is not None else (config.batch if config else None),
+        "device": device if device is not None else (config.device if config else None),
+        "core": core if core is not None else (config.core if config else None),
+        "hmm_suffix": hmm_suffix.strip() or (config.hmm_suffix if config else ""),
+    }
+    repository_dir = (
+        config.hmm_repository_dir if config and config.hmm_repository_dir else resolved_name
+    )
+    try:
+        generated_name = generate_hmm_archive_name(
+            HMMNameSpec(
+                model_name=resolved_name,
+                model_size=resolved_size,
+                target=resolved_target,
+                version=resolved_version,
+                **spec_values,
+            )
+        )
+    except ValueError as error:
+        raise ModelPublishError(f"cannot generate HMM archive name: {error}") from error
+    final_name = archive_name.strip() or generated_name
+    if Path(final_name).name != final_name or not final_name.lower().endswith(".zip"):
+        raise ModelPublishError("--archive-name must be a plain .zip filename")
+    destination_dir = (
+        Path(output_dir).expanduser().resolve() if output_dir else source.parent
+    )
+    return PublishSpec(
+        hmm_dir=source,
+        archive_path=destination_dir / final_name,
+        archive_name=final_name,
+        model_name=resolved_name,
+        model_size=resolved_size,
+        target=resolved_target,
+        version=resolved_version,
+        repository_dir=repository_dir,
+        **spec_values,
+    )
+
+
+def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
+    """Create a rootless ZIP containing all directories and regular files."""
+    destination = spec.archive_path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() and not overwrite:
+        raise ModelPublishError(
+            f"archive already exists: {destination}; use --overwrite to replace it"
+        )
+    directories = []
+    files = []
+    ignored_receipts = []
+    for path in sorted(spec.hmm_dir.rglob("*")):
+        if path.is_symlink():
+            raise ModelPublishError(f"HMM directory contains a symbolic link: {path}")
+        if path.is_dir():
+            directories.append(path)
+        elif path.is_file() and path.name == DOWNLOAD_RECEIPT_NAME:
+            ignored_receipts.append(path)
+        elif path.is_file() and path.resolve() != destination.resolve():
+            files.append(path)
+    if not files:
+        raise ModelPublishError(
+            f"HMM model directory contains no files: {spec.hmm_dir}"
+        )
+    print(
+        f"Packaging contents: {len(files)} files in {len(directories)} directories",
+        flush=True,
+    )
+    if ignored_receipts:
+        print(
+            f"Ignored download receipts: {len(ignored_receipts)}",
+            flush=True,
+        )
+
+    partial = destination.with_name(destination.name + ".partial")
+    progress = _progress(
+        sum(path.stat().st_size for path in files),
+        f"Packaging {destination.name}",
+    )
+    try:
+        with zipfile.ZipFile(
+            partial, "w", zipfile.ZIP_DEFLATED, allowZip64=True
+        ) as archive:
+            for path in directories:
+                relative = path.relative_to(spec.hmm_dir).as_posix().rstrip("/") + "/"
+                archive.write(path, relative)
+            for path in files:
+                archive.write(path, path.relative_to(spec.hmm_dir).as_posix())
+                if progress is not None:
+                    progress.update(path.stat().st_size)
+        os.replace(str(partial), str(destination))
+    except Exception:
+        if partial.exists():
+            partial.unlink()
+        raise
+    finally:
+        if progress is not None:
+            progress.close()
+    return destination
+
+
+def publish_hmm_archive(
+    spec: PublishSpec,
+    repository_url: str = "",
+    username: str = "",
+    password: str = "",
+    overwrite: bool = False,
+    session: Optional[requests.Session] = None,
+) -> PublishResult:
+    """Upload one package and verify its JFrog metadata."""
+    archive = spec.archive_path
+    if not archive.is_file():
+        raise ModelPublishError(f"archive does not exist: {archive}")
+    user = username or os.getenv("JFROG_USER", "").strip()
+    secret = password or os.getenv("JFROG_PASSWORD", "")
+    if not user or not secret:
+        raise ModelPublishError(
+            "JFrog upload requires JFROG_USER and JFROG_PASSWORD environment variables"
+        )
+    upload_url = build_publish_url(spec, repository_url)
+    metadata_url = _storage_url(upload_url)
+    client = session or requests.Session()
+    size = archive.stat().st_size
+    print(f"Verifying local archive: {archive}", flush=True)
+    sha256, md5 = _checksums(archive, size)
+    print(f"Checking remote artifact: {upload_url}", flush=True)
+
+    try:
+        existing = client.get(metadata_url, auth=(user, secret), timeout=15)
+        if existing.status_code == 200:
+            print(
+                "Remote artifact found; comparing size and checksums...",
+                flush=True,
+            )
+            payload = existing.json()
+            checksums = (
+                payload.get("checksums", {}) if isinstance(payload, dict) else {}
+            )
+            same = int(payload.get("size", 0)) == size and (
+                str(checksums.get("sha256", "")).lower() == sha256
+                or str(checksums.get("md5", "")).lower() == md5
+            )
+            if same:
+                return PublishResult(
+                    archive, upload_url, uploaded=False, already_exists=True
+                )
+            if not overwrite:
+                raise ModelPublishError(
+                    f"remote artifact already exists with different content: {upload_url}; "
+                    "use --overwrite to replace it"
+                )
+            print("Remote content differs; --overwrite is enabled.", flush=True)
+        elif existing.status_code != 404:
+            existing.raise_for_status()
+        else:
+            print("Remote artifact does not exist; starting upload.", flush=True)
+
+        print(f"Uploading archive: {upload_url}", flush=True)
+        with archive.open("rb") as stream:
+            upload_stream = _ProgressReader(stream, size, f"Uploading {archive.name}")
+            try:
+                response = client.put(
+                    upload_url,
+                    data=upload_stream,
+                    auth=(user, secret),
+                    headers={
+                        "Content-Type": "application/zip",
+                        "Content-Length": str(size),
+                        "X-Checksum-Sha256": sha256,
+                        "X-Checksum-Md5": md5,
+                    },
+                    timeout=(15, 300),
+                )
+                response.raise_for_status()
+            finally:
+                upload_stream.close()
+        print("Verifying uploaded artifact metadata...", flush=True)
+        verified = client.get(metadata_url, auth=(user, secret), timeout=15)
+        verified.raise_for_status()
+        payload = verified.json()
+        checksums = payload.get("checksums", {}) if isinstance(payload, dict) else {}
+        if int(payload.get("size", 0)) != size:
+            raise ModelPublishError(
+                f"uploaded file size verification failed: {upload_url}"
+            )
+        remote_sha256 = str(checksums.get("sha256", "")).lower()
+        remote_md5 = str(checksums.get("md5", "")).lower()
+        if remote_sha256 != sha256 and remote_md5 != md5:
+            raise ModelPublishError(
+                f"uploaded file checksum verification failed: {upload_url}"
+            )
+    except requests.RequestException as error:
+        raise ModelPublishError(f"JFrog upload failed: {error}") from error
+    return PublishResult(archive, upload_url, uploaded=True)
+
+
+def build_publish_url(spec: PublishSpec, repository_url: str = "") -> str:
+    repo = (
+        repository_url
+        or os.getenv("POSTMO_JFROG_RELEASE_URL", "")
+        or JFROG_RELEASE_MODELS_URL
+    ).rstrip("/")
+    remote_relative = "/".join(
+        quote(value, safe="._+-")
+        for value in (
+            f"{spec.target}-v{spec.version}",
+            spec.repository_dir or spec.model_name,
+            spec.archive_name,
+        )
+    )
+    return f"{repo}/{remote_relative}"
+
+
+def _resolve_optional_config(
+    hmm_dir: Path,
+    model_dir: str,
+    config_path: str,
+    model_name: str,
+    model_size: str,
+    quant_type: str,
+) -> Optional[ResolvedModelConfig]:
+    directory = None
+    selected_config = config_path
+    if model_dir:
+        directory = Path(model_dir).expanduser().resolve()
+    elif config_path:
+        requested = Path(config_path).expanduser()
+        candidates = (
+            [requested] if requested.is_absolute() else [Path.cwd() / requested]
+        )
+        if not requested.is_absolute():
+            candidates.extend(
+                parent / requested for parent in (hmm_dir, *hmm_dir.parents)
+            )
+        explicit = next((path.resolve() for path in candidates if path.is_file()), None)
+        if explicit is None:
+            raise ModelPublishError(f"model config does not exist: {config_path}")
+        directory = explicit.parent
+        selected_config = str(explicit)
+    else:
+        for candidate in (hmm_dir, *hmm_dir.parents):
+            if any(
+                (candidate / filename).is_file()
+                for filename in (
+                    "config.yaml",
+                    "config.yml",
+                    "model_specs.yaml",
+                    "model_specs.yml",
+                )
+            ):
+                directory = candidate
+                break
+    if directory is None:
+        return None
+    model_name, model_size = _resolve_publish_identity(
+        hmm_dir,
+        list_model_specs(str(directory), selected_config),
+        model_name,
+        model_size,
+    )
+    resolved = resolve_model_config(
+        str(directory), selected_config, model_name, model_size, quant_type
+    )
+    return resolved
+
+
+def _resolve_publish_identity(
+    hmm_dir: Path,
+    configured: list[tuple[str, str]],
+    model_name: str,
+    model_size: str,
+) -> tuple[str, str]:
+    if not configured:
+        return model_name, model_size
+    requested_name = model_name.strip()
+    requested_size = model_size.strip()
+    candidates = [
+        identity
+        for identity in configured
+        if (not requested_name or identity[0] == requested_name)
+        and (not requested_size or identity[1] == requested_size)
+    ]
+    if (requested_name or requested_size) and not candidates:
+        raise ModelPublishError(
+            f"requested model identity is not declared in config: "
+            f"{requested_name or '*'} / {requested_size or '*'}"
+        )
+    detected = _detect_hmm_identities(hmm_dir, configured)
+    if len(detected) > 1:
+        values = ", ".join(f"{name}/{size}" for name, size in sorted(detected))
+        raise ModelPublishError(
+            f"HMM directory contains multiple model specifications: {values}"
+        )
+    if detected:
+        identity = next(iter(detected))
+        if candidates and identity not in candidates:
+            raise ModelPublishError(
+                f"HMM directory contains {identity[0]}/{identity[1]}, not the "
+                "requested model specification"
+            )
+        return identity
+    if len(candidates) == 1:
+        return candidates[0]
+    raise ModelPublishError(
+        "cannot determine a unique model specification from HMM directory; "
+        "specify both --name and --size"
+    )
+
+
+def _detect_hmm_identities(
+    hmm_dir: Path, configured: list[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    detected: set[tuple[str, str]] = set()
+    files = list(hmm_dir.rglob("*.hmm")) + list(hmm_dir.rglob("*.hmms"))
+    for path in files:
+        stem = path.stem.lower()
+        for identity in configured:
+            name, size = (item.lower() for item in identity)
+            if stem.startswith((f"{name}-{size}_", f"{name}_{size}_")):
+                detected.add(identity)
+    return detected
+
+
+def _validate_name_component(label: str, value: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9.+-]+", value):
+        raise ModelPublishError(f"invalid {label}: {value!r}")
+
+
+def _storage_url(artifact_url: str) -> str:
+    marker = "/artifactory/"
+    if marker not in artifact_url:
+        raise ModelPublishError(f"invalid JFrog URL: {artifact_url}")
+    prefix, tail = artifact_url.split(marker, 1)
+    return f"{prefix}/artifactory/api/storage/{tail}"
+
+
+def _checksums(path: Path, total: int) -> tuple[str, str]:
+    """Calculate SHA-256 and MD5 in one pass with visible progress."""
+    sha256 = hashlib.sha256()
+    md5 = hashlib.md5()
+    progress = _progress(total, f"Verifying {path.name}")
+    try:
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+                sha256.update(chunk)
+                md5.update(chunk)
+                if progress is not None:
+                    progress.update(len(chunk))
+    finally:
+        if progress is not None:
+            progress.close()
+    return sha256.hexdigest(), md5.hexdigest()
+
+
+def _progress(total: int, description: str) -> Any:
+    if tqdm is None or not sys.stderr.isatty():
+        return None
+    return tqdm(
+        total=total,
+        unit="B",
+        unit_scale=True,
+        unit_divisor=1024,
+        desc=description,
+        leave=True,
+    )
+
+
+class _ProgressReader:
+    def __init__(self, stream: Any, total: int, description: str) -> None:
+        self.stream = stream
+        self.total = total
+        self.progress = _progress(total, description)
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self.stream.read(size)
+        if self.progress is not None:
+            self.progress.update(len(chunk))
+        return chunk
+
+    def __len__(self) -> int:
+        return self.total
+
+    def close(self) -> None:
+        if self.progress is not None:
+            self.progress.close()

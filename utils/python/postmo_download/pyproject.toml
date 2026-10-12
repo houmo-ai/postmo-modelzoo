@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "postmo-download"
+version = "0.1.0"
+description = "Query, download, verify, package, and publish PostMo model artifacts"
+readme = "README.MD"
+requires-python = ">=3.9"
+license = {text = "Apache-2.0"}
+dependencies = [
+    "PyYAML",
+    "requests",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+modelscope = ["modelscope"]
+
+[project.scripts]
+postmo-download = "postmo_download.model_download_cli:main"
+
+[tool.setuptools]
+packages = ["postmo_download"]

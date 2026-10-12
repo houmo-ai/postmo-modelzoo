@@ -1,0 +1,4 @@
+/build/
+/dist/
+/*.egg-info/
+/postmo_download/__pycache__/

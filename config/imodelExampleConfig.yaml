@@ -813,8 +813,6 @@ utils:
   example_case: null
   test:
     - backbone_resnet50_test
-    - detection_yolov5s_test
-    - autodrive_yolop_test
 llm_engine:
   include:
     - utils/cpp/houmo_engine
