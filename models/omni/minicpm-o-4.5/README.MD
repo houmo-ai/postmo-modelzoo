@@ -66,7 +66,7 @@ python3 get_model.py --type raw
 # 下载 offline 预编译模型
 python3 get_model.py --type hmm --mode offline
 
-# 下载 stream 预编译模型（包含默认音色缓存 output/xh2/ref_audio_cache/system_ref_audio_2.pt）
+# 下载 stream 预编译模型
 python3 get_model.py --type hmm --mode stream
 ```
 
@@ -159,7 +159,7 @@ python3 demo_stream.py --no-generate_audio              # 只输出文本
 
 #### 2.5.3 音色缓存（stream）
 
-每次会话开始时，参考音色要先经过 ref audio 流程：离线音频编码得到 LLM 的音频 embedding，speaker / speech tokenizer / Flow prompt 图得到 Token2Wav 的流式 base cache（约 2–3 s，另需加载 4 个 prompt 引擎）。同一音色可以缓存为 pt 复用：
+音色缓存是可选功能，默认不开启。每次会话开始时，参考音色要先经过 ref audio 流程：离线音频编码得到 LLM 的音频 embedding，speaker / speech tokenizer / Flow prompt 图得到 Token2Wav 的流式 base cache。该流程每个会话只运行一次（约 3 s，另需加载 4 个 prompt 引擎约 3 s），不影响每个 unit 的耗时和 RTF。需要缩短会话启动时间时，可把同一音色缓存为 pt 复用：
 
 ```bash
 # 生成音色缓存（完整运行一次 ref audio 流程并保存）
@@ -173,7 +173,6 @@ python3 demo_stream.py --generate_audio \
 
 - 缓存记录了音色 wav 的 sha256、`--seed` 和相关 6 个引擎的编译标识。文件不存在或任一项不匹配（换了音色、seed 或重新编译了引擎）时会打印提示并自动回退到完整的 ref audio 流程，结果不受影响。
 - 换音色时用 `--ref_audio <wav> --save_ref_audio_cache <pt>` 重新生成；不传这两个参数时，每次都完整运行 ref audio 流程。
-- stream 预编译包已带 `system_ref_audio_2.wav` 在默认 seed 下的缓存，`test.sh --mode stream` 会自动使用。
 
 > **提示**：offline 和 stream 默认都在单个 device 上加载全部引擎，需要 device 空闲内存约 20 GB 以上；内存不足时可用 `--run_device_num 2` 把 LLM 与其他引擎分到两个 device。
 
@@ -185,7 +184,7 @@ python3 demo_stream.py --generate_audio \
 # 默认：下载 offline 预编译模型并运行 demo.py
 bash test.sh
 
-# 下载 stream 预编译模型并运行 demo_stream.py（自动使用音色缓存）
+# 下载 stream 预编译模型并运行 demo_stream.py
 bash test.sh --mode stream
 
 # 完整流程：下载原始模型 + 量化 + 编译 + 演示
@@ -223,40 +222,40 @@ Usage: test.sh [options]
 [Answer] 我看到四张汽车图片，听到有人咳嗽的声音。
 ```
 
-### 4.2 stream（example_idx=1，使用音色缓存）
+### 4.2 stream（example_idx=1）
 
 ```
-[Turn 0] units 6-12: 春风拂柳绿，燕语花间闹。溪水潺潺流，山青画中绕。
-[Turn 1] units 19-33: 这首诗描绘了春天到来时的美景。春风拂过，柳树变得翠绿，燕子在花丛间欢快鸣叫……
+[Turn 0] units 6-12: 春风拂柳绿，细雨润花红。燕语呢喃新草生，万物复苏闹春中。
+[Turn 1] units 19-50: 这首诗描绘了春天生机勃勃的景象。首句春风拂柳绿，写出了春风轻柔、柳树变绿的景象……
 ========================================================================
           MiniCPM-o-4.5 Full-Duplex HMM Performance
 ========================================================================
 Session setup (once):
-  Engine load                  14068.71 ms
-  Voice prompt (Token2Wav)         0.05 ms | cache
-  Ref audio encoder                0.10 ms | 106 tokens | cache
-  LLM cache reset               6217.80 ms
-  System prefill                 402.44 ms | 116 tokens | 288.24 tokens/s
+  Engine load                  15056.13 ms
+  Voice prompt (Token2Wav)      2596.24 ms | computed
+  Ref audio encoder              571.11 ms | 106 tokens | computed
+  LLM cache reset               2578.73 ms
+  System prefill                 406.83 ms | 116 tokens | 285.13 tokens/s
 ------------------------------------------------------------------------
-Units: 34 (22 speaking, 12 listening)
+Units: 51 (39 speaking, 12 listening)
   Stage                        total    per unit  per spk unit   throughput
-  Audio encoder           2077.64 ms    61.11 ms      56.57 ms
-  LLM prefill             9253.92 ms   272.17 ms     272.12 ms   44.09 tokens/s
-  LLM decode              7128.89 ms   209.67 ms     295.97 ms   19.22 tokens/s
-  LLM sampling            2140.09 ms    62.94 ms      90.46 ms
-  TTS                     8813.72 ms   259.23 ms     400.62 ms   62.29 codes/s
-  Token2Wav Flow         43564.53 ms  1281.31 ms    1980.21 ms   14.25 codes/s
-  Token2Wav HiFT          1353.93 ms    39.82 ms      61.54 ms   819.83 frames/s
-    (HiFT host)            477.54 ms    14.05 ms      21.71 ms
+  Audio encoder           2551.25 ms    50.02 ms      50.46 ms
+  LLM prefill            13936.88 ms   273.27 ms     274.50 ms   43.91 tokens/s
+  LLM decode             12295.77 ms   241.09 ms     299.56 ms   19.27 tokens/s
+  LLM sampling            1990.95 ms    39.04 ms      48.09 ms
+  TTS                    15675.03 ms   307.35 ms     401.92 ms   63.09 codes/s
+  Token2Wav Flow         11237.64 ms   220.35 ms     288.14 ms   99.22 codes/s
+  Token2Wav HiFT          1611.35 ms    31.60 ms      41.32 ms   1234.99 frames/s
+    (HiFT host)            116.60 ms     2.29 ms       2.99 ms
 ------------------------------------------------------------------------
-Unit wall:    mean 2194.09 ms | speaking mean 3168.70 ms p90 3277.56 ms max 5221.60 ms
-Real time:    22/34 units exceed their 1 s budget | RTF 2.194
-First audio:  unit 6, ready 2773.77 ms after its input
-E2E:          74606.70 ms for 34 s of session (excludes session setup)
+Unit wall:    mean 1169.39 ms | speaking mean 1412.34 ms p90 1475.22 ms max 2566.13 ms
+Real time:    39/51 units exceed their 1 s budget | RTF 1.170
+First audio:  unit 6, ready 1397.07 ms after its input
+E2E:          59649.26 ms for 51 s of session (excludes session setup)
 ========================================================================
 ```
 
-当前 stream 尚未达到实时，主要瓶颈是 Token2Wav Flow 每个 CFM 步在 Host 与 device 之间搬运完整的 attention cache。
+Token2Wav Flow 的 Conformer / DiT attention cache 常驻 device，由图在设备内追加当前 chunk，Host 只维护有效长度。当前说话 unit 约 1.4 s，主要耗时为 LLM prefill/decode、TTS 与 Token2Wav Flow，尚未达到实时。
 
 ## 5 免责声明
 

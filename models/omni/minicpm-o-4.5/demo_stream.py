@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+import tcim_lite
 import torch
 from loguru import logger
 
@@ -154,15 +155,15 @@ STREAM_CACHE_PAIRS: Tuple[Tuple[str, str], ...] = DECODER_PAIRS + (("audio_prefi
 class Token2WavStreamState:
     """Per-turn streaming Token2Wav state, restored from the prompt base cache.
 
-    Attention caches are compact (valid frames only) in the official layouts:
-    Conformer ``[layers, 1, heads, frames, dim]`` in time order, and the DiT banks
-    ``[timesteps, depth, 2, heads, frames, dim]`` with the newest frames first.
+    The Conformer and DiT attention caches live on the device (see
+    ``_init_flow_device_cache``): the Flow graphs write each chunk into them in
+    place, so the host keeps only their valid lengths and the small CNN caches.
     """
 
     conformer_cnn: np.ndarray
-    conformer_att: np.ndarray
+    conformer_valid: int
     estimator_cnn: np.ndarray
-    estimator_att: np.ndarray
+    estimator_valid: int
     hift_mel: np.ndarray = field(default_factory=lambda: np.zeros((1, 80, 0), dtype=np.float32))
     hift_source: np.ndarray = field(default_factory=lambda: np.zeros((1, 1, 0), dtype=np.float32))
     hift_speech: np.ndarray = field(default_factory=lambda: np.zeros((1, 0), dtype=np.float32))
@@ -303,9 +304,6 @@ def get_args() -> argparse.Namespace:
 # ═══════════════════════════════════════════════════════════════════════════════
 # Token2Wav cache layout helpers
 # ═══════════════════════════════════════════════════════════════════════════════
-# ═══════════════════════════════════════════════════════════════════════════════
-# Token2Wav cache layout helpers
-# ═══════════════════════════════════════════════════════════════════════════════
 def _right_align(cache: np.ndarray, valid: int, capacity: int, axis: int) -> np.ndarray:
     """Place the first ``valid`` frames at the end of a zeroed fixed-capacity axis."""
     shape = list(cache.shape)
@@ -336,47 +334,33 @@ def pack_conformer_cache(cache: np.ndarray, capacity: int, base_layers: int) -> 
     return np.concatenate((base, up), axis=0)
 
 
-def compact_conformer_cache(
-    present: np.ndarray, past_valid: int, current_valid: int, capacity: int, base_layers: int
-) -> np.ndarray:
-    """Drop the fixed input/current padding from a raw frontend ``present`` cache."""
-    half_capacity = capacity // 2
-    past_half, current_half = past_valid // 2, current_valid // 2
-    base_half = present[:base_layers, :, :, : present.shape[3] // 2]
-    base_half = np.concatenate(
-        (
-            base_half[:, :, :, half_capacity - past_half : half_capacity],
-            base_half[:, :, :, half_capacity : half_capacity + current_half],
-        ),
-        axis=3,
-    )
-    up = present[base_layers:]
-    up = np.concatenate(
-        (up[:, :, :, capacity - past_valid : capacity], up[:, :, :, capacity : capacity + current_valid]),
-        axis=3,
-    )
-    return np.concatenate((np.concatenate((base_half, base_half), axis=3), up), axis=0)
-
-
-def truncate_stream_cache(cache: np.ndarray, prompt_frames: int, axis: int) -> np.ndarray:
-    """Official ``Token2wav.stream`` bound: keep the first prompt frames plus the last 100."""
-    length = int(cache.shape[axis])
-    if length <= prompt_frames + STREAM_RECENT_MEL_FRAMES:
-        return cache
-    head = np.take(cache, np.arange(prompt_frames), axis=axis)
-    tail = np.take(cache, np.arange(length - STREAM_RECENT_MEL_FRAMES, length), axis=axis)
-    return np.concatenate((head, tail), axis=axis)
+def upload_to_device(array: np.ndarray, info: Any, target: Any) -> None:
+    """Copy a host array into an existing device tensor of the same layout."""
+    host = np.ascontiguousarray(array.astype(np.dtype(info.dtype), copy=False))
+    tcim_lite.runtime.Tensor(info=info, array=host).copy_to(target)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Voice cache
 # ═══════════════════════════════════════════════════════════════════════════════
 def engine_identity(hmm_path: str) -> str:
-    """Compiler option identity of an HMM (its ``.codegen.json``), else size + mtime."""
+    """Compiler option identity of an HMM (its ``.codegen.json``), else size + mtime.
+
+    The option identity is only trusted from a completed build record; a record
+    left in another state (e.g. ``building`` by an interrupted compile) or
+    without ``primary`` falls back to the HMM file's size and mtime.
+    """
     codegen = Path(hmm_path).with_suffix(".codegen.json")
     if codegen.is_file():
         with open(codegen, encoding="utf-8") as handle:
-            return str(json.load(handle)["primary"]["option_identity"])
+            record = json.load(handle)
+        identity = (record.get("primary") or {}).get("option_identity")
+        if record.get("state") == "complete" and identity:
+            return str(identity)
+        logger.warning(
+            f"{codegen.name} is not a completed build record (state={record.get('state')!r}); "
+            "identifying the HMM by size and mtime instead"
+        )
     stat = os.stat(hmm_path)
     return f"{stat.st_size}:{stat.st_mtime_ns}"
 
@@ -467,6 +451,9 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
 
         self.llm_length = 0
         self.audio_cache_length = 0
+        started = time.perf_counter()
+        self._reset_decoder_cache("prefill")
+        self.session_times["llm_cache_initialization"] = time.perf_counter() - started
         if self.generate_audio:
             self._init_noise()
             self._init_token2wav_host(voice_audio, voice_cache)
@@ -744,6 +731,16 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         self.llm_length += 1
         return logits, torch.from_numpy(hidden).reshape(1, -1).to(torch.float16)
 
+    def reset_llm_session(self) -> None:
+        """Restart the logical session without uploading zeroes to every KV.
+
+        Cache storage is initialized and bound once at construction. A new
+        prefill starts at valid_length=0 and overwrites its valid prefix; old
+        rows outside that prefix must remain masked by the compiled attention.
+        Do not call this between units of a continuous duplex conversation.
+        """
+        self.llm_length = 0
+
     def prepare(self, system_prompt: str, ref_embeds: Optional[torch.Tensor]) -> None:
         """Start a duplex session (``MiniCPMODuplex.prepare``).
 
@@ -753,10 +750,7 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         voice cache.
         """
         started = time.perf_counter()
-        self._reset_decoder_cache("prefill")
-        self.session_times["llm_cache_reset"] = time.perf_counter() - started
-        started = time.perf_counter()
-        self.llm_length = 0
+        self.reset_llm_session()
         prefix = "<|im_start|>system\n" + system_prompt
         suffix = "<|im_end|>"
         if ref_embeds is not None:
@@ -845,15 +839,23 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             recent = torch.tensor(sorted(set(self.decode_history[-DUPLEX_REPETITION_WINDOW:])), dtype=torch.long)
             scores[0, recent] /= DUPLEX_REPETITION_PENALTY
         if sampling:
-            scores = scores / DUPLEX_TEMPERATURE
-            threshold = torch.topk(scores, min(DUPLEX_TOP_K, scores.shape[-1]))[0][..., -1, None]
-            scores[scores < threshold] = -float("inf")
-            ordered, indices = torch.sort(scores, descending=True)
+            scores = scores[0] / DUPLEX_TEMPERATURE
+            # Top-p only ever keeps top-k candidates, so it runs on those alone
+            # instead of sorting the whole vocabulary; the kept tokens and their
+            # probabilities are the same as filtering the full distribution.
+            threshold = torch.topk(scores, min(DUPLEX_TOP_K, scores.shape[-1]))[0][-1]
+            candidates = torch.nonzero(scores >= threshold).reshape(-1)
+            ordered, order = torch.sort(scores[candidates], descending=True)
             remove = torch.cumsum(torch.softmax(ordered, dim=-1), dim=-1) > DUPLEX_TOP_P
-            remove[..., 1:] = remove[..., :-1].clone()
-            remove[..., 0] = False
-            scores[0, indices[remove]] = -float("inf")
-            token = int(torch.multinomial(torch.softmax(scores, dim=-1)[0], 1, generator=self.text_generator))
+            remove[1:] = remove[:-1].clone()
+            remove[0] = False
+            kept = candidates[order[~remove]]
+            # Draw over the full vocabulary, as the official sampler does, so a
+            # given --seed consumes the generator identically and picks the
+            # same tokens as the full-sort implementation.
+            probs = torch.zeros_like(scores)
+            probs[kept] = torch.softmax(scores[kept], dim=-1)
+            token = int(torch.multinomial(probs, 1, generator=self.text_generator))
         else:
             token = int(torch.argmax(scores[0]))
         self.decode_history.append(token)
@@ -1078,6 +1080,7 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
                 f"voice prompt uses {self.prompt_mel_frames} mel frames; the streaming Token2Wav cache holds "
                 f"{self.conformer_capacity - STREAM_RECENT_MEL_FRAMES}; use a shorter voice audio"
             )
+        self._init_flow_device_cache()
         self.session_times["voice_prompt"] = time.perf_counter() - started
         logger.info(
             f"Token2Wav voice prompt ({self.voice_prompt_source}): {self.prompt_mel_frames} mel frames "
@@ -1173,16 +1176,54 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             "token2wav_base": {name: torch.from_numpy(value) for name, value in self.token2wav_base.items()},
         }
 
+    def _init_flow_device_cache(self) -> None:
+        """Put the streaming Flow attention caches on the device, once per session.
+
+        The frontend / estimator graphs write the current chunk into their
+        ``past_*_att_cache`` input in place (right-aligned, prompt + recent-tail
+        truncation done in the graph), so after this the large attention caches
+        never travel to the host. The Conformer cache is the frontend's own input
+        buffer; the estimator gets one device bank per CFM timestep, bound to its
+        cache input before each step. Device copies of the prompt base cache let
+        a new turn restart with device-to-device copies only.
+        """
+        base = self.token2wav_base
+        frontend = self.engines["token2wav_flow_frontend_frontend"]
+        estimator = self.engines["token2wav_flow_decoder_estimator"]
+        conformer_info = self.input_infos["token2wav_flow_frontend_frontend"]["past_conformer_att_cache"]
+        estimator_info = self.input_infos["token2wav_flow_decoder_estimator"]["past_estimator_att_cache"]
+
+        self.conformer_att_device = frontend.get_dev_input("past_conformer_att_cache")
+        self.conformer_att_base = self.conformer_att_device.clone(False)
+        packed = pack_conformer_cache(base["conformer_att"], self.conformer_capacity, self.conformer_base_layers)
+        upload_to_device(packed, conformer_info, self.conformer_att_base)
+
+        estimator_owner = estimator.get_dev_input("past_estimator_att_cache")
+        prompt_frames = int(base["estimator_att"].shape[4])
+        self.estimator_att_banks = [estimator_owner.clone(False) for _ in range(CFM_TIMESTEPS)]
+        self.estimator_att_base = [estimator_owner.clone(False) for _ in range(CFM_TIMESTEPS)]
+        for step, target in enumerate(self.estimator_att_base):
+            bank = _right_align(base["estimator_att"][step], prompt_frames, self.estimator_capacity, axis=3)
+            upload_to_device(bank, estimator_info, target)
+
     def _reset_token2wav(self) -> None:
         """Restore the prompt base cache for a new turn (``_reset_token2wav_for_new_turn``)."""
         base = self.token2wav_base
+        self.conformer_att_base.copy_to(self.conformer_att_device)
+        for source, target in zip(self.estimator_att_base, self.estimator_att_banks):
+            source.copy_to(target)
         self.t2w = Token2WavStreamState(
             conformer_cnn=base["conformer_cnn"].copy(),
-            conformer_att=base["conformer_att"].copy(),
+            conformer_valid=int(base["conformer_att"].shape[3]),
             estimator_cnn=base["estimator_cnn"].copy(),
-            estimator_att=base["estimator_att"].copy(),
+            estimator_valid=int(base["estimator_att"].shape[4]),
         )
         self.token2wav_buffer = [STREAM_SILENCE_TOKEN] * STREAM_PREFIX_SILENCE_TOKENS
+
+    def _next_cache_valid(self, past_valid: int, frames: int, capacity: int) -> int:
+        """Valid length after the graph wrote ``frames`` more: prompt + recent tail once full."""
+        total = past_valid + frames
+        return total if total <= capacity else self.prompt_mel_frames + STREAM_RECENT_MEL_FRAMES
 
     def run_stream_flow(self, tokens: Sequence[int], last_chunk: bool) -> np.ndarray:
         """Token chunk -> mel ``[1, 80, frames]`` through the streaming Flow engines."""
@@ -1190,19 +1231,18 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         count = len(tokens)
         token_feed = np.full((1, self.flow_chunk_tokens), STREAM_SILENCE_TOKEN, dtype=np.int32)
         token_feed[0, :count] = tokens
-        past_valid = int(state.conformer_att.shape[3])
+        past_valid = state.conformer_valid
         feed = {
             "tokens": token_feed,
             "token_valid_length": np.array([count], dtype=np.int32),
             "last_chunk": np.array([int(last_chunk)], dtype=np.int32),
             "embedding": self.speaker_embedding,
             "past_conformer_cnn_cache": state.conformer_cnn,
-            "past_conformer_att_cache": pack_conformer_cache(
-                state.conformer_att, self.conformer_capacity, self.conformer_base_layers
-            ),
             "conformer_cache_valid_length": np.array([past_valid], dtype=np.int32),
+            "prompt_cache_valid_length": np.array([self.prompt_mel_frames], dtype=np.int32),
         }
-        mu, spks, present_cnn, present_att, present_valid = self._run_engine(
+        # The attention cache is the frontend's own device input, updated in place.
+        mu, spks, present_cnn, _, present_valid = self._run_engine(
             "token2wav_flow_frontend_frontend", feed, num_outputs=5
         )
         frames = (count if last_chunk else count - self.pre_lookahead) * FLOW_UP_RATE
@@ -1212,27 +1252,20 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
                 f"expected={past_valid + frames}"
             )
         state.conformer_cnn = present_cnn
-        state.conformer_att = truncate_stream_cache(
-            compact_conformer_cache(
-                present_att, past_valid, frames, self.conformer_capacity, self.conformer_base_layers
-            ),
-            self.prompt_mel_frames,
-            axis=3,
-        )
-        mel = self.run_stream_cfm(mu[:, :, :frames], spks, frames)
-        state.estimator_att = truncate_stream_cache(state.estimator_att, self.prompt_mel_frames, axis=4)
-        return mel
+        state.conformer_valid = self._next_cache_valid(past_valid, frames, self.conformer_capacity)
+        return self.run_stream_cfm(mu[:, :, :frames], spks, frames)
 
     def run_stream_cfm(self, mu: np.ndarray, spks: np.ndarray, frames: int) -> np.ndarray:
         """Cached CFM solve (``solve_euler_chunk``): one estimator run per timestep.
 
-        Each timestep owns one CNN/attention cache bank. The attention bank is
-        right-aligned into the engine capacity, and the returned cache is
-        compacted back to the official ``[current, past]`` frame order.
+        Each timestep owns one CNN cache and one device attention bank. The bank
+        is bound to the estimator's cache input and the graph appends the
+        current frames to it in place (official ``[current, past]`` order).
         """
         state = self.t2w
         capacity = self.estimator_frame_capacity
-        past_valid = int(state.estimator_att.shape[4])
+        past_valid = state.estimator_valid
+        estimator = self.engines["token2wav_flow_decoder_estimator"]
         noise = self.flow_noise[:, :, past_valid : past_valid + frames]
         x = torch.nn.functional.pad(noise, (0, capacity - frames))
         mu_pad = torch.nn.functional.pad(torch.from_numpy(mu).float(), (0, capacity - frames))
@@ -1244,7 +1277,7 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         t_span = 1 - torch.cos(t_span * 0.5 * torch.pi)
         t, dt = t_span[0].reshape(1), t_span[1] - t_span[0]
 
-        new_cnn, new_att = [], []
+        new_cnn = []
         for step in range(CFM_TIMESTEPS):
             feed = {
                 "x_cfg": torch.cat((x, x), dim=0),
@@ -1253,33 +1286,20 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
                 "spks_cfg": spks_cfg,
                 "cond_cfg": cond_cfg,
                 "past_estimator_cnn_cache": state.estimator_cnn[step],
-                "past_estimator_att_cache": _right_align(
-                    state.estimator_att[step], past_valid, self.estimator_capacity, axis=3
-                ),
                 "past_cache_valid_length": np.array([past_valid], dtype=np.int32),
                 "current_frame_valid_length": np.array([frames], dtype=np.int32),
+                "prompt_cache_valid_length": np.array([self.prompt_mel_frames], dtype=np.int32),
             }
-            derivative, present_cnn, present_att = self._run_engine(
-                "token2wav_flow_decoder_estimator", feed, num_outputs=3
-            )
+            estimator.set_input("past_estimator_att_cache", self.estimator_att_banks[step])
+            derivative, present_cnn = self._run_engine("token2wav_flow_decoder_estimator", feed, num_outputs=2)
             new_cnn.append(present_cnn)
-            past_start = capacity + self.estimator_capacity - past_valid
-            new_att.append(
-                np.concatenate(
-                    (
-                        present_att[:, :, :, :frames],
-                        present_att[:, :, :, past_start : capacity + self.estimator_capacity],
-                    ),
-                    axis=3,
-                )
-            )
             conditional, unconditional = torch.from_numpy(derivative).float().chunk(2, dim=0)
             x = x + dt * ((1.0 + CFM_CFG_RATE) * conditional - CFM_CFG_RATE * unconditional)
             t = t + dt
             if step + 1 < CFM_TIMESTEPS:
                 dt = t_span[step + 2] - t
         state.estimator_cnn = np.stack(new_cnn)
-        state.estimator_att = np.stack(new_att)
+        state.estimator_valid = self._next_cache_valid(past_valid, frames, self.estimator_capacity)
         return x[:, :, :frames].numpy()
 
     def run_stream_hift(self, mel: np.ndarray, last_chunk: bool) -> np.ndarray:
@@ -1795,7 +1815,6 @@ def main() -> None:
         handle.write("\n".join(turn["text"] for turn in turns) + "\n")
     print(report_text)
     print(f"[Result] saved to {args.output_dir}")
-
 
 if __name__ == "__main__":
     main()

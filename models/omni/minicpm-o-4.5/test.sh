@@ -108,11 +108,6 @@ if should_run_step "demo"; then
         --model_size "${MODEL_SIZE}"
         --generate_audio
     )
-    if [[ "${MODE}" == "stream" ]]; then
-        # The stream package ships the default voice cache; a missing or stale
-        # cache falls back to running the reference audio pipeline.
-        demo_args+=(--ref_audio_cache "output/${HOUMO_TARGET}/ref_audio_cache/system_ref_audio_2.pt")
-    fi
     python3 "${DEMO_SCRIPT}" "${demo_args[@]}"
 fi
 
