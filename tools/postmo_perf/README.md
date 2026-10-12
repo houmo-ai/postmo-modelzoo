@@ -77,7 +77,7 @@ LLM/VLM、ASR、TTS 会共同链接进 `postmo_perf`，当前不提供按子命�
   - 具体支持的模型参考models目录下llm和vlm模型支持的平台。
   - 支持的芯片型号为：xh2。
   - 支持的大道软件版本要求如下：xh2≥v0.6.0 。
-  - 支持device的温度、功率、IPU频率监控，仅监控本次推理最终选中的device，记录保存在`./device_logs/device_x.log`。
+  - 支持device的温度、功率、IPU频率监控，仅监控本次推理最终选中的device，日志保存在`./logs/device_<id>_<YYYY_MM_DD_HH_MM_SS>.log`。LLM/VLM、ASR和TTS性能日志统一保存在`./logs/perf_dumper_<dev1_dev2>_<YYYY_MM_DD_HH_MM_SS>.log`，`logs/`目录会自动创建；多设备ID以下划线连接。同一秒内重复或多进程运行发生设备或性能日志文件名冲突时，时间戳会顺延到首个未占用秒值，已有日志不会被覆盖。
   - 温度监控带告警功能，当温度大于80℃时，程序会打印警告信息，温度大于100℃时，程序会强制退出。
   - 主机侧的内存监控仅支持linux平台。
   - **配置文件启动方式为yaml文件。**
@@ -98,7 +98,7 @@ Qwen3-TTS支持度如下：
 | 平台 | 当前TTS perf已在Linux XH2验证；postmo_perf的其他平台构建不等同于TTS运行已验证 |
 | 模型链路 | TextEmbedding、TextProjection、Talker Prefill/Decode、CodePredictor Prefill/Decode、StatefulDecoder |
 | 指标 | E2E、RTF、TTFA、Codec Frames/s及各阶段总耗时/调用次数/平均耗时 |
-| 进度与日志 | Warmup和每个正式loop显示codec frame进度条；每个loop写入`perf_dumper.log`，终端和YAML展示Average结果 |
+| 进度与日志 | Warmup和每个正式loop显示codec frame进度条；每个loop写入`logs/perf_dumper_<dev1_dev2>_<YYYY_MM_DD_HH_MM_SS>.log`，终端和YAML展示Average结果 |
 | WAV输出 | `--output_wav`可选，仅保存最后一个正式loop，写盘耗时不计入E2E和RTF |
 | Embedding准备 | 不支持使用`tools/llm_perf/convert_embed.py`转换；必须使用Qwen3-TTS demo目录的`get_model.py`准备 |
 
@@ -297,7 +297,7 @@ codec_frames_per_second = target_codec_frames / codec_generation_seconds
 
 TTS固定条件：仅支持streaming fixed-frame模式；language固定Chinese；speaker固定vivian；seed固定42；StatefulDecoder chunk固定12 frames；每个codec frame固定0.08秒；`token_per_second`默认3；仅支持单device；`output_wav`可选。正文token由固定seed随机生成，不依赖真实文本或tokenizer。TTS不支持`--mode`、`--input`、`--output`、`--text`、`--tokenizer`、`--language`、`--speaker`、`--seed`、`--chunk_size`、`--max_new_tokens`、`--max_frames`、`--greedy`、`--temperature`、`--top_k`和`--top_p`。
 
-TTS运行期间，Warmup和每个正式loop通过codec frame进度条显示当前生成进度。每个正式loop的E2E、RTF、TTFA、Codec Frames/s和阶段明细写入当前工作目录的`perf_dumper.log`；终端只展示所有正式loop的Average结果；`--dump_file`指定的YAML同样保存Average结果。
+TTS运行期间，Warmup和每个正式loop通过codec frame进度条显示当前生成进度。每个正式loop的E2E、RTF、TTFA、Codec Frames/s和阶段明细写入`logs/perf_dumper_<dev1_dev2>_<YYYY_MM_DD_HH_MM_SS>.log`（TTS当前仅有一个设备ID）；终端只展示所有正式loop的Average结果；`--dump_file`指定的YAML同样保存Average结果。
 
 4. 以配置文件启动
 - --config, -c      : 使用配置文件启动对应工具，需要提前准备好配置文件，配置文件模板参考1.4节。
@@ -636,7 +636,7 @@ build_win.bat
 ```bash
 [HostMonitorImpl] Monitoring thread has started, interval: 500ms
 [2026-03-09 09:42:52.227] [tid 4651] [warning] Using TCIM_BACKEND = Xh2HalBackend as default backend
-[2026-03-09 09:42:52.352] [info] DEVICE-0 Logger initialization complete, log file: ./device_logs/device_0.log
+[2026-03-09 09:42:52.352] [info] DEVICE-0 Logger initialization complete, log file: ./logs/device_0_2026_03_09_09_42_52.log
 ========================= Perf Settings =========================
 prefill path : qwen3-8b/qwen3_prefill.hmm
 decode path : qwen3-8b/qwen3_decode.hmm
@@ -653,7 +653,7 @@ skip_perf : disable
 Use Devices 0
 [2026-03-09 09:42:52.392] [tid 4651] [warning] Using TCIM_BACKEND = Xh2HalBackend as default backend
 [2026-03-09 09:42:52.392] [tid 4651] [warning] Empty backend name, use Xh2HalBackend instead.
-[2026-03-09 09:42:52.539] [info] DEVICE-1 Logger initialization complete, log file: ./device_logs/device_1.log
+[2026-03-09 09:42:52.539] [info] DEVICE-1 Logger initialization complete, log file: ./logs/device_1_2026_03_09_09_42_52.log
 
 ==============================(v)LLM Perf WarmUp: input 256, output 100==============================
  Device temperature: 42.048 °C
@@ -736,7 +736,7 @@ Mem Info       |  24448 MB(Total)   |  8897 MB(Used)     |  15551 MB(Avail)   |
   API Inference avg Time: 49.35ms/token | Speed: 20.26   tokens/s
   API GetOutput avg Time: 0.15 ms/token
 ==================================================================================
-Every Loop Performance Result has been written to perf_dumper.log
+Every Loop Performance Result has been written to logs/perf_dumper_0_2026_01_01_00_00_00.log
 ```
 
 ## 3.免责声明

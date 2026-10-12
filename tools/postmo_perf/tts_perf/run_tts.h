@@ -497,11 +497,13 @@ static int RunTts(std::unordered_map<std::string, std::string> args,
     TtsPerfSettings settings = ParseTtsSettings(std::move(args));
     if (run_perf_by_yaml && !use_global_dump_file) {
       PerfDumper stream_dumper;
+      stream_dumper.setLogDevices({settings.device_id});
       if (!settings.dump_file.empty()) {
         stream_dumper.setYamlFile(settings.dump_file, false);
       }
       return RunTtsCore(settings, stream_dumper);
     }
+    perf_dumper.setLogDevices({settings.device_id});
     if (!settings.dump_file.empty()) {
       perf_dumper.setYamlFile(settings.dump_file, run_perf_by_yaml);
     }

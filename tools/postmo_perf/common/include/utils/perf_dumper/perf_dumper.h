@@ -55,6 +55,7 @@ class PerfDumper {
   PerfDumper();
 
   void setYamlFile(const std::string &yaml_file, bool run_yaml_perf);
+  void setLogDevices(const std::vector<int> &devices);
   PerfDumper(const PerfDumper &it) = delete;
   PerfDumper &operator=(const PerfDumper &it) = delete;
   PerfDumper(PerfDumper &&it) noexcept = default;
@@ -115,7 +116,7 @@ class PerfDumper {
   std::string dump_file = "";
   YAML::Node root;
   bool init_yaml = true;
-  std::string log_file = "perf_dumper.log";
+  std::string log_file;
 };
 
 #endif  // __PERF_DUMPER_H__

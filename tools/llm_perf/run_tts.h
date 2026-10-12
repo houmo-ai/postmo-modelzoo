@@ -395,8 +395,8 @@ static void CheckTtsTemperature(float temperature) {
 
 static int RunTtsCore(const TtsPerfSettings& parsed_settings,
                       PerfDumper& perf_dumper) {
-  auto device_monitor =
-      std::make_unique<DeviceMonitor>(parsed_settings.interval_ms);
+  auto device_monitor = std::make_unique<DeviceMonitor>(
+      std::vector<int>{parsed_settings.device_id}, parsed_settings.interval_ms);
 #if defined(__linux__)
   auto host_mem_monitor =
       std::make_unique<HostMonitor>(parsed_settings.interval_ms);
@@ -502,11 +502,13 @@ static int RunTts(std::unordered_map<std::string, std::string> args,
     TtsPerfSettings settings = ParseTtsSettings(std::move(args));
     if (run_perf_by_yaml && !use_global_dump_file) {
       PerfDumper stream_dumper;
+      stream_dumper.setLogDevices({settings.device_id});
       if (!settings.dump_file.empty()) {
         stream_dumper.setYamlFile(settings.dump_file, false);
       }
       return RunTtsCore(settings, stream_dumper);
     }
+    perf_dumper.setLogDevices({settings.device_id});
     if (!settings.dump_file.empty()) {
       perf_dumper.setYamlFile(settings.dump_file, run_perf_by_yaml);
     }

@@ -29,6 +29,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -74,6 +75,8 @@ class DeviceMonitor {
   std::mutex g_thread_mutex;
   std::thread g_thread_;
   std::vector<int> deviceIds;
+  std::string log_dir_ = "./logs/";
+  std::string time_tag_;
 
   void sampleDevice(int dev_id);
 

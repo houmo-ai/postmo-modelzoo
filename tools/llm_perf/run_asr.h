@@ -145,7 +145,8 @@ static void PrintAsrMetrics(const AsrTranscribeResult& result, int n_chunks) {
 
 static int RunAsrCore(const AsrPerfSettings& settings,
                       PerfDumper& perf_dumper) {
-  auto device_monitor = std::make_unique<DeviceMonitor>(settings.interval_ms);
+  auto device_monitor =
+      std::make_unique<DeviceMonitor>(settings.devices, settings.interval_ms);
   device_monitor->start();
 #if defined(__linux__)
   auto host_mem_monitor = std::make_unique<HostMonitor>(settings.interval_ms);
@@ -329,6 +330,7 @@ static int RunAsr(std::unordered_map<std::string, std::string> args,
     settings.interval_ms =
         args.count("interval") ? validate_setting(args, "interval") : 500;
 
+    perf_dumper.setLogDevices(settings.devices);
     if (args.count("dump_file") == 1) {
       perf_dumper.setYamlFile(args["dump_file"], run_perf_by_yaml);
     }

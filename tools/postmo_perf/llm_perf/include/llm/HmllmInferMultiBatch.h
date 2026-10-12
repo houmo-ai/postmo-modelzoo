@@ -91,7 +91,7 @@ class HmllmInferMultiBatch : public HmllmInferBase {
   void perf_llm(const uint32_t input_tokens_len,
                 const uint32_t stop_tokens_len) override;
 
-  std::shared_ptr<InferencePerformanceTracker> get_perf_tracker() {
+  std::shared_ptr<InferencePerformanceTracker> get_perf_tracker() override {
     return perf_tracker;
   }
 

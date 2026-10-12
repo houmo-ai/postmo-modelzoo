@@ -21,8 +21,27 @@
  */
 #include "utils/perf_dumper/perf_dumper.h"
 
+#include <cerrno>
+#include <chrono>
 #include <cmath>
+#include <cstring>
+#include <ctime>
 #include <cstdlib>
+#include <functional>
+#include <iomanip>
+#include <mutex>
+#include <unordered_map>
+
+#ifdef _WIN32
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "spdlog/sinks/rotating_file_sink.h"
 #include "spdlog/spdlog.h"
@@ -45,15 +64,92 @@ int format_device_memory_avg_as_int(double value_mb) {
 }
 
 std::shared_ptr<spdlog::logger> get_perf_logger(const std::string &log_file) {
-  static auto logger =
-      spdlog::rotating_logger_mt("perf_logger", log_file, 1024 * 1024 * 5, 3);
+  static std::mutex logger_mutex;
+  static std::unordered_map<std::string, std::shared_ptr<spdlog::logger>>
+      loggers;
+  std::lock_guard<std::mutex> lock(logger_mutex);
+  auto it = loggers.find(log_file);
+  if (it != loggers.end()) {
+    return it->second;
+  }
+  auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+      log_file, 1024 * 1024 * 5, 3);
+  auto logger = std::make_shared<spdlog::logger>(
+      "perf_logger_" + std::to_string(std::hash<std::string>{}(log_file)),
+      file_sink);
+  logger->flush_on(spdlog::level::info);
+  loggers.emplace(log_file, logger);
   return logger;
+}
+
+std::string devices_log_tag(const std::vector<int> &devices) {
+  if (devices.empty()) {
+    return "0";
+  }
+  std::ostringstream oss;
+  for (size_t i = 0; i < devices.size(); ++i) {
+    if (i > 0) {
+      oss << "_";
+    }
+    oss << devices[i];
+  }
+  return oss.str();
+}
+
+std::string time_tag(const std::chrono::system_clock::time_point &time) {
+  const std::time_t now_time = std::chrono::system_clock::to_time_t(time);
+  std::tm local_tm{};
+#if defined(_WIN32)
+  localtime_s(&local_tm, &now_time);
+#else
+  localtime_r(&now_time, &local_tm);
+#endif
+  std::ostringstream oss;
+  oss << std::put_time(&local_tm, "%Y_%m_%d_%H_%M_%S");
+  return oss.str();
+}
+
+bool reserve_log_file(const std::string &path) {
+#ifdef _WIN32
+  const int fd = _open(path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY,
+                       _S_IREAD | _S_IWRITE);
+  if (fd >= 0) {
+    _close(fd);
+    return true;
+  }
+#else
+  const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+  if (fd >= 0) {
+    close(fd);
+    return true;
+  }
+#endif
+  if (errno == EEXIST) {
+    return false;
+  }
+  throw std::runtime_error("Failed to reserve performance log file " + path +
+                           ": " + std::strerror(errno));
 }
 }  // namespace
 
 PerfDumper::PerfDumper() : dump_file("") {}
 
 PerfDumper::~PerfDumper() = default;
+
+void PerfDumper::setLogDevices(const std::vector<int> &devices) {
+  fs::create_directories("logs");
+  const auto now = std::chrono::system_clock::now();
+  const std::string prefix =
+      "logs/perf_dumper_" + devices_log_tag(devices) + "_";
+  for (int offset = 0;; ++offset) {
+    const std::string candidate =
+        prefix + time_tag(now + std::chrono::seconds(offset)) + ".log";
+    if (reserve_log_file(candidate)) {
+      log_file = candidate;
+      return;
+    }
+  }
+}
 
 void PerfDumper::setYamlFile(const std::string &yaml_file, bool run_yaml_perf) {
   if (dump_file.empty()) {

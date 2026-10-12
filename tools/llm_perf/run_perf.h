@@ -280,18 +280,24 @@ int RunPerf(std::unordered_map<std::string, std::string> args) {
   int interval =
       args.count("interval") ? validate_setting(args, "interval") : 500;
   interval = std::min(std::max(interval, 300), 60000);
-  auto device_monitor = std::make_unique<DeviceMonitor>(interval);
-  device_monitor->start();
-#if defined(__linux__)
-  auto host_mem_monitor = std::make_unique<HostMonitor>(interval);
-  host_mem_monitor->start();
-#endif
   HostMemoryInfo host_mem_info, max_host_mem_info;
-  if (args.count("dump_file") == 1) {
-    perf_dumper.setYamlFile(args["dump_file"], run_perf_by_yaml);
-  }
+  std::unique_ptr<DeviceMonitor> device_monitor;
+#if defined(__linux__)
+  std::unique_ptr<HostMonitor> host_mem_monitor;
+#endif
   try {
     PerfSettings settings = ParsePerfRunSetting(args);
+    device_monitor =
+        std::make_unique<DeviceMonitor>(settings.devices, interval);
+    device_monitor->start();
+#if defined(__linux__)
+    host_mem_monitor = std::make_unique<HostMonitor>(interval);
+    host_mem_monitor->start();
+#endif
+    perf_dumper.setLogDevices(settings.devices);
+    if (args.count("dump_file") == 1) {
+      perf_dumper.setYamlFile(args["dump_file"], run_perf_by_yaml);
+    }
     settings.interval_ms = interval;
     const char* houmo_target_env = getenv("HOUMO_TARGET");
     std::string houmo_target =
@@ -478,9 +484,13 @@ int RunPerf(std::unordered_map<std::string, std::string> args) {
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "Error: " << e.what() << std::endl;
-    device_monitor->stop();
+    if (device_monitor) {
+      device_monitor->stop();
+    }
 #if defined(__linux__)
-    host_mem_monitor->stop();
+    if (host_mem_monitor) {
+      host_mem_monitor->stop();
+    }
 #endif
     return 1;
   }

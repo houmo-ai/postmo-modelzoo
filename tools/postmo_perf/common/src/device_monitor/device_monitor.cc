@@ -28,9 +28,13 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -39,7 +43,11 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -47,21 +55,87 @@
 namespace {
 constexpr size_t LOG_FILE_MAX_SIZE = 1024 * 1024 * 100;  // 100MB per log file
 constexpr size_t LOG_FILE_MAX_BACKUPS = 5;               // up to 5 backup files
-constexpr const char* LOG_DIR = "./device_logs/";  // log file storage directory
 
 // Global loggers map and mutex for thread safety
-std::unordered_map<int, std::shared_ptr<spdlog::logger>> g_device_loggers;
+std::unordered_map<std::string, std::shared_ptr<spdlog::logger>>
+    g_device_loggers;
 std::mutex g_logger_mutex;
 
-void create_log_dir() {
+std::string current_time_tag(
+    const std::chrono::system_clock::time_point& time) {
+  const std::time_t now_time = std::chrono::system_clock::to_time_t(time);
+  std::tm local_tm{};
+#if defined(_WIN32)
+  localtime_s(&local_tm, &now_time);
+#else
+  localtime_r(&now_time, &local_tm);
+#endif
+  std::ostringstream oss;
+  oss << std::put_time(&local_tm, "%Y_%m_%d_%H_%M_%S");
+  return oss.str();
+}
+
+bool reserve_log_file(const std::string& path) {
 #ifdef _WIN32
-  if (_access(LOG_DIR, 0) == -1) {
-    _mkdir(LOG_DIR);
+  const int fd = _open(path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY,
+                       _S_IREAD | _S_IWRITE);
+  if (fd >= 0) {
+    _close(fd);
+    return true;
+  }
+#else
+  const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+  if (fd >= 0) {
+    close(fd);
+    return true;
+  }
+#endif
+  if (errno == EEXIST) {
+    return false;
+  }
+  throw std::runtime_error("Failed to reserve device log file " + path +
+                           ": " + std::strerror(errno));
+}
+
+std::string reserve_time_tag(const std::string& log_dir,
+                             const std::vector<int>& device_ids) {
+  const auto now = std::chrono::system_clock::now();
+  for (int offset = 0;; ++offset) {
+    const std::string tag =
+        current_time_tag(now + std::chrono::seconds(offset));
+    std::vector<std::string> reserved_paths;
+    bool conflict = false;
+    for (int device_id : device_ids) {
+      const std::string path = log_dir + "device_" +
+                               std::to_string(device_id) + "_" + tag + ".log";
+      if (std::find(reserved_paths.begin(), reserved_paths.end(), path) !=
+          reserved_paths.end()) {
+        continue;
+      }
+      if (!reserve_log_file(path)) {
+        conflict = true;
+        break;
+      }
+      reserved_paths.push_back(path);
+    }
+    if (!conflict) {
+      return tag;
+    }
+    for (const std::string& path : reserved_paths) {
+      std::remove(path.c_str());
+    }
+  }
+}
+
+void create_log_dir(const std::string& log_dir) {
+#ifdef _WIN32
+  if (_access(log_dir.c_str(), 0) == -1) {
+    _mkdir(log_dir.c_str());
   }
 #else
   struct stat st = {0};
-  if (stat(LOG_DIR, &st) == -1) {
-    mkdir(LOG_DIR, 0755);
+  if (stat(log_dir.c_str(), &st) == -1) {
+    mkdir(log_dir.c_str(), 0755);
   }
 #endif
 }
@@ -71,19 +145,22 @@ void create_log_dir() {
  * @param dev_index Device index
  * @return Pointer to device logger, returns nullptr on failure
  */
-std::shared_ptr<spdlog::logger> init_device_logger(int dev_index) {
+std::shared_ptr<spdlog::logger> init_device_logger(
+    int dev_index, const std::string& log_dir, const std::string& time_tag) {
   std::lock_guard<std::mutex> lock(g_logger_mutex);
+  const std::string log_filename =
+      log_dir + "device_" + std::to_string(dev_index) + "_" + time_tag +
+      ".log";
 
   // Check if already initialized to avoid duplicate creation
-  auto it = g_device_loggers.find(dev_index);
+  auto it = g_device_loggers.find(log_filename);
   if (it != g_device_loggers.end()) {
     return it->second;
   }
 
   try {
-    // 1. Construct log filename (e.g., device_logs/device_0.log)
-    std::string log_filename =
-        std::string(LOG_DIR) + "device_" + std::to_string(dev_index) + ".log";
+    // 1. Ensure the shared log directory exists.
+    create_log_dir(log_dir);
 
     // 2. Create file sink (rotating by size, thread-safe)
     auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
@@ -97,7 +174,8 @@ std::shared_ptr<spdlog::logger> init_device_logger(int dev_index) {
     // 4. Create logger
     std::vector<spdlog::sink_ptr> sinks{file_sink};
     auto logger = std::make_shared<spdlog::logger>(
-        "device_" + std::to_string(dev_index), sinks.begin(), sinks.end());
+        "device_" + std::to_string(dev_index) + "_" + time_tag, sinks.begin(),
+        sinks.end());
 
     // 6. Configure log level and flush policy
     logger->set_level(spdlog::level::info);
@@ -108,7 +186,7 @@ std::shared_ptr<spdlog::logger> init_device_logger(int dev_index) {
     });
 
     // 7. Store in global map
-    g_device_loggers[dev_index] = logger;
+    g_device_loggers[log_filename] = logger;
 
     spdlog::info("DEVICE-{} Logger initialization complete, log file: {}",
                  dev_index, log_filename);
@@ -125,8 +203,9 @@ std::shared_ptr<spdlog::logger> init_device_logger(int dev_index) {
  * @param dev_index Device index
  * @return Logger pointer
  */
-inline std::shared_ptr<spdlog::logger> get_device_logger(int dev_index) {
-  auto logger = init_device_logger(dev_index);
+inline std::shared_ptr<spdlog::logger> get_device_logger(
+    int dev_index, const std::string& log_dir, const std::string& time_tag) {
+  auto logger = init_device_logger(dev_index, log_dir, time_tag);
   if (!logger) {
     // Fall back to default logger
     return spdlog::default_logger();
@@ -145,18 +224,19 @@ void cleanup_resources() {
 }
 
 // Device-specific log macros
-#define DEVICE_LOG_INFO(dev_index, ...)         \
-  do {                                          \
-    auto logger = get_device_logger(dev_index); \
-    if (logger) {                               \
-      logger->info(__VA_ARGS__);                \
-    }                                           \
+#define DEVICE_LOG_INFO(dev_index, log_dir, time_tag, ...)         \
+  do {                                                             \
+    auto logger = get_device_logger(dev_index, log_dir, time_tag); \
+    if (logger) {                                                  \
+      logger->info(__VA_ARGS__);                                   \
+    }                                                              \
   } while (0)
 }  // namespace
 
 DeviceMonitor::DeviceMonitor(const std::vector<int>& device_ids,
                              uint32_t interval_ms)
-    : interval_ms_(interval_ms), deviceIds(device_ids) {
+    : interval_ms_(interval_ms),
+      deviceIds(device_ids) {
   if (deviceIds.empty()) {
     throw std::invalid_argument(
         "DeviceMonitor requires at least one device id");
@@ -243,7 +323,7 @@ void DeviceMonitor::sampleDevice(int dev_id) {
                      device_stats.mem_info.mem_used);
 
   DEVICE_LOG_INFO(
-      device_stats.dev_id,
+      device_stats.dev_id, log_dir_, time_tag_,
       "Device_id: {:d}, Temperature: {:.2f}°C, BoardPower: "
       "{:.2f}W, IPU Freq: {:.2f}MHz, Mem Used: {:d}MB, Mem "
       "Avail: {:d}MB, max_power : {:.2f}W",
@@ -274,6 +354,9 @@ void DeviceMonitor::start() {
     }
   }
 
+  create_log_dir(log_dir_);
+  time_tag_ = reserve_time_tag(log_dir_, deviceIds);
+
   // Initialize statistics only for devices used by this perf run.
   for (int dev_id : deviceIds) {
     DeviceStats stats{};
@@ -283,7 +366,7 @@ void DeviceMonitor::start() {
   }
 
   g_thread_ = std::thread([this]() {
-    create_log_dir();
+    create_log_dir(log_dir_);
     if (!running_.load()) running_.store(true);
 
     auto next_time = std::chrono::steady_clock::now();

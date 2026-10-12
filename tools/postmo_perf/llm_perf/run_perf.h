@@ -262,6 +262,7 @@ int RunPerf(std::unordered_map<std::string, std::string> args) {
   interval = std::min(std::max(interval, 300), 60000);
   PerfSettings settings = ParsePerfRunSetting(args);
   settings.interval_ms = interval;
+  perf_dumper.setLogDevices(settings.devices);
   auto device_monitor =
       std::make_unique<DeviceMonitor>(settings.devices, interval);
   device_monitor->start();

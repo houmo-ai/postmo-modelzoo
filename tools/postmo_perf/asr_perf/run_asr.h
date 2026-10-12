@@ -323,6 +323,7 @@ static int RunAsr(std::unordered_map<std::string, std::string> args,
     settings.interval_ms =
         args.count("interval") ? validate_setting(args, "interval") : 500;
 
+    perf_dumper.setLogDevices(settings.devices);
     if (args.count("dump_file") == 1) {
       perf_dumper.setYamlFile(args["dump_file"], run_perf_by_yaml);
     }
@@ -441,6 +442,7 @@ static int RunAsrConfig(int argc, char* argv[], PerfDumper& perf_dumper) {
     settings.interval_ms =
         stream["interval"] ? stream["interval"].as<int>() : 500;
 
+    perf_dumper.setLogDevices(settings.devices);
     if (!config["dump_file"] && stream["dump_file"]) {
       std::string dump_file = stream["dump_file"].as<std::string>();
       perf_dumper.setYamlFile(dump_file, false);
