@@ -40,22 +40,25 @@ from hmatc.utils.utils import (
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 
-HOUMO_CORE_NUM = os.getenv("HOUMO_CORE_NUM", 2)
+HOUMO_CORE_NUM = int(os.getenv("HOUMO_CORE_NUM", "2"))
 GOLDEN_THRESH = 0.98
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
 DECODE_DIR_PATTERN = "*decode*"
 
 
-def sanitize_name(name: str):
+def sanitize_name(name: str) -> str:
     return name.replace(":", "_").replace("/", "_")
 
 
 def find_lora_dirs(model_dir: str) -> list[str]:
+    """Return validated LoRA adapter directories in deterministic build order."""
     lora_root = os.path.join(model_dir, "lora")
     if not os.path.isdir(lora_root):
         raise FileNotFoundError(f"LoRA directory not found: {lora_root}")
 
-    lora_dirs = sorted(path for path in glob.glob(os.path.join(lora_root, "*")) if os.path.isdir(path))
+    lora_dirs = sorted(
+        path for path in glob.glob(os.path.join(lora_root, "*")) if os.path.isdir(path)
+    )
     if not lora_dirs:
         raise FileNotFoundError(f"No LoRA adapter directory found under: {lora_root}")
 
@@ -63,10 +66,14 @@ def find_lora_dirs(model_dir: str) -> list[str]:
         adapter_name = os.path.basename(lora_dir)
         prefill_dir = os.path.join(lora_dir, "prefill")
         decode_dirs = sorted(
-            path for path in glob.glob(os.path.join(lora_dir, DECODE_DIR_PATTERN)) if os.path.isdir(path)
+            path
+            for path in glob.glob(os.path.join(lora_dir, DECODE_DIR_PATTERN))
+            if os.path.isdir(path)
         )
         if not os.path.isdir(prefill_dir):
-            raise FileNotFoundError(f"LoRA adapter {adapter_name} prefill directory not found: {prefill_dir}")
+            raise FileNotFoundError(
+                f"LoRA adapter {adapter_name} prefill directory not found: {prefill_dir}"
+            )
         if not decode_dirs:
             raise FileNotFoundError(
                 f'No LoRA adapter {adapter_name} subdirectory containing "decode" found under: {lora_dir}'
@@ -74,7 +81,7 @@ def find_lora_dirs(model_dir: str) -> list[str]:
     return lora_dirs
 
 
-def cosine_distance(data1, data2):
+def cosine_distance(data1: np.ndarray, data2: np.ndarray) -> float:
     if data1.shape != data2.shape:
         print(f"[error] shape not equal {data1.shape} vs {data2.shape}")
         return -1
@@ -148,18 +155,24 @@ def get_args() -> argparse.Namespace:
     # fmt: on
 
     args = parser.parse_args()
-    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
+    default_model_size, default_model_name, model_configs = get_model_configs(
+        args.config_path
+    )
     args.model_name = first_not_none(args.model_name, default_model_name)
     args.model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
     args.ncore = first_not_none(args.ncore, model_config.get("ncore", HOUMO_CORE_NUM))
     args.batch = first_not_none(args.batch, model_config.get("batch", 1))
     args.ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
-    args.prefill_length = first_not_none(args.prefill_length, model_config.get("prefill_length", 256))
+    args.prefill_length = first_not_none(
+        args.prefill_length, model_config.get("prefill_length", 256)
+    )
     if args.dflash:
         default_hmquant = os.path.join("output", HOUMO_TARGET, "hmquant")
         if args.context_length is None:
-            args.context_length = parse_context_length("256k" if args.ndevice > 1 else "128k")
+            args.context_length = parse_context_length(
+                "256k" if args.ndevice > 1 else "128k"
+            )
         if args.model_dir == default_hmquant:
             # Match ptq.py outputs: hmquant_dflash2_{8k,128k,256k}.
             if args.context_length == 262144:
@@ -168,16 +181,20 @@ def get_args() -> argparse.Namespace:
                 dflash_suffix = "_128k"
             else:
                 dflash_suffix = "_8k"
-            args.model_dir = os.path.join("output", HOUMO_TARGET, f"hmquant_dflash2{dflash_suffix}")
+            args.model_dir = os.path.join(
+                "output", HOUMO_TARGET, f"hmquant_dflash2{dflash_suffix}"
+            )
     if args.context_length is None:
-        args.context_length = parse_context_length(model_config.get("context_length", "256k"))
+        args.context_length = parse_context_length(
+            model_config.get("context_length", "256k")
+        )
     if args.context_length < 2048:
         _, vit_flash_attention = args.flash_attention
         args.flash_attention = (0, vit_flash_attention)
     return args
 
 
-def test(model_name, model_dir, output_dir, profile, batch=1):
+def test(model_name, model_dir, output_dir, profile, batch=1) -> None:
     import tcim_lite
 
     print(f"\n===> {model_name} test start...")
@@ -192,8 +209,8 @@ def test(model_name, model_dir, output_dir, profile, batch=1):
     # set input
     profile["set_input"] = 0
     input_num = module.get_num_inputs()
-    for id in range(input_num):
-        input_name = module.get_input_name(id)
+    for index in range(input_num):
+        input_name = module.get_input_name(index)
         input_info = module.get_input_info(input_name)
         print(
             f"input_info[{input_name}] shape = {input_info.shape}, dtype = {input_info.dtype}, format = {input_info.format.name}"
@@ -205,11 +222,15 @@ def test(model_name, model_dir, output_dir, profile, batch=1):
         input_data_path = os.path.abspath(input_files[0]) if input_files else ""
         input_data = np.load(input_data_path).astype(input_info.dtype)
         input_data = np.concatenate([input_data for i in range(batch)], axis=0)
-        print(f"golden input[{input_name}] shape = {input_data.shape}, dtype = {input_data.dtype}")
+        print(
+            f"golden input[{input_name}] shape = {input_data.shape}, dtype = {input_data.dtype}"
+        )
         start = time.time()
         module.set_input(input_name, input_data)
         profile["set_input"] += time.time() - start
-    print(f'{model_name} set {input_num} inputs completed in {profile["set_input"]*1000:.3f} ms.')
+    print(
+        f'{model_name} set {input_num} inputs completed in {profile["set_input"]*1000:.3f} ms.'
+    )
 
     # infer model
     start = time.time()
@@ -222,8 +243,8 @@ def test(model_name, model_dir, output_dir, profile, batch=1):
     profile["get_output"] = 0
     result_check = True
     output_num = module.get_num_outputs()
-    for id in range(output_num):
-        output_name = module.get_output_name(id)
+    for index in range(output_num):
+        output_name = module.get_output_name(index)
         output_info = module.get_output_info(output_name)
         print(
             f"output_info[{output_name}] shape = {output_info.shape}, dtype = {output_info.dtype}, format = {output_info.format.name}"
@@ -231,20 +252,30 @@ def test(model_name, model_dir, output_dir, profile, batch=1):
         start = time.time()
         output_data = module.get_output(output_name).numpy()
         profile["get_output"] += time.time() - start
-        print(f"output[{output_name}] shape = {output_data.shape}, dtype = {output_data.dtype}")
-        output_files = glob.glob(f"{model_dir}/**/hmquant_*{sanitize_name(output_name)}*.npy", recursive=True)
+        print(
+            f"output[{output_name}] shape = {output_data.shape}, dtype = {output_data.dtype}"
+        )
+        output_files = glob.glob(
+            f"{model_dir}/**/hmquant_*{sanitize_name(output_name)}*.npy", recursive=True
+        )
         output_data_path = os.path.abspath(output_files[0]) if output_files else ""
         if os.path.exists(output_data_path):
             golden_output = np.load(output_data_path)
-            golden_output = np.concatenate([golden_output for i in range(batch)], axis=0)
+            golden_output = np.concatenate(
+                [golden_output for i in range(batch)], axis=0
+            )
         else:
             result_check = False
-            print(f"[warning] compare canceled while golden data not found -> {output_data_path}")
+            print(
+                f"[warning] compare canceled while golden data not found -> {output_data_path}"
+            )
             continue
         if golden_output.shape == output_data.shape:
             cosine_dist = cosine_distance(golden_output, output_data)
             is_match = (golden_output == output_data).all()
-            print(f"[compare] golden output [{output_name}] match={is_match}, similarity={cosine_dist:.6f}")
+            print(
+                f"[compare] golden output [{output_name}] match={is_match}, similarity={cosine_dist:.6f}"
+            )
             if is_match:
                 continue
             if cosine_dist < GOLDEN_THRESH:
@@ -254,7 +285,9 @@ def test(model_name, model_dir, output_dir, profile, batch=1):
             print(
                 f"[compare] golden output [{output_name}] shape not match {golden_output.shape} vs {output_data.shape}"
             )
-    print(f'{model_name} get {output_num} ouputs completed in {profile["get_output"]*1000:.3f} ms.')
+    print(
+        f'{model_name} get {output_num} outputs completed in {profile["get_output"]*1000:.3f} ms.'
+    )
     if not result_check:
         print("[error] result check failed.")
         exit(-1)
@@ -266,11 +299,15 @@ def _first_existing_dir(model_dir: str, names: list[str]) -> str:
         path = os.path.join(model_dir, name)
         if os.path.isdir(path):
             return os.path.abspath(path)
-    raise FileNotFoundError(f"Directory not found under {model_dir}: {' or '.join(names)}")
+    raise FileNotFoundError(
+        f"Directory not found under {model_dir}: {' or '.join(names)}"
+    )
 
 
 @dataclass(frozen=True)
 class ModelDirs:
+    """Resolved source directories for the main and optional draft graphs."""
+
     prefill: str
     decode: str
     visual: list[str]
@@ -281,36 +318,52 @@ class ModelDirs:
     dflash_draft_decode: str | None = None
 
 
-def discover_model_dirs(model_dir: str, include_mtp: bool = False, include_dflash: bool = False) -> ModelDirs:
-    prefill_dir = _first_existing_dir(model_dir, ["prefill"])
-
+def discover_decode_dir(model_dir: str) -> str:
     decode_dirs = sorted(
         os.path.abspath(path)
         for path in glob.glob(os.path.join(model_dir, DECODE_DIR_PATTERN))
-        if os.path.isdir(path) and not any(key in os.path.basename(path) for key in ["mtp", "draft"])
+        if os.path.isdir(path)
+        and not any(key in os.path.basename(path) for key in ["mtp", "draft"])
     )
     if not decode_dirs:
-        raise FileNotFoundError(f'No non-MTP subdirectory containing "decode" found under: {model_dir}')
+        raise FileNotFoundError(
+            f'No non-MTP subdirectory containing "decode" found under: {model_dir}'
+        )
+    return decode_dirs[0]
+
+
+def discover_model_dirs(
+    model_dir: str, include_mtp: bool = False, include_dflash: bool = False
+) -> ModelDirs:
+    """Resolve the graph directories required by the selected build mode."""
+    prefill_dir = _first_existing_dir(model_dir, ["prefill"])
+    decode_dir = discover_decode_dir(model_dir)
 
     visual_dirs = discover_visual_dirs(model_dir)
 
     mtp_draft_prefill = None
     mtp_draft_decode = None
     if include_mtp:
-        mtp_draft_prefill = _first_existing_dir(model_dir, ["mtp_draft_prefill", "draft_prefill"])
-        mtp_draft_decode = _first_existing_dir(model_dir, ["mtp_draft_decode", "draft_decode"])
+        mtp_draft_prefill = _first_existing_dir(
+            model_dir, ["mtp_draft_prefill", "draft_prefill"]
+        )
+        mtp_draft_decode = _first_existing_dir(
+            model_dir, ["mtp_draft_decode", "draft_decode"]
+        )
 
     dflash_draft_context = None
     dflash_draft_context_decode = None
     dflash_draft_decode = None
     if include_dflash:
         dflash_draft_context = _first_existing_dir(model_dir, ["dflash_draft_context"])
-        dflash_draft_context_decode = _first_existing_dir(model_dir, ["dflash_draft_context_decode"])
+        dflash_draft_context_decode = _first_existing_dir(
+            model_dir, ["dflash_draft_context_decode"]
+        )
         dflash_draft_decode = _first_existing_dir(model_dir, ["dflash_draft_decode"])
 
     return ModelDirs(
         prefill=prefill_dir,
-        decode=decode_dirs[0],
+        decode=decode_dir,
         visual=visual_dirs,
         mtp_draft_prefill=mtp_draft_prefill,
         mtp_draft_decode=mtp_draft_decode,
@@ -321,23 +374,17 @@ def discover_model_dirs(model_dir: str, include_mtp: bool = False, include_dflas
 
 
 def discover_lora_model_dirs(model_dir: str) -> ModelDirs:
+    """Resolve the single LoRA adapter currently activated for compilation."""
     lora_dirs = find_lora_dirs(model_dir)
     if len(lora_dirs) > 1:
         raise RuntimeError(
             f"Expected one LoRA adapter directory under {os.path.join(model_dir, 'lora')}, found: {lora_dirs}"
         )
     lora_dir = lora_dirs[0]
-    decode_dirs = sorted(
-        os.path.abspath(path)
-        for path in glob.glob(os.path.join(lora_dir, DECODE_DIR_PATTERN))
-        if os.path.isdir(path) and not any(key in os.path.basename(path) for key in ["mtp", "draft"])
-    )
-    if not decode_dirs:
-        raise FileNotFoundError(f'No non-MTP subdirectory containing "decode" found under: {lora_dir}')
     visual_dirs = discover_visual_dirs(model_dir)
     return ModelDirs(
         prefill=os.path.abspath(os.path.join(lora_dir, "prefill")),
-        decode=decode_dirs[0],
+        decode=discover_decode_dir(lora_dir),
         visual=visual_dirs,
     )
 
@@ -346,11 +393,13 @@ def discover_visual_dirs(model_dir: str) -> list[str]:
     return sorted(
         os.path.abspath(path)
         for path in glob.glob(os.path.join(model_dir, "vis*"))
-        if os.path.isdir(path) and any(key in os.path.basename(path) for key in ["vision", "visual"])
+        if os.path.isdir(path)
+        and any(key in os.path.basename(path) for key in ["vision", "visual"])
     )
 
 
 def prepare_lora_build_dirs(model_dir: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """Temporarily isolate adapters so the compiler sees exactly one per round."""
     lora_dirs = find_lora_dirs(model_dir)
     if len(lora_dirs) <= 1:
         return lora_dirs, []
@@ -369,6 +418,7 @@ def prepare_lora_build_dirs(model_dir: str) -> tuple[list[str], list[tuple[str, 
 
 
 def restore_lora_build_dirs(backup_dirs: list[tuple[str, str]]) -> None:
+    """Restore all temporarily isolated adapters to the original LoRA tree."""
     for backup_dir, lora_dir in backup_dirs:
         if os.path.exists(lora_dir):
             shutil.move(lora_dir, backup_dir)
@@ -378,22 +428,34 @@ def restore_lora_build_dirs(backup_dirs: list[tuple[str, str]]) -> None:
             shutil.move(backup_dir, lora_dir)
 
 
-def rename_lora_input_dirs(output_dir: str, model_name: str, model_size: str, adapter_name: str) -> None:
+def rename_lora_input_dirs(
+    output_dir: str, model_name: str, model_size: str, adapter_name: str
+) -> None:
+    """Preserve the generated LoRA inputs under adapter-specific names."""
     adapter_suffix = sanitize_name(adapter_name)
     for stage in ["prefill", "decode"]:
-        source_dir = os.path.join(output_dir, f"{model_name}-{model_size}_{stage}_lora_input")
+        source_dir = os.path.join(
+            output_dir, f"{model_name}-{model_size}_{stage}_lora_input"
+        )
         if not os.path.exists(source_dir):
             continue
-        target_dir = os.path.join(output_dir, f"{model_name}-{model_size}_{adapter_suffix}_{stage}_lora_input")
+        target_dir = os.path.join(
+            output_dir, f"{model_name}-{model_size}_{adapter_suffix}_{stage}_lora_input"
+        )
         if os.path.exists(target_dir):
             shutil.rmtree(target_dir)
         shutil.move(source_dir, target_dir)
 
 
-def remove_lora_compile_results(output_dir: str, model_name: str, model_size: str) -> None:
+def remove_lora_compile_results(
+    output_dir: str, model_name: str, model_size: str
+) -> None:
+    """Remove same-name HMM results so a LoRA round cannot reuse another adapter."""
     if not os.path.isdir(output_dir):
         return
-    hmm_names = {f"{model_name}-{model_size}_{stage}" for stage in ["prefill", "decode"]}
+    hmm_names = {
+        f"{model_name}-{model_size}_{stage}" for stage in ["prefill", "decode"]
+    }
     for file_name in os.listdir(output_dir):
         result_path = os.path.join(output_dir, file_name)
         if os.path.isfile(result_path) and os.path.splitext(file_name)[0] in hmm_names:
@@ -401,81 +463,142 @@ def remove_lora_compile_results(output_dir: str, model_name: str, model_size: st
 
 
 def enable_lora_build_params(build_tasks: list[dict]) -> None:
+    """Request runtime-switchable LoRA inputs for the main prefill/decode graphs."""
     for build_kwargs in build_tasks:
         if build_kwargs["hmm_name"].endswith(("_prefill", "_decode")):
             build_kwargs["enable_bundle_lora_param"] = True
 
 
-def append_mtp_build_tasks(
-    build_tasks: list[dict],
+def create_mtp_build_tasks(
     model_dirs: ModelDirs,
     model_name: str,
     model_size: str,
     llm_flash_attention: int,
     ndevice: int,
     context_length: int,
-) -> None:
-    build_tasks.extend(
-        [
-            {
-                "is_prefill": True,
-                "hmonnx": find_hmonnx_file(model_dirs.mtp_draft_prefill),
-                "hmm_name": f"{model_name}-{model_size}_prefill_mtp",
-                "flash_attn": llm_flash_attention,
-                "context_length": context_length,
-                "ndevice": ndevice,
-            },
-            {
-                "hmonnx": find_hmonnx_file(model_dirs.mtp_draft_decode),
-                "hmm_name": f"{model_name}-{model_size}_decode_mtp",
-                "flash_attn": llm_flash_attention,
-                "context_length": context_length,
-                "ndevice": ndevice,
-            },
-        ]
-    )
+) -> list[dict]:
+    return [
+        {
+            "is_prefill": True,
+            "hmonnx": find_hmonnx_file(model_dirs.mtp_draft_prefill),
+            "hmm_name": f"{model_name}-{model_size}_prefill_mtp",
+            "flash_attn": llm_flash_attention,
+            "context_length": context_length,
+            "ndevice": ndevice,
+        },
+        {
+            "hmonnx": find_hmonnx_file(model_dirs.mtp_draft_decode),
+            "hmm_name": f"{model_name}-{model_size}_decode_mtp",
+            "flash_attn": llm_flash_attention,
+            "context_length": context_length,
+            "ndevice": ndevice,
+        },
+    ]
 
 
-def append_dflash_build_tasks(
-    build_tasks: list[dict],
+def create_dflash_build_tasks(
     model_dirs: ModelDirs,
     model_name: str,
     model_size: str,
     llm_flash_attention: int,
     ndevice: int,
     context_length: int,
+) -> list[dict]:
+    """Create the three DFlash2 draft build tasks (context/context_decode/decode)."""
+    return [
+        {
+            "is_prefill": True,
+            "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_context),
+            "hmm_name": f"{model_name}-{model_size}_dflash_draft_context",
+            "flash_attn": llm_flash_attention,
+            "context_length": context_length,
+            "ndevice": ndevice,
+        },
+        {
+            "is_prefill": True,
+            "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_context_decode),
+            "hmm_name": f"{model_name}-{model_size}_dflash_draft_context_decode",
+            "flash_attn": llm_flash_attention,
+            "context_length": context_length,
+            "ndevice": ndevice,
+        },
+        {
+            # Draft decode KV and attn_mask are a fixed window (2320), not
+            # the target context. Passing context_length makes the compiler
+            # reshape attn_mask to (1, 1, block, context_length).
+            "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_decode),
+            "hmm_name": f"{model_name}-{model_size}_dflash_draft_decode",
+            "llm_batch": 1,
+            "flash_attn": 0,
+            "ndevice": ndevice,
+        },
+    ]
+
+
+def create_main_build_tasks(
+    model_dirs: ModelDirs,
+    model_name: str,
+    model_size: str,
+    args: argparse.Namespace,
+    llm_flash_attention: int,
+) -> list[dict]:
+    return [
+        {
+            "is_prefill": True,
+            "hmonnx": find_hmonnx_file(model_dirs.prefill),
+            "hmm_name": f"{model_name}-{model_size}_prefill",
+            "flash_attn": llm_flash_attention,
+            "context_length": args.context_length,
+            "prefill_length": args.prefill_length,
+            "ndevice": args.ndevice,
+            "enable_common_subgraph": (
+                args.enable_common_subgraph if not args.mtp else False
+            ),
+            "enable_xh2_stable_output": args.enable_xh2_stable_output,
+            "llm_opt": True,
+        },
+        {
+            "hmonnx": find_hmonnx_file(model_dirs.decode),
+            "hmm_name": f"{model_name}-{model_size}_decode",
+            "llm_batch": args.batch if not args.mtp else 1,
+            "flash_attn": llm_flash_attention,
+            "context_length": args.context_length,
+            "ndevice": args.ndevice,
+            "enable_xh2_stable_output": args.enable_xh2_stable_output,
+            "llm_opt": True,
+        },
+    ]
+
+
+def create_visual_build_tasks(
+    model_dir: str,
+    model_name: str,
+    model_size: str,
+    vit_flash_attention: int,
+) -> list[dict]:
+    return [
+        {
+            "hmonnx": find_hmonnx_file(visual_dir),
+            "hmm_name": _get_visual_model_name(model_name, model_size, visual_dir),
+            "flash_attn": vit_flash_attention,
+            "enable_common_subgraph": True,
+        }
+        for visual_dir in discover_visual_dirs(model_dir)
+    ]
+
+
+def execute_build_tasks(
+    build_tasks: list[dict], output_dir: str, ncore: int, parallel_jobs: int
 ) -> None:
-    """Append the three DFlash2 draft build tasks (context/context_decode/decode)."""
-    build_tasks.extend(
-        [
-            {
-                "is_prefill": True,
-                "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_context),
-                "hmm_name": f"{model_name}-{model_size}_dflash_draft_context",
-                "flash_attn": llm_flash_attention,
-                "context_length": context_length,
-                "ndevice": ndevice,
-            },
-            {
-                "is_prefill": True,
-                "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_context_decode),
-                "hmm_name": f"{model_name}-{model_size}_dflash_draft_context_decode",
-                "flash_attn": llm_flash_attention,
-                "context_length": context_length,
-                "ndevice": ndevice,
-            },
-            {
-                # Draft decode KV and attn_mask are a fixed window (2320), not
-                # the target context. Passing context_length makes the compiler
-                # reshape attn_mask to (1, 1, block, context_length).
-                "hmonnx": find_hmonnx_file(model_dirs.dflash_draft_decode),
-                "hmm_name": f"{model_name}-{model_size}_dflash_draft_decode",
-                "llm_batch": 1,
-                "flash_attn": 0,
-                "ndevice": ndevice,
-            },
-        ]
-    )
+    """Compile build tasks sequentially in their declared order."""
+    for build_kwargs in build_tasks:
+        print(f'\n===> {build_kwargs["hmm_name"]} build start...')
+        Xh2Exec.build_from_hmonnx(
+            output=output_dir,
+            ncore=ncore,
+            parallel_jobs=parallel_jobs,
+            **build_kwargs,
+        )
 
 
 def build_lora_adapters(
@@ -487,6 +610,7 @@ def build_lora_adapters(
     model_size: str,
     run_build,
 ) -> ModelDirs:
+    """Compile every LoRA adapter while retaining only the final main HMM files."""
     if not lora_backup_dirs:
         remove_lora_compile_results(output_dir, model_name, model_size)
         model_dirs = run_build()
@@ -495,7 +619,9 @@ def build_lora_adapters(
         return model_dirs
 
     try:
-        return build_backed_up_lora_adapters(lora_build_dirs, model_dir, output_dir, model_name, model_size, run_build)
+        return build_backed_up_lora_adapters(
+            lora_build_dirs, model_dir, output_dir, model_name, model_size, run_build
+        )
     finally:
         restore_lora_build_dirs(lora_backup_dirs)
 
@@ -508,6 +634,7 @@ def build_backed_up_lora_adapters(
     model_size: str,
     run_build,
 ) -> ModelDirs:
+    """Activate, compile, and deactivate each isolated adapter in turn."""
     model_dirs = None
     for lora_build_dir in lora_build_dirs:
         adapter_name = os.path.basename(lora_build_dir)
@@ -665,9 +792,8 @@ def build_fused(
     return built
 
 
-if __name__ == "__main__":
-    args = get_args()
-    print(args)
+def run_build_stage(args: argparse.Namespace) -> ModelDirs | None:
+    """Build the selected main, visual, draft, and auxiliary model graphs."""
     model_dir = args.model_dir
     model_name = args.model_name
     model_size = args.model_size
@@ -676,94 +802,73 @@ if __name__ == "__main__":
     ndevice = args.ndevice
     j = args.j
     llm_flash_attention, vit_flash_attention = args.flash_attention
-    profile = {}
-
     model_dirs = None
+    assert (
+        get_platform() == "x86_64"
+    ), "Only supported for compilation on the x86_64 platform."
 
-    if args.stage == "build" or args.stage == "all":
-        assert get_platform() == "x86_64", f"Only supported for compilation on the x86_64 platform."
-
-        def build_visual() -> None:
-            for visual_dir in discover_visual_dirs(model_dir):
-                build_kwargs = {
-                    "hmonnx": find_hmonnx_file(visual_dir),
-                    "hmm_name": _get_visual_model_name(model_name, model_size, visual_dir),
-                    "flash_attn": vit_flash_attention,
-                    "enable_common_subgraph": True,
-                }
-                print(f'\n===> {build_kwargs["hmm_name"]} build start...')
-                Xh2Exec.build_from_hmonnx(output=output_dir, ncore=ncore, parallel_jobs=j, **build_kwargs)
-
-        def run_build() -> ModelDirs:
-            current_model_dirs = (
-                discover_lora_model_dirs(model_dir)
-                if args.lora
-                else discover_model_dirs(model_dir, include_mtp=args.mtp, include_dflash=args.dflash)
+    def run_build() -> ModelDirs:
+        # LoRA calls this function once per activated adapter. Standard builds
+        # call it once with the model-level prefill and decode directories.
+        current_model_dirs = (
+            discover_lora_model_dirs(model_dir)
+            if args.lora
+            # MTP drafts are compiled once after the main/LoRA graphs.
+            else discover_model_dirs(
+                model_dir, include_mtp=False, include_dflash=args.dflash
             )
-            build_tasks = []
-
+        )
+        build_tasks = create_main_build_tasks(
+            current_model_dirs,
+            model_name,
+            model_size,
+            args,
+            llm_flash_attention,
+        )
+        if args.lora:
+            enable_lora_build_params(build_tasks)
+        if args.dflash and not args.lora:
             build_tasks.extend(
-                [
-                    {
-                        "is_prefill": True,
-                        "hmonnx": find_hmonnx_file(current_model_dirs.prefill),
-                        "hmm_name": f"{model_name}-{model_size}_prefill",
-                        "flash_attn": llm_flash_attention,
-                        "context_length": args.context_length,
-                        "prefill_length": args.prefill_length,
-                        "ndevice": ndevice,
-                        "enable_common_subgraph": (args.enable_common_subgraph if not args.mtp else False),
-                        "enable_xh2_stable_output": args.enable_xh2_stable_output,
-                        "llm_opt": True,
-                    },
-                    {
-                        "hmonnx": find_hmonnx_file(current_model_dirs.decode),
-                        "hmm_name": f"{model_name}-{model_size}_decode",
-                        "llm_batch": args.batch if not args.mtp else 1,
-                        "flash_attn": llm_flash_attention,
-                        "context_length": args.context_length,
-                        "ndevice": ndevice,
-                        "enable_xh2_stable_output": args.enable_xh2_stable_output,
-                        "llm_opt": True,
-                    },
-                ]
+                create_dflash_build_tasks(
+                    current_model_dirs,
+                    model_name,
+                    model_size,
+                    llm_flash_attention,
+                    ndevice,
+                    args.context_length,
+                )
             )
+        execute_build_tasks(build_tasks, output_dir, ncore, j)
+        return current_model_dirs
 
-            if args.lora:
-                enable_lora_build_params(build_tasks)
+    if not args.argmax_only:
+        # Visual graphs are adapter-independent and therefore compile only once.
+        visual_tasks = create_visual_build_tasks(
+            model_dir, model_name, model_size, vit_flash_attention
+        )
+        execute_build_tasks(visual_tasks, output_dir, ncore, j)
 
-            if args.mtp and not args.lora:
-                append_mtp_build_tasks(
-                    build_tasks,
-                    current_model_dirs,
-                    model_name,
-                    model_size,
-                    llm_flash_attention,
-                    ndevice,
-                    args.context_length,
-                )
+        if args.lora:
+            # The LoRA helper owns adapter isolation, per-adapter compilation,
+            # input archival, and restoration of the original directory tree.
+            lora_build_dirs, lora_backup_dirs = prepare_lora_build_dirs(model_dir)
+            model_dirs = build_lora_adapters(
+                lora_build_dirs,
+                lora_backup_dirs,
+                model_dir,
+                output_dir,
+                model_name,
+                model_size,
+                run_build,
+            )
+        else:
+            model_dirs = run_build()
 
-            if args.dflash and not args.lora:
-                append_dflash_build_tasks(
-                    build_tasks,
-                    current_model_dirs,
-                    model_name,
-                    model_size,
-                    llm_flash_attention,
-                    ndevice,
-                    args.context_length,
-                )
-
-            for build_kwargs in build_tasks:
-                print(f'\n===> {build_kwargs["hmm_name"]} build start...')
-                Xh2Exec.build_from_hmonnx(output=output_dir, ncore=ncore, parallel_jobs=j, **build_kwargs)
-            return current_model_dirs
-
-        def run_mtp_build() -> None:
+        if args.mtp:
+            # MTP draft graphs are also adapter-independent and compile after
+            # the main graphs, even when the main graphs use LoRA.
             draft_model_dirs = discover_model_dirs(model_dir, include_mtp=True)
-            draft_tasks = []
-            append_mtp_build_tasks(
-                draft_tasks,
+            draft_tasks = create_mtp_build_tasks(
                 draft_model_dirs,
                 model_name,
                 model_size,
@@ -771,71 +876,75 @@ if __name__ == "__main__":
                 ndevice,
                 args.context_length,
             )
-            for build_kwargs in draft_tasks:
-                print(f'\n===> {build_kwargs["hmm_name"]} build start...')
-                Xh2Exec.build_from_hmonnx(output=output_dir, ncore=ncore, parallel_jobs=j, **build_kwargs)
+            execute_build_tasks(draft_tasks, output_dir, ncore, j)
 
-        if not args.argmax_only:
-            build_visual()
-
-            if args.lora:
-                lora_build_dirs, lora_backup_dirs = prepare_lora_build_dirs(model_dir)
-                model_dirs = build_lora_adapters(
-                    lora_build_dirs,
-                    lora_backup_dirs,
-                    model_dir,
-                    output_dir,
-                    model_name,
-                    model_size,
-                    run_build,
-                )
-            else:
-                model_dirs = run_build()
-
-            if args.mtp:
-                run_mtp_build()
-
-        if args.argmax:
-            build_argmax(
-                output_dir=output_dir,
-                model_name=model_name,
-                model_size=model_size,
-                ncore=ncore,
-                j=j,
-                vocab_size=args.argmax_vocab_size,
-                block_size=args.argmax_block_size,
-                seq_lens=args.argmax_seq_lens or ([1, 5] if args.mtp else [1]),
-            )
-
-        if args.fused_onnx:
-            build_fused(
-                fused_onnx=args.fused_onnx,
-                output_dir=output_dir,
-                model_name=model_name,
-                model_size=model_size,
-                ncore=ncore,
-                j=j,
-                context_length=args.context_length,
-                flash_attention=llm_flash_attention,
-                llm_opt=args.fused_llm_opt,
-                ndevice=ndevice,
-            )
-
-    if args.stage == "test" or args.stage == "all":
-        if model_dirs is None:
-            model_dirs = (
-                discover_lora_model_dirs(model_dir)
-                if args.lora
-                else discover_model_dirs(model_dir, include_mtp=args.mtp, include_dflash=args.dflash)
-            )
-        test_tasks = [
-            (f"{model_name}-{model_size}_prefill", model_dirs.prefill),
-            (f"{model_name}-{model_size}_decode", model_dirs.decode),
-        ]
-        test_tasks.extend(
-            (_get_visual_model_name(model_name, model_size, visual_dir), visual_dir) for visual_dir in model_dirs.visual
+    if args.argmax:
+        build_argmax(
+            output_dir=output_dir,
+            model_name=model_name,
+            model_size=model_size,
+            ncore=ncore,
+            j=j,
+            vocab_size=args.argmax_vocab_size,
+            block_size=args.argmax_block_size,
+            seq_lens=args.argmax_seq_lens or ([1, 5] if args.mtp else [1]),
         )
-        for test_model_name, test_model_dir in test_tasks:
-            test(test_model_name, test_model_dir, output_dir, profile)
+
+    if args.fused_onnx:
+        build_fused(
+            fused_onnx=args.fused_onnx,
+            output_dir=output_dir,
+            model_name=model_name,
+            model_size=model_size,
+            ncore=ncore,
+            j=j,
+            context_length=args.context_length,
+            flash_attention=llm_flash_attention,
+            llm_opt=args.fused_llm_opt,
+            ndevice=ndevice,
+        )
+
+    return model_dirs
+
+
+def run_test_stage(args: argparse.Namespace, model_dirs: ModelDirs | None) -> None:
+    """Run golden-data validation for the main and visual compiled models."""
+    if model_dirs is None:
+        model_dirs = (
+            discover_lora_model_dirs(args.model_dir)
+            if args.lora
+            else discover_model_dirs(
+                args.model_dir, include_mtp=args.mtp, include_dflash=args.dflash
+            )
+        )
+    test_tasks = [
+        (f"{args.model_name}-{args.model_size}_prefill", model_dirs.prefill),
+        (f"{args.model_name}-{args.model_size}_decode", model_dirs.decode),
+    ]
+    test_tasks.extend(
+        (
+            _get_visual_model_name(args.model_name, args.model_size, visual_dir),
+            visual_dir,
+        )
+        for visual_dir in model_dirs.visual
+    )
+    profile = {}
+    for test_model_name, test_model_dir in test_tasks:
+        test(test_model_name, test_model_dir, args.output_dir, profile)
+
+
+def main() -> None:
+    """Parse command-line options and dispatch the requested build/test stages."""
+    args = get_args()
+    print(args)
+    model_dirs = None
+    if args.stage in {"build", "all"}:
+        model_dirs = run_build_stage(args)
+    if args.stage in {"test", "all"}:
+        run_test_stage(args, model_dirs)
 
     print("\n=== Build flow finished. ===")
+
+
+if __name__ == "__main__":
+    main()

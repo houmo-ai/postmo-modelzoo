@@ -66,6 +66,14 @@ def generate_hmm_archive_name(spec: HMMNameSpec, *, strict: bool = True) -> str:
     if missing:
         raise ValueError("missing HMM naming fields: " + ", ".join(missing))
 
+    has_prefill_len = spec.prefill_len not in (None, "")
+    has_context_len = spec.context_len not in (None, "")
+    if has_prefill_len and not has_context_len:
+        raise ValueError(
+            "prefill_len cannot be specified without context_len; "
+            "provide context_len or omit prefill_len"
+        )
+
     for label, value in required.items():
         _validate_component(label, str(value))
     suffix = str(spec.hmm_suffix).strip(" _")
@@ -77,9 +85,9 @@ def generate_hmm_archive_name(spec: HMMNameSpec, *, strict: bool = True) -> str:
     if quant_type:
         _validate_component("quant_type", quant_type)
         parts.append(quant_type)
-    if spec.prefill_len not in (None, ""):
+    if has_prefill_len:
         parts.append(format_length(spec.prefill_len))
-    if spec.context_len not in (None, ""):
+    if has_context_len:
         parts.append(format_length(spec.context_len))
     if spec.batch is not None and spec.batch > 0:
         parts.append(f"b{_positive_int('batch', spec.batch)}")

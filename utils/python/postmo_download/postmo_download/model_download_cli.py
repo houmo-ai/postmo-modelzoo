@@ -340,15 +340,18 @@ def _run_publish(args: argparse.Namespace) -> None:
 
 
 def _service(args: argparse.Namespace) -> ModelDownloadService:
-    registry_url = (
+    explicit_registry_url = (
         args.registry_url
         or os.getenv("POSTMO_MODEL_REPOSITORY_URL", "")
         or os.getenv("POSTMO_MODEL_REGISTRY_URL", "")
-        or os.getenv("HOUMO_MODELZOO_URL", "")
     )
-    if not registry_url and args.source == "jfrog":
-        registry_url = JFROG_REPO
-    elif not registry_url and args.source == "oss":
+    registry_url = explicit_registry_url
+    if not explicit_registry_url and args.source == "jfrog":
+        configured_jfrog = os.getenv("HOUMO_MODELZOO_URL", "").strip()
+        registry_url = (
+            configured_jfrog if "artifactory" in configured_jfrog else JFROG_REPO
+        )
+    elif not explicit_registry_url and args.source == "oss":
         registry_url = OSS_REPO
     token = args.registry_token or os.getenv("POSTMO_REGISTRY_TOKEN", "")
     client = ArtifactRegistryClient(

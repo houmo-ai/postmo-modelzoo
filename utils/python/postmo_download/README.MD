@@ -158,8 +158,12 @@ postmo-download query \
 
 ```text
 --modelzoo-url > POSTMO_MODEL_REPOSITORY_URL >
-POSTMO_MODEL_REGISTRY_URL > HOUMO_MODELZOO_URL > 内置地址/自动探测
+POSTMO_MODEL_REGISTRY_URL > 按 --source 选择或自动探测
 ```
+
+`HOUMO_MODELZOO_URL` 不是显式仓库覆盖项，只作为 JFrog 候选地址：`--source
+jfrog` 使用该地址，`--source auto` 探测该地址并在不可达时回退 OSS，`--source
+oss` 则忽略该变量并直接使用 OSS。
 
 ## 4. 下载：`pull`
 
@@ -486,7 +490,7 @@ postmo-download publish --hmm-dir ./output/xh2 --overwrite
 | --- | --- | --- |
 | `HOUMO_TARGET` | 默认目标平台，例如 `xh2` | 通过 `--target` 指定，部分场景可从目录推断 |
 | `HOUMO_VERSION` | 默认 HMM 版本，例如 `1.6.0` | 查询自动选择最新版本，发布可通过 `--version` 指定 |
-| `HOUMO_MODELZOO_URL` | 内网模型仓库地址 | 使用内置 JFrog 地址并自动回退 OSS |
+| `HOUMO_MODELZOO_URL` | 自动探测或 `--source jfrog` 使用的内网 JFrog 候选地址 | 使用内置 JFrog 地址；自动模式不可达时回退 OSS |
 
 ### 8.3 高级可选环境变量
 
