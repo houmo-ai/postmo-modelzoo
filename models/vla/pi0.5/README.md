@@ -98,12 +98,10 @@ python get_model.py --download_dir /path/to/cache
 也遵循这一规则；`--skip_download` 则会完全跳过下载和完整性检查。
 
 只运行基础推理 demo 时，`test.sh` 默认按 `model_specs.yml` 的 `hmm_path` 从 JFrog
-下载并解压已发布 HMM。也可手动准备到指定目录：
+下载并解压已发布 HMM。也可手动准备到本地默认目录 `output/xh2`：
 
 ```bash
-python get_model.py \
-    --type hmm \
-    --extract_dir cached_results/hmm_xh2_pi05_libero
+python get_model.py --type hmm
 ```
 
 基础推理不需要 LIBERO assets。准备仿真环境时显式增加
@@ -112,14 +110,16 @@ python get_model.py \
 ```bash
 python get_model.py \
     --type hmm \
-    --with-libero-assets \
-    --extract_dir cached_results/hmm_xh2_pi05_libero
+    --with-libero-assets
 ```
+
+需要使用其他本地目录时，可通过 `--extract_dir /path/to/runtime` 指定，并将同一目录传给
+demo 的 `--model`。
 
 带仿真资源的目标目录结构如下：
 
 ```text
-cached_results/hmm_xh2_pi05_libero/
+output/xh2/
 ├── pi0.5-libero_*.hmm
 ├── hmquant/
 └── libero_assets/
@@ -290,6 +290,61 @@ warm-start 时，应保持 suite、task、episode index、seed、`action-steps` 
 设备和 6 个已编译 HMM。
 如机器提供可用的 EGL，可通过 `--mujoco-gl egl` 显式启用硬件离屏渲染。
 视频记录主相机逐步画面，并在左上角标注 simulation step 和成功状态。
+
+## LIBERO 全集对比评测
+
+`eval_libero.py` 对相同的 suite、task、初始状态和 seed 分别运行 full-flow 与
+warm-start，默认交替两种模式的先后顺序，减少设备温度和执行顺序带来的偏差。评测不
+编码视频，避免视频处理污染性能数据。终端进度条显示当前 case、完成比例、累计耗时和
+预计剩余时间；断点续跑时完成比例从已有记录继续。
+
+先用一个 task、一个 episode 做 smoke test：
+
+```bash
+python eval_libero.py \
+    --model output/xh2 \
+    --device 0 \
+    --suites libero_object \
+    --task-ids 0 \
+    --episodes-per-task 1 \
+    --action-steps 10 \
+    --output-dir output/eval_smoke
+```
+
+覆盖五个已注册 suite 的全部 task、每个 task 的 50 个初始状态：
+
+```bash
+python eval_libero.py \
+    --model output/xh2 \
+    --device 0 \
+    --suites all \
+    --episodes-per-task 50 \
+    --action-steps 10 \
+    --warm-start-alpha 0.5 \
+    --warm-start-refine-steps 1 \
+    --output-dir output/eval_all
+```
+
+这是 130 个 task、6500 个配对 case，共 13000 次 episode，耗时很长。每完成一种模式
+就会向 `results.jsonl` 落盘；中断后使用完全相同的参数并追加 `--resume` 继续。若要
+主动替换已有结果，显式使用 `--overwrite`。LIBERO 每个 task 提供 50 个标准初始状态，
+因此 `--episode-start + --episodes-per-task` 不能超过 50。每个 case 的 seed 由固定 suite
+序号、task ID 和实际 episode index 决定，调整 suite 选择或切分 episode 窗口不会改变
+同一 case 的 seed。
+
+输出目录包含：
+
+- `config.json`：模型、suite、episode、warm-start 和仿真配置；
+- `results.jsonl`：逐 suite/task/episode/mode 原始数据和逐 policy call 性能；
+- `summary.json`：总体、分 suite、配对差值和逐 HMM 组件汇总；
+- `episodes.csv`：逐模式 episode 数据；
+- `paired.csv`：相同 case 的 full/warm 横向对比；
+- `report.md`：可直接阅读的 Markdown 报告。
+
+性能统计同时包含 policy 端到端、rollout 端到端、host 预处理/后处理、HMM input、
+`run + sync`、output、IO 合计和逐组件耗时。步数同时区分 LIBERO 实际消费的
+simulation steps、policy calls 和模型累计 denoise steps。成功步数还会单独统计，并
+报告 warm-start 相对 full-flow 的成功率差、步数差和 policy 端到端加速比。
 
 ## 一键流程
 
