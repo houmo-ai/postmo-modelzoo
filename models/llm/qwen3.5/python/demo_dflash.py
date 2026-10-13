@@ -64,6 +64,7 @@ class HmQwen35Dflash:
         model_name: str | None = None,
         model_size: str | None = None,
         ndevice: int = 1,
+        device_id: int = 0,
         perf: bool = False,
         vision_paths: dict[int, str] | None = None,
     ):
@@ -78,6 +79,7 @@ class HmQwen35Dflash:
             embedding_path,
             tokenizer_path,
             ndevice=ndevice,
+            device_id=device_id,
             perf=perf,
             vision_paths=vision_paths,
         )
@@ -317,6 +319,35 @@ def get_args() -> argparse.ArgumentParser:
         help="maximum generated tokens including the prefill token",
     )
     parser.add_argument(
+        "--enable-thinking",
+        dest="enable_thinking",
+        type=_parse_bool,
+        default=False,
+        nargs="?",
+        const=True,
+        help="enable thinking mode",
+    )
+    parser.add_argument(
+        "--reasoning-effort",
+        dest="reasoning_effort",
+        choices=("xhigh", "medium", "low"),
+        default=None,
+        help="thinking effort; used only when --enable-thinking is set",
+    )
+    parser.add_argument("--temperature", dest="temperature", type=float, default=1.0)
+    parser.add_argument(
+        "--draft-sample-method",
+        dest="draft_sample_method",
+        choices=["greedy", "probabilistic"],
+        default="greedy",
+        help="DFlash2 draft selector: 'greedy' (argmax, deterministic) or "
+        "'probabilistic' (sampled, paired with standard rejection sampling)",
+    )
+    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None)
+    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=None)
+    parser.add_argument("--seed", dest="seed", type=int, default=None)
+    parser.add_argument("--num-draft-tokens", dest="num_draft_tokens", type=int, default=7)
+    parser.add_argument(
         "--context_length",
         dest="context_length",
         type=str,
@@ -548,9 +579,31 @@ def main():
         model_name=args.model_name,
         model_size=args.model_size,
         ndevice=args.ndevice,
+        device_id=getattr(args, "device_id", 0),
         perf=args.perf,
         vision_paths=args.vision_paths,
     )
+    from postmo_engine.sampling import SamplingContext, SamplingParams
+
+    probabilistic = args.draft_sample_method == "probabilistic"
+    if probabilistic and (args.top_k is not None or args.top_p is not None):
+        raise ValueError(
+            "probabilistic DFlash2 rejection sampling cannot apply top-k/top-p; "
+            "omit --topk/--topp or use --draft-sample-method greedy"
+        )
+    model.engine.sampling = SamplingContext.create(
+        SamplingParams(
+            temperature=args.temperature,
+            top_k=None if probabilistic else (20 if args.top_k is None else args.top_k),
+            top_p=1.0 if probabilistic else (0.95 if args.top_p is None else args.top_p),
+            seed=args.seed,
+            do_argmax=not probabilistic,
+        )
+    )
+    model.engine.enable_thinking = args.enable_thinking
+    model.engine.reasoning_effort = args.reasoning_effort
+    model.engine.module.num_draft_tokens = args.num_draft_tokens
+    model.engine.draft_sample_method = args.draft_sample_method
 
     if args.it:
         _run_interactive(model, args)

@@ -76,6 +76,15 @@ class HmQwen35DflashGenerationState:
     proposed_tokens: int = 0
     accepted_tokens: int = 0
     accepted_draft_tokens: int = 0
+    tail_rounds: int = 0
+    tail_proposed_tokens: int = 0
+    tail_accepted_draft_tokens: int = 0
+    mid_rounds: int = 0
+    mid_proposed_tokens: int = 0
+    mid_accepted_draft_tokens: int = 0
+    over_rounds: int = 0
+    over_proposed_tokens: int = 0
+    over_accepted_draft_tokens: int = 0
 
 
 @dataclass
@@ -146,14 +155,26 @@ class HmQwen35DflashProcess(PostMoProcessor):
         values = eos if isinstance(eos, (list, tuple, set)) else (eos,)
         self.stop_token_ids = {int(token) for token in values if token is not None}
 
-    def preprocess(self, prompt: str, system_prompt: str | None) -> np.ndarray:
+    def preprocess(
+        self,
+        prompt: str,
+        system_prompt: str | None,
+        *,
+        enable_thinking: bool = False,
+        reasoning_effort: str | None = None,
+    ) -> np.ndarray:
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
-        text = self.tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
-        )
+        template_kwargs = {
+            "tokenize": False,
+            "add_generation_prompt": True,
+            "enable_thinking": enable_thinking,
+        }
+        if reasoning_effort:
+            template_kwargs["reasoning_effort"] = reasoning_effort
+        text = self.tokenizer.apply_chat_template(messages, **template_kwargs)
         values = self.tokenizer(text, return_tensors="np", add_special_tokens=False)
         ids = np.asarray(values["input_ids"], dtype=np.int64).reshape(-1)
         if ids.size == 0:
@@ -161,7 +182,13 @@ class HmQwen35DflashProcess(PostMoProcessor):
         return np.ascontiguousarray(ids)
 
     def preprocess_multimodal(
-        self, prompt: str, images, *, system_prompt: str | None = None,
+        self,
+        prompt: str,
+        images,
+        *,
+        system_prompt: str | None = None,
+        enable_thinking: bool = False,
+        reasoning_effort: str | None = None,
     ) -> "HmQwen35DflashMultimodalPrepared":
         """Tokenize text + images and return the raw vision payload for later
         embedding merge. Reuses HmQwen35Process so image preprocessing stays
@@ -181,7 +208,12 @@ class HmQwen35DflashProcess(PostMoProcessor):
                 patch_size=self.patch_size,
             )
         prepared = self._q35_process.preprocess(
-            prompt, system_prompt=system_prompt or "", images=images, image_after=False
+            prompt,
+            system_prompt=system_prompt or "",
+            images=images,
+            image_after=False,
+            enable_thinking=enable_thinking,
+            reasoning_effort=reasoning_effort,
         )
         return HmQwen35DflashMultimodalPrepared(
             input_ids=np.asarray(prepared.input_ids, dtype=np.int64).reshape(-1),
@@ -243,7 +275,13 @@ class HmQwen35DflashProcess(PostMoProcessor):
             ids += [self.noise_token_id] * (self.block_size - len(ids))
         return self.embed(np.asarray(ids[: self.block_size], dtype=np.int64))
 
-    def sample_prefill_token(self, logits, prefill_length: int, input_length: int) -> int:
+    def sample_prefill_token(
+        self,
+        logits,
+        prefill_length: int,
+        input_length: int,
+        sampling=None,
+    ) -> int:
         values = np.asarray(logits)
         rows = values.reshape(-1, values.shape[-1]).astype(np.float32, copy=False)
         # The last prefill chunk may be shorter than the graph length; the real
@@ -251,14 +289,38 @@ class HmQwen35DflashProcess(PostMoProcessor):
         row_index = (int(input_length) - 1) % int(prefill_length)
         if row_index >= rows.shape[0]:
             row_index = rows.shape[0] - 1
-        return int(np.argmax(rows[row_index]))
+        row = rows[row_index]
+        if sampling is None or sampling.params.do_argmax:
+            return int(np.argmax(row))
+        from postmo_engine.sampling.greedy import TokenSampler
 
-    def select_draft(self, result: HmQwen35DflashDraftResult, num_draft_tokens: int) -> tuple[int, ...]:
-        """Greedily select the draft token sequence from the raw draft outputs."""
-        candidates = np.asarray(result.candidate_ids).reshape(-1)
-        first = np.asarray(result.first_scores).reshape(-1).astype(
-            np.float32, copy=False
-        )
+        return int(TokenSampler().sample(row, sampling).token_id)
+
+    def select_draft(
+        self,
+        result: HmQwen35DflashDraftResult,
+        num_draft_tokens: int,
+        *,
+        rng: np.random.Generator | None = None,
+        draft_sample_method: str = "greedy",
+        temperature: float = 1.0,
+        vocab_size: int,
+    ) -> tuple[tuple[int, ...], tuple[np.ndarray, ...] | None]:
+        """Select a draft path and its per-step proposal distributions.
+
+        Two modes mirror the reference DFlash2 selector:
+
+        * ``greedy`` (default): follow ``argmax(first_scores)`` and then the
+          ``argmax`` of the corresponding transition row at each step. This is
+          deterministic and matches the reference's 60%+ acceptance.
+        * ``probabilistic``: sample each step from the temperature-scaled
+          softmax of the selector scores over the candidates, and materialize
+          the sparse full-vocab proposal used by standard rejection sampling.
+          The temperature is the request's sampling temperature (no extra
+          sharpening), matching the reference runtime.
+        """
+        raw_candidates = np.asarray(result.candidate_ids).reshape(-1)
+        first = np.asarray(result.first_scores).reshape(-1).astype(np.float32, copy=False)
         transitions = np.asarray(result.transition_scores).reshape(-1).astype(
             np.float32, copy=False
         )
@@ -267,8 +329,39 @@ class HmQwen35DflashProcess(PostMoProcessor):
             raise ValueError("DFlash2 selector_first_scores is empty")
         num_transitions = int(transitions.size // (num_candidates * num_candidates))
 
+        if draft_sample_method == "probabilistic":
+            return self._sample_draft(
+                raw_candidates,
+                first,
+                transitions,
+                num_candidates,
+                num_transitions,
+                num_draft_tokens,
+                rng=rng,
+                temperature=temperature,
+                vocab_size=vocab_size,
+            )
+        return self._greedy_draft(
+            raw_candidates,
+            first,
+            transitions,
+            num_candidates,
+            num_transitions,
+            num_draft_tokens,
+        ), None
+
+    @staticmethod
+    def _greedy_draft(
+        raw_candidates: np.ndarray,
+        first: np.ndarray,
+        transitions: np.ndarray,
+        num_candidates: int,
+        num_transitions: int,
+        num_draft_tokens: int,
+    ) -> tuple[int, ...]:
+        """Deterministic argmax walk, matching the reference greedy selector."""
         selected = int(np.argmax(first))
-        tokens = [int(candidates[selected]) if selected < candidates.size else 0]
+        tokens = [int(raw_candidates[selected]) if selected < raw_candidates.size else 0]
         for step in range(num_transitions):
             if len(tokens) >= num_draft_tokens:
                 break
@@ -276,10 +369,114 @@ class HmQwen35DflashProcess(PostMoProcessor):
             row = transitions[base : base + num_candidates]
             selected = int(np.argmax(row))
             idx = (step + 1) * num_candidates + selected
-            tokens.append(int(candidates[idx]) if idx < candidates.size else 0)
+            tokens.append(int(raw_candidates[idx]) if idx < raw_candidates.size else 0)
         while len(tokens) < num_draft_tokens:
             tokens.append(0)
         return tuple(tokens[:num_draft_tokens])
+
+    def _sample_draft(
+        self,
+        raw_candidates: np.ndarray,
+        first: np.ndarray,
+        transitions: np.ndarray,
+        num_candidates: int,
+        num_transitions: int,
+        num_draft_tokens: int,
+        rng: np.random.Generator | None,
+        temperature: float,
+        vocab_size: int,
+    ) -> tuple[tuple[int, ...], tuple[np.ndarray, ...]]:
+        """Probabilistic selector walk with sparse full-vocab proposals."""
+        generator = rng if rng is not None else np.random.default_rng()
+        # candidate_ids rows: first row is step 0, following rows are steps 1..K
+        candidates = raw_candidates.reshape(-1, num_candidates)
+
+        first_distribution = self._candidate_distribution(first, temperature)
+        selected = int(generator.choice(num_candidates, p=first_distribution))
+        tokens = [int(candidates[0, selected])]
+        distributions = [
+            self._vocab_proposal(candidates[0], first_distribution, vocab_size)
+        ]
+        for step in range(num_transitions):
+            if len(tokens) >= num_draft_tokens:
+                break
+            base = step * num_candidates * num_candidates + selected * num_candidates
+            row = transitions[base : base + num_candidates]
+            distribution = self._candidate_distribution(row, temperature)
+            selected = int(generator.choice(num_candidates, p=distribution))
+            step_candidates = candidates[min(step + 1, candidates.shape[0] - 1)]
+            distributions.append(
+                self._vocab_proposal(step_candidates, distribution, vocab_size)
+            )
+            tokens.append(int(step_candidates[selected]))
+        return tuple(tokens[:num_draft_tokens]), tuple(distributions[:num_draft_tokens])
+
+    @staticmethod
+    def _candidate_distribution(scores: np.ndarray, temperature: float = 1.0) -> np.ndarray:
+        """Softmax of the selector logits over the candidate set.
+
+        ``temperature`` is the request's sampling temperature. Values below the
+        identity default sharpen the draft but are only used by the
+        probabilistic path; greedy selection never uses probabilities.
+        """
+        values = np.array(scores, dtype=np.float32, copy=True).reshape(-1)
+        finite = values[np.isfinite(values)]
+        if finite.size == 0:
+            return np.full(values.shape, 1.0 / values.size, dtype=np.float32)
+        shift = float(finite.max())
+        temp = float(temperature)
+        if temp <= 0.0:
+            temp = 1.0
+        probs = np.exp((values - shift) / temp)
+        probs[~np.isfinite(values)] = 0.0
+        total = float(probs.sum())
+        if total <= 0.0:
+            probs[:] = 1.0 / probs.size
+        else:
+            probs /= total
+        return probs
+
+    @staticmethod
+    def _vocab_proposal(
+        candidate_ids: np.ndarray,
+        distribution: np.ndarray,
+        vocab_size: int,
+    ) -> np.ndarray:
+        width = int(vocab_size)
+        if width <= 0:
+            raise ValueError("vocabulary size must be positive")
+        proposal = np.zeros(width, dtype=np.float32)
+        for token, prob in zip(candidate_ids, distribution):
+            token_id = int(token)
+            if 0 <= token_id < proposal.size:
+                proposal[token_id] += float(prob)
+        total = float(proposal.sum())
+        if total > 0.0:
+            proposal /= total
+        return proposal
+
+    @staticmethod
+    def _target_distribution(logits: np.ndarray, temperature: float = 1.0) -> np.ndarray:
+        """Full-softmax target over the whole vocabulary.
+
+        Rejection sampling compares the target's token probability with the
+        draft proposal; truncating the target to a top-k set would zero out the
+        draft token and force a rejection, so we keep the un-truncated softmax.
+        """
+        values = np.array(logits, dtype=np.float32, copy=True).reshape(-1)
+        values = values / temperature
+        finite = values[np.isfinite(values)]
+        if finite.size == 0:
+            return np.zeros(values.shape, dtype=np.float32)
+        values -= float(finite.max())
+        probs = np.exp(values)
+        probs[~np.isfinite(values)] = 0.0
+        total = float(probs.sum())
+        if total <= 0.0:
+            probs[:] = 1.0 / probs.size
+        else:
+            probs /= total
+        return probs
 
     def verify_speculative(
         self,
@@ -287,18 +484,51 @@ class HmQwen35DflashProcess(PostMoProcessor):
         draft: tuple[int, ...],
         *,
         verify_length: int,
+        proposal: tuple[np.ndarray, ...] | None = None,
+        rng: np.random.Generator | None = None,
+        temperature: float = 1.0,
     ) -> tuple[int, int]:
-        """Compute the accepted draft count and the next token from the raw
-        verify logits. ``verify_length`` is the block_size of the verify graph."""
+        """Accept draft tokens with standard rejection sampling.
+
+        The target distribution at position ``index`` is the full softmax of the
+        verify logits at that row; ``proposal[index]`` is the draft's proposal.
+        We accept the draft token with probability ``min(1, q_target / p_draft)``
+        and otherwise sample a token from the residual. Without a ``proposal`` we
+        fall back to deterministic argmax matching.
+        """
         values = np.asarray(result.logits)
         rows = values.reshape(verify_length, -1).astype(np.float32, copy=False)
+        if not proposal:
+            accepted = 0
+            for index, token in enumerate(draft):
+                if int(np.argmax(rows[index])) != token:
+                    break
+                accepted += 1
+            return accepted, int(np.argmax(rows[accepted]))
+
+        generator = rng if rng is not None else np.random.default_rng()
         accepted = 0
         for index, token in enumerate(draft):
-            if int(np.argmax(rows[index])) != token:
-                break
+            target = self._target_distribution(rows[index], temperature=temperature)
+            proposed = proposal[index]
+            if proposed.shape != target.shape:
+                raise ValueError("draft proposal and target distribution shapes differ")
+            # Standard rejection sampling against the full target distribution:
+            # accept the draft token with min(1, q(t) / p(t)) and otherwise
+            # sample from the residual (target minus proposal).
+            proposed_prob = float(proposed[token]) if token < proposed.size else 0.0
+            target_prob = float(target[token]) if token < target.size else 0.0
+            if proposed_prob <= 0.0 or generator.random() > min(1.0, target_prob / proposed_prob):
+                residual = np.maximum(target - proposed, 0.0)
+                total = float(residual.sum())
+                if total <= 0.0:
+                    residual = target
+                    total = float(residual.sum())
+                residual /= total
+                return accepted, int(generator.choice(residual.size, p=residual))
             accepted += 1
-        next_token = int(np.argmax(rows[accepted]))
-        return accepted, next_token
+        bonus = self._target_distribution(rows[accepted], temperature=temperature)
+        return accepted, int(generator.choice(bonus.size, p=bonus))
 
     def decode_text(self, state: HmQwen35DflashGenerationState, *, final: bool = False) -> str:
         text = self.tokenizer.decode(state.generated_ids, skip_special_tokens=True)
@@ -342,11 +572,14 @@ class HmQwen35DflashModule(PostMoModule):
         num_position_embeddings: int = 2304,
         visual_rope_cache_length: int = 3072,
         patch_size: int = 16,
+        device_id: int = 0,
     ) -> None:
         self.backend = backend
         self.perf = perf if perf is not None else backend.perf
         if ndevice not in (1, 2, 4):
             raise ValueError("DFlash2 only supports ndevice=1, 2, or 4")
+        if isinstance(device_id, bool) or not isinstance(device_id, int) or device_id < 0:
+            raise ValueError("device_id must be a non-negative integer")
         self.num_draft_tokens = int(num_draft_tokens)
         self.verify_length = int(verify_length)
         if self.num_draft_tokens < 1 or self.num_draft_tokens > self.verify_length:
@@ -365,7 +598,7 @@ class HmQwen35DflashModule(PostMoModule):
         self.patch_size = int(patch_size)
         self.ndevice = int(ndevice)
         if self.ndevice == 1:
-            device_ids = (0,)
+            device_ids = (int(device_id),)
         else:
             from hmatc.python.get_hm_devices import get_hm_devices
 
@@ -624,7 +857,9 @@ class HmQwen35DflashModule(PostMoModule):
 
         self._rebind_local_states()
 
-        # Draft private KV cache shared by all three draft graphs.
+        # Context graphs share the capacity past-KV. The draft graph keeps a
+        # private scratch and receives only the newest sliding window.
+        self._draft_kv_window_pairs: list[tuple[Any, Any]] = []
         for key_name, value_name in zip(self.draft_key_inputs, self.draft_value_inputs):
             key_out = key_name.replace("past_key_cache_", "present_key_cache_")
             value_out = value_name.replace("past_value_cache_", "present_value_cache_")
@@ -695,24 +930,45 @@ class HmQwen35DflashModule(PostMoModule):
         )
         if self._draft_cache_alias[cache_name]:
             self.backend.bind_device_output(self.draft_context_model, out_name, next_buffer)
-        for model_obj, names in (
-            (self.draft_context_decode_model, other_input_sets[0]),
-            (self.draft_decode_model, other_input_sets[1]),
+        decode_context_names = other_input_sets[0]
+        if cache_name in decode_context_names:
+            self.backend.bind_device_input(self.draft_context_decode_model, cache_name, current)
+        if (
+            self._draft_cache_alias[cache_name]
+            and out_name in self.backend.output_names(self.draft_context_decode_model)
         ):
-            if self.ndevice == 1 and cache_name in names:
-                self.backend.bind_device_input(model_obj, cache_name, current)
-            if (
-                self.ndevice == 1
-                and self._draft_cache_alias[cache_name]
-                and out_name in self.backend.output_names(model_obj)
+            self._bind_output_if_compatible(self.draft_context_decode_model, out_name, next_buffer)
+        draft_names = other_input_sets[1]
+        if self.draft_candidate_ids is not None and cache_name in draft_names:
+            if not self._draft_kv_window_pairs or len(self._draft_kv_window_pairs) < (
+                len(self.draft_key_inputs) + len(self.draft_value_inputs)
             ):
-                self._bind_output_if_compatible(model_obj, out_name, next_buffer)
+                scratch = self.backend.get_device_input(self.draft_decode_model, cache_name)
+                if not any(pair[1] is scratch for pair in self._draft_kv_window_pairs):
+                    self._draft_kv_window_pairs.append((current, scratch))
+            return
+        if cache_name in draft_names:
+            self.backend.bind_device_input(self.draft_decode_model, cache_name, current)
+        if (
+            self._draft_cache_alias[cache_name]
+            and out_name in self.backend.output_names(self.draft_decode_model)
+        ):
+            self._bind_output_if_compatible(self.draft_decode_model, out_name, next_buffer)
 
     def _copy_tensor_via_host(self, source, destination) -> None:
         host = np.ascontiguousarray(self.backend.tensor_to_host(source))
         raw = self.backend._unwrap_tensor(destination)
         copied = raw.to_host(True)
         copied.numpy()[...] = host.reshape(copied.numpy().shape)
+        copied.copy_to(raw)
+
+    def _copy_window_via_host(self, source, destination, source_seq: int, length: int) -> None:
+        host = np.ascontiguousarray(self.backend.tensor_to_host(source))
+        raw = self.backend._unwrap_tensor(destination)
+        copied = raw.to_host(True)
+        view = copied.numpy()
+        window = host.reshape(view.shape)[:, :, source_seq : source_seq + length, :]
+        view[:, :, :length, :] = window
         copied.copy_to(raw)
 
     def _bind_output_if_compatible(self, model, out_name: str, tensor) -> bool:
@@ -743,7 +999,7 @@ class HmQwen35DflashModule(PostMoModule):
                 self._draft_cache_active[name] = 1 - self._draft_cache_active[name]
         self._rebind_all_draft_caches()
         self._publish_unshared_draft_outputs()
-        if self.ndevice == 1:
+        if self.draft_candidate_ids is not None:
             return
         for name, buffers in self._draft_cache_buffers.items():
             current = buffers[self._draft_cache_active[name]]
@@ -758,7 +1014,17 @@ class HmQwen35DflashModule(PostMoModule):
                 self._copy_tensor_via_host(current, destination)
 
     def _publish_unshared_draft_outputs(self) -> None:
-        """Copy a present cache whose shape cannot alias the shared buffer."""
+        """Copy a present cache whose shape cannot alias the shared buffer.
+
+        dflash2 the sliding kernel already stores the cumulative cache into the
+        capacity past-KV input in-place; present_* is only the active window packed
+        at offset 0, so copying it back would clobber that in-place store and
+        misalign draft vs target. Skip the writeback for dflash2 on every device
+        count. Legacy multi-chip KV tensors are CompND shards that still need the
+        present writeback / host-copy sync.
+        """
+        if self.draft_candidate_ids is not None:
+            return
         for past_name, buffers in self._draft_cache_buffers.items():
             present_name = past_name.replace("past_", "present_")
             destination = buffers[0] if not self._draft_cache_alias[past_name] else buffers[self._draft_cache_active[past_name]]
@@ -804,6 +1070,8 @@ class HmQwen35DflashModule(PostMoModule):
         for buffers in self._draft_cache_buffers.values():
             for cache in buffers:
                 self.backend.zero_tensor(cache)
+        for _, scratch in self._draft_kv_window_pairs:
+            self.backend.zero_tensor(scratch)
         for name in self._local_state_active:
             self._local_state_active[name] = 0
         for name in self._draft_cache_active:
@@ -901,10 +1169,45 @@ class HmQwen35DflashModule(PostMoModule):
         self._commit_draft_caches()
 
     # ------------------------------------------------------------------- draft
+    def _prepare_draft_kv_window(self, valid_kv_len: int) -> int:
+        history_len = min(valid_kv_len, self.sliding_window)
+        if history_len <= 0:
+            return 0
+        for source, scratch in self._draft_kv_window_pairs:
+            source_info = self.backend.tensor_info(source)
+            scratch_info = self.backend.tensor_info(scratch)
+            stored_len = min(valid_kv_len, int(source_info.shape[2]))
+            if stored_len < history_len:
+                raise ValueError(
+                    f"context KV holds {stored_len} tokens, need {history_len}"
+                )
+            if int(scratch_info.shape[2]) < history_len + self.block_size:
+                raise ValueError(
+                    f"draft scratch seq {scratch_info.shape[2]} cannot hold "
+                    f"window {history_len} plus block {self.block_size}"
+                )
+            if self.ndevice == 1:
+                shape = list(source_info.shape)
+                shape[2] = history_len
+                self.backend.copy_tensor_roi(
+                    source,
+                    scratch,
+                    source_start=(0, 0, stored_len - history_len, 0),
+                    destination_start=(0, 0, 0, 0),
+                    shape=shape,
+                )
+            else:
+                # CompND shards reject a device ROI copy across different offsets.
+                self._copy_window_via_host(source, scratch, stored_len - history_len, history_len)
+        return history_len
+
     def draft_decode(self, anchor: int, past_seq_len: int, noise_embedding: np.ndarray) -> HmQwen35DflashDraftResult:
         """Run the draft graph and return the raw candidate/score outputs. Token
         selection from these outputs is done by the Process (select_draft)."""
         self._require_valid_session()
+        history_len = past_seq_len
+        if self.draft_candidate_ids is not None:
+            history_len = self._prepare_draft_kv_window(past_seq_len)
         values = {
             self.draft_anchor: np.array([anchor], dtype=np.int32),
             self.draft_past: np.array([past_seq_len], dtype=np.int32),
@@ -912,11 +1215,11 @@ class HmQwen35DflashModule(PostMoModule):
             self.draft_noise: np.ascontiguousarray(noise_embedding, dtype=np.float16),
         }
         if self.draft_attn_mask in self.draft_decode_inputs:
-            values[self.draft_attn_mask] = self._draft_attn_mask(past_seq_len)
+            values[self.draft_attn_mask] = self._draft_attn_mask(history_len)
         if self.draft_cache_position is not None:
-            # KVcache writes at cache_position % cache_len. Leaving it unset
-            # hangs the device on an out-of-range dynamic index.
-            values[self.draft_cache_position] = np.array([past_seq_len], dtype=np.int32)
+            # past_seq_length is the absolute RoPE position. cache_position is the
+            # physical cursor after the newest window is packed at offset 0.
+            values[self.draft_cache_position] = np.array([history_len], dtype=np.int32)
         self.backend.set_host_inputs(self.draft_decode_model, values)
         with self.perf.scope("llm_dflash.draft"):
             self.backend.run(self.draft_decode_model)
@@ -927,20 +1230,17 @@ class HmQwen35DflashModule(PostMoModule):
             np.asarray(candidate_ids), np.asarray(first_scores), np.asarray(transition_scores)
         )
 
-    def _draft_attn_mask(self, past_seq_len: int) -> np.ndarray:
-        # Draft KV is a linear window of length cache_len (sliding_window +
-        # block), indexed by the absolute sequence position. The mask must
-        # match that graph input, e.g. (1, 8, 2320), not the target context.
-        window = self.sliding_window
+    def _draft_attn_mask(self, history_len: int) -> np.ndarray:
+        """草稿注意力掩码，形状 ``(1, block_size, cache_len)``，float16。
+
+        可见性填 0，其余填 -65504。scratch 里最新窗口从 offset 0 打包，
+        只打开 ``history + block`` 这段前缀。
+        """
         cache_len = self.draft_cache_length
         fill = np.float16(-65504.0)
         mask = np.full((self.block_size, cache_len), fill, dtype=np.float16)
-        valid_length = min(cache_len, past_seq_len + self.block_size)
-        for q in range(self.block_size):
-            query_pos = past_seq_len + self.rope_delta + q
-            for k in range(valid_length):
-                if query_pos - k < window and k - query_pos < window:
-                    mask[q, k] = np.float16(0.0)
+        visible = min(cache_len, history_len + self.block_size)
+        mask[:, :visible] = np.float16(0.0)
         return mask[None, ...]
 
     # ------------------------------------------------------------------- verify
@@ -1035,6 +1335,7 @@ class HmQwen35DflashEngine(PostMoEngine):
         vision_min_pixels: int = 65536,
         vision_max_pixels: int = 1536 * 32 * 32,
         patch_size: int = 16,
+        device_id: int = 0,
     ) -> None:
         if ndevice not in (1, 2, 4):
             raise ValueError("HmQwen35DflashEngine only supports ndevice=1, 2, or 4")
@@ -1049,6 +1350,7 @@ class HmQwen35DflashEngine(PostMoEngine):
             draft_context_decode_path,
             draft_decode_path,
             ndevice=ndevice,
+            device_id=device_id,
             num_draft_tokens=num_draft_tokens,
             verify_length=verify_length,
             noise_token_id=noise_token_id,
@@ -1069,8 +1371,130 @@ class HmQwen35DflashEngine(PostMoEngine):
             patch_size=patch_size,
         )
 
+    @staticmethod
+    def _require_untruncated_sampling(sampling) -> None:
+        """Rejection sampling needs the full target distribution.
+
+        top-k / top-p would zero the draft token and force a rejection, so the
+        probabilistic path refuses them instead of ignoring the CLI values.
+        """
+        if sampling is None:
+            return
+        params = sampling.params
+        if params.top_k is not None or params.top_p < 1.0:
+            raise ValueError(
+                "probabilistic DFlash2 rejection sampling cannot apply top-k/top-p; "
+                "omit --topk/--topp or use --draft-sample-method greedy"
+            )
+
     def clear_session(self) -> None:
         self.module.clear_session()
+
+    def _prepare_prompt(self, prompt: str, system_prompt: str | None, images: Any):
+        thinking = bool(getattr(self, "enable_thinking", False))
+        effort = getattr(self, "reasoning_effort", None)
+        if images:
+            num_images = len(images) if not isinstance(images, (str, bytes, os.PathLike)) else 1
+            self.perf.set_metrics("llm_dflash", num_images=num_images)
+            prepared = self.process.preprocess_multimodal(
+                prompt,
+                images,
+                system_prompt=system_prompt,
+                enable_thinking=thinking,
+                reasoning_effort=effort,
+            )
+            vision_embeddings = self.module.run_vision(
+                prepared.pixel_values, prepared.image_grid_thw
+            )
+            embeddings = self.process.build_multimodal_prefill(prepared, vision_embeddings)
+            self.module.rope_delta = self.process.vision_positions(prepared)
+            return prepared.input_ids, embeddings
+        token_ids = self.process.preprocess(
+            prompt,
+            system_prompt,
+            enable_thinking=thinking,
+            reasoning_effort=effort,
+        )
+        return token_ids, self.process.build_prefill_inputs(token_ids)
+
+    def _sample_prefill(self, logits, input_length: int, sampling, draft_sample_method: str) -> int:
+        if draft_sample_method != "probabilistic":
+            return self.process.sample_prefill_token(
+                logits, self.module.prefill_length, input_length
+            )
+        self._require_untruncated_sampling(sampling)
+        return self.process.sample_prefill_token(
+            logits, self.module.prefill_length, input_length, sampling
+        )
+
+    def _speculate(self, current: int, past_seq_len: int, sampling, draft_sample_method: str, state):
+        draft_result = self.module.draft_decode(
+            current, past_seq_len, self.process.build_noise_embedding(current)
+        )
+        if sampling is None or draft_sample_method == "greedy":
+            rng = None
+            temperature = 1.0
+        else:
+            rng = sampling.rng
+            temperature = float(sampling.params.temperature)
+        draft, proposal = self.process.select_draft(
+            draft_result,
+            self.module.num_draft_tokens,
+            rng=rng,
+            draft_sample_method=draft_sample_method,
+            temperature=temperature,
+            vocab_size=int(self.process.embedding_weight.shape[0]),
+        )
+        verify, target_hidden = self.module.verify(
+            current, draft, past_seq_len,
+            self.process.build_verify_block(current, draft),
+        )
+        accepted, next_token = self.process.verify_speculative(
+            verify,
+            draft,
+            verify_length=self.module.block_size,
+            proposal=proposal,
+            rng=rng,
+            temperature=temperature,
+        )
+        accepted_tokens = list(draft[:accepted])
+        accepted_eos = next(
+            (
+                index
+                for index, token in enumerate(accepted_tokens)
+                if token in self.process.stop_token_ids
+            ),
+            None,
+        )
+        emit_bonus = accepted_eos is None
+        if not emit_bonus:
+            accepted_tokens = accepted_tokens[:accepted_eos + 1]
+        emitted = len(accepted_tokens) + int(emit_bonus)
+        self.module.rollback_linear_cache(emitted)
+        self.module.commit_draft_context(target_hidden, past_seq_len, emitted)
+        self.module.advance(emitted)
+        self._record_round(state, draft, accepted_tokens, emitted, past_seq_len)
+        return accepted_tokens, next_token, emit_bonus
+
+    @staticmethod
+    def _record_round(state, draft, accepted_tokens, emitted: int, past_seq_len: int) -> None:
+        state.dflash_rounds += 1
+        state.proposed_tokens += len(draft)
+        state.accepted_tokens += emitted
+        state.accepted_draft_tokens += len(accepted_tokens)
+        if past_seq_len < 2000:
+            return
+        state.tail_rounds += 1
+        state.tail_proposed_tokens += len(draft)
+        state.tail_accepted_draft_tokens += len(accepted_tokens)
+        if past_seq_len < 2320:
+            state.mid_rounds += 1
+            state.mid_proposed_tokens += len(draft)
+            state.mid_accepted_draft_tokens += len(accepted_tokens)
+            return
+        state.over_rounds += 1
+        state.over_proposed_tokens += len(draft)
+        state.over_accepted_draft_tokens += len(accepted_tokens)
 
     def generate(
         self,
@@ -1088,29 +1512,17 @@ class HmQwen35DflashEngine(PostMoEngine):
         ttft_open = True
         self._completed = False
         try:
-            if images:
-                num_images = (
-                    len(images) if not isinstance(images, (str, bytes, os.PathLike)) else 1
-                )
-                self.perf.set_metrics("llm_dflash", num_images=num_images)
-                prepared = self.process.preprocess_multimodal(
-                    prompt, images, system_prompt=system_prompt
-                )
-                vision_embeddings = self.module.run_vision(
-                    prepared.pixel_values, prepared.image_grid_thw
-                )
-                embeddings = self.process.build_multimodal_prefill(prepared, vision_embeddings)
-                token_ids = prepared.input_ids
-                self.module.rope_delta = self.process.vision_positions(prepared)
-            else:
-                token_ids = self.process.preprocess(prompt, system_prompt)
-                embeddings = self.process.build_prefill_inputs(token_ids)
+            token_ids, embeddings = self._prepare_prompt(prompt, system_prompt, images)
             prefill = self.module.prefill(
                 PrefillInputs(embeddings=embeddings, input_length=int(token_ids.size)),
                 feed_draft_context=True,
             )
-            current = self.process.sample_prefill_token(
-                prefill.logits, self.module.prefill_length, int(token_ids.size)
+            sampling = getattr(self, "sampling", None)
+            draft_sample_method = str(
+                getattr(self, "draft_sample_method", "greedy") or "greedy"
+            )
+            current = self._sample_prefill(
+                prefill.logits, int(token_ids.size), sampling, draft_sample_method
             )
             self.perf.end(ttft_span)
             ttft_open = False
@@ -1146,43 +1558,9 @@ class HmQwen35DflashEngine(PostMoEngine):
                 if min(remaining_context, remaining_tokens) < self.module.block_size:
                     break
 
-                draft_result = self.module.draft_decode(
-                    current, past_seq_len, self.process.build_noise_embedding(current)
+                accepted_tokens, next_token, emit_bonus = self._speculate(
+                    current, past_seq_len, sampling, draft_sample_method, state
                 )
-                draft = self.process.select_draft(draft_result, self.module.num_draft_tokens)
-
-                verify, target_hidden = self.module.verify(
-                    current, draft, past_seq_len,
-                    self.process.build_verify_block(current, draft),
-                )
-                accepted, next_token = self.process.verify_speculative(
-                    verify, draft, verify_length=self.module.block_size
-                )
-
-                accepted_tokens = list(draft[:accepted])
-                accepted_eos = next(
-                    (
-                        index
-                        for index, token in enumerate(accepted_tokens)
-                        if token in self.process.stop_token_ids
-                    ),
-                    None,
-                )
-                if accepted_eos is not None:
-                    accepted_tokens = accepted_tokens[:accepted_eos + 1]
-                    emit_bonus = False
-                else:
-                    emit_bonus = True
-                emitted = len(accepted_tokens) + int(emit_bonus)
-
-                self.module.rollback_linear_cache(emitted)
-                self.module.commit_draft_context(target_hidden, past_seq_len, emitted)
-                self.module.advance(emitted)
-
-                state.dflash_rounds += 1
-                state.proposed_tokens += len(draft)
-                state.accepted_tokens += emitted
-                state.accepted_draft_tokens += len(accepted_tokens)
 
                 for draft_token in accepted_tokens:
                     state.generated_ids.append(draft_token)
@@ -1274,6 +1652,30 @@ class HmQwen35DflashEngine(PostMoEngine):
             "emitted_per_round": (
                 state.accepted_tokens / state.dflash_rounds
                 if state.dflash_rounds > 0
+                else 0.0
+            ),
+            "tail_rounds": state.tail_rounds,
+            "tail_proposed_tokens": state.tail_proposed_tokens,
+            "tail_accepted_draft_tokens": state.tail_accepted_draft_tokens,
+            "tail_acceptance_rate": (
+                100.0 * state.tail_accepted_draft_tokens / state.tail_proposed_tokens
+                if state.tail_proposed_tokens > 0
+                else 0.0
+            ),
+            "mid_rounds": state.mid_rounds,
+            "mid_proposed_tokens": state.mid_proposed_tokens,
+            "mid_accepted_draft_tokens": state.mid_accepted_draft_tokens,
+            "mid_acceptance_rate": (
+                100.0 * state.mid_accepted_draft_tokens / state.mid_proposed_tokens
+                if state.mid_proposed_tokens > 0
+                else 0.0
+            ),
+            "over_rounds": state.over_rounds,
+            "over_proposed_tokens": state.over_proposed_tokens,
+            "over_accepted_draft_tokens": state.over_accepted_draft_tokens,
+            "over_acceptance_rate": (
+                100.0 * state.over_accepted_draft_tokens / state.over_proposed_tokens
+                if state.over_proposed_tokens > 0
                 else 0.0
             ),
         }

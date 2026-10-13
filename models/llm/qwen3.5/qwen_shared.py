@@ -230,6 +230,7 @@ class HmQwen35Process(PostMoProcessor):
         images: Any | None = None,
         user_content: Any | None = None,
         enable_thinking: bool = False,
+        reasoning_effort: str | None = None,
         image_after: bool = False,
     ) -> HmQwen35PreparedRequest:
         if not isinstance(prompt, str) or not prompt:
@@ -263,9 +264,14 @@ class HmQwen35Process(PostMoProcessor):
                     max_pixels=self.vision_max_pixels,
                     patch_size=self.patch_size,
                 )
-            text = self._vision_processor.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
-            )
+            template_kwargs = {
+                "tokenize": False,
+                "add_generation_prompt": True,
+                "enable_thinking": enable_thinking,
+            }
+            if reasoning_effort:
+                template_kwargs["reasoning_effort"] = reasoning_effort
+            text = self._vision_processor.apply_chat_template(messages, **template_kwargs)
             image_inputs, video_inputs = process_vision_info(messages)
             model_inputs = self._vision_processor(
                 text=[text], images=image_inputs, videos=video_inputs,
@@ -280,9 +286,14 @@ class HmQwen35Process(PostMoProcessor):
             )
         else:
             messages.append({"role": "user", "content": user_content if user_content is not None else prompt})
-            text = self.tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
-            )
+            template_kwargs = {
+                "tokenize": False,
+                "add_generation_prompt": True,
+                "enable_thinking": enable_thinking,
+            }
+            if reasoning_effort:
+                template_kwargs["reasoning_effort"] = reasoning_effort
+            text = self.tokenizer.apply_chat_template(messages, **template_kwargs)
             encoded = self.tokenizer(text, return_tensors="np", add_special_tokens=False)
             input_ids = _as_numpy(encoded["input_ids"]).astype(np.int64, copy=False)
             vision_values = None

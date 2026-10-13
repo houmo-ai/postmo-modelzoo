@@ -154,9 +154,13 @@ def parse_args() -> argparse.Namespace:
                 raise FileNotFoundError(
                     f"DFlash2 requires a base workflow_config for {args.model_name}.{args.model_size}"
                 )
-            # Only the 8k and 256k FlashAttention workflows are shipped.
-            # 128k has no dedicated yaml yet, so it reuses the 8k workflow.
-            dflash_workflow = {"8k": "_dflash2_8k", "128k": "_dflash2_8k", "256k": "_dflash2_256k_fa"}
+            dflash_workflow = {
+                "8k": "_dflash2_8k",
+                # 128k_fa 尚未随 configs_merak 发布。已发布的 256k_fa 与其只差
+                # context_max_length，下面覆盖为 131072。
+                "128k": "_dflash2_256k_fa",
+                "256k": "_dflash2_256k_fa",
+            }
             dflash_suffix = dflash_workflow[args.dflash_context_length]
             workflow_config = workflow_config.removesuffix(".yaml") + dflash_suffix + ".yaml"
         args.quant_config_path = os.path.join(find_configs_merak_dir(), workflow_config)
@@ -219,6 +223,8 @@ def main() -> None:
         config_overrides = {}
         if args.bits and not args.dflash:
             config_overrides["quant.bits"] = args.bits
+        if args.dflash and args.dflash_context_length == "128k":
+            config_overrides["export.model.context_max_length"] = 131072
         quant_result = workflow.quant(
             output_dir=quant_output_dir,
             device=args.device,
@@ -229,6 +235,8 @@ def main() -> None:
     # export
     _remove_output_dir_if_needed(export_output_dir, args.overwrite)
     config_overrides = {}
+    if args.dflash and args.dflash_context_length == "128k":
+        config_overrides["export.model.context_max_length"] = 131072
     export_result = workflow.export(
         quant_result=quant_result,
         output_dir=export_output_dir,
