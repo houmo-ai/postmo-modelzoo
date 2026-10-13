@@ -44,6 +44,7 @@ from .model_publish import (
     build_publish_url,
     package_hmm_directory,
     publish_hmm_archive,
+    resolve_archive_upload_spec,
     resolve_publish_spec,
 )
 from .hmm_naming import normalize_quant_type
@@ -106,7 +107,14 @@ def create_parser() -> argparse.ArgumentParser:
     publish = commands.add_parser(
         "publish", help="package an HMM directory and upload it to JFrog"
     )
-    publish.add_argument("--hmm-dir", required=True)
+    publish_source = publish.add_mutually_exclusive_group(required=True)
+    publish_source.add_argument(
+        "--hmm-dir", help="HMM directory to package or locate an existing package"
+    )
+    publish_source.add_argument(
+        "--archive-path",
+        help="existing ZIP archive to upload directly; requires --upload-url",
+    )
     publish.add_argument("--model-dir", default="")
     publish.add_argument("--config", default="")
     publish.add_argument("--name", "--model-name", dest="name", default="")
@@ -122,7 +130,20 @@ def create_parser() -> argparse.ArgumentParser:
     publish.add_argument("--hmm-suffix", default="")
     publish.add_argument("--output-dir", default="")
     publish.add_argument("--archive-name", default="")
-    publish.add_argument("--repository-url", default="")
+    destination = publish.add_mutually_exclusive_group()
+    destination.add_argument(
+        "--repository-url",
+        default="",
+        help="JFrog model repository root; standard model directories are appended",
+    )
+    destination.add_argument(
+        "--upload-url",
+        default="",
+        help=(
+            "JFrog destination directory or complete .zip URL; only the selected "
+            "archive name is appended to a directory URL"
+        ),
+    )
     publish.add_argument("--overwrite", action="store_true")
     mode = publish.add_mutually_exclusive_group()
     mode.add_argument("--pack-only", action="store_true")
@@ -292,36 +313,53 @@ def _run_verify(args: argparse.Namespace) -> int:
 
 
 def _run_publish(args: argparse.Namespace) -> None:
-    spec = resolve_publish_spec(
-        hmm_dir=args.hmm_dir,
-        model_dir=args.model_dir,
-        config_path=args.config,
-        model_name=args.name,
-        model_size=args.size,
-        target=args.target,
-        version=args.version,
-        quant_type=args.quant_type,
-        prefill_len=args.prefill_len,
-        context_len=args.context_len,
-        batch=args.batch,
-        device=args.device,
-        core=args.core,
-        hmm_suffix=args.hmm_suffix,
-        output_dir=args.output_dir,
-        archive_name=args.archive_name,
+    archive_upload = args.archive_path is not None
+    if archive_upload:
+        if not args.archive_path.strip():
+            raise ModelPublishError("--archive-path cannot be empty or whitespace")
+        if args.pack_only:
+            raise ModelPublishError("--archive-path cannot be used with --pack-only")
+        if not args.upload_url.strip():
+            raise ModelPublishError("--archive-path requires --upload-url")
+        spec = resolve_archive_upload_spec(args.archive_path)
+    else:
+        if not args.hmm_dir or not args.hmm_dir.strip():
+            raise ModelPublishError("--hmm-dir cannot be empty or whitespace")
+        spec = resolve_publish_spec(
+            hmm_dir=args.hmm_dir,
+            model_dir=args.model_dir,
+            config_path=args.config,
+            model_name=args.name,
+            model_size=args.size,
+            target=args.target,
+            version=args.version,
+            quant_type=args.quant_type,
+            prefill_len=args.prefill_len,
+            context_len=args.context_len,
+            batch=args.batch,
+            device=args.device,
+            core=args.core,
+            hmm_suffix=args.hmm_suffix,
+            output_dir=args.output_dir,
+            archive_name=args.archive_name,
+        )
+    upload_url = build_publish_url(
+        spec,
+        repository_url=args.repository_url,
+        upload_url=args.upload_url,
     )
-    upload_url = build_publish_url(spec, args.repository_url)
     mode = (
         "upload-only"
-        if args.upload_only
+        if args.upload_only or archive_upload
         else "pack-only" if args.pack_only else "pack+upload"
     )
     print(f"Mode: {mode}")
-    print(f"HMM directory: {spec.hmm_dir}")
+    if not archive_upload:
+        print(f"HMM directory: {spec.hmm_dir}")
     print(f"Archive path: {spec.archive_path}")
     if not args.pack_only:
         print(f"JFrog destination: {upload_url}")
-    if not args.upload_only:
+    if not args.upload_only and not archive_upload:
         package_hmm_directory(spec, overwrite=args.overwrite)
         print(f"Packaged HMM archive: {spec.archive_path}")
     if args.pack_only:
@@ -329,6 +367,7 @@ def _run_publish(args: argparse.Namespace) -> None:
     result = publish_hmm_archive(
         spec,
         repository_url=args.repository_url,
+        upload_url=args.upload_url,
         overwrite=args.overwrite,
     )
     if result.already_exists:

@@ -32,7 +32,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -79,6 +79,27 @@ class PublishResult:
     already_exists: bool = False
 
 
+def resolve_archive_upload_spec(archive_path: str) -> PublishSpec:
+    """Build the minimal publish specification for an existing ZIP archive."""
+    value = str(archive_path or "").strip()
+    if not value:
+        raise ModelPublishError("--archive-path cannot be empty or whitespace")
+    archive = Path(value).expanduser().resolve()
+    if not archive.is_file():
+        raise ModelPublishError(f"archive does not exist: {archive}")
+    if archive.suffix.lower() != ".zip":
+        raise ModelPublishError("--archive-path must point to a .zip file")
+    return PublishSpec(
+        hmm_dir=archive.parent,
+        archive_path=archive,
+        archive_name=archive.name,
+        model_name="",
+        model_size="",
+        target="",
+        version="",
+    )
+
+
 def resolve_publish_spec(
     hmm_dir: str,
     model_dir: str = "",
@@ -98,48 +119,21 @@ def resolve_publish_spec(
     archive_name: str = "",
 ) -> PublishSpec:
     """Resolve package metadata from config/environment plus CLI overrides."""
-    source = Path(hmm_dir).expanduser().resolve()
+    source_value = str(hmm_dir or "").strip()
+    if not source_value:
+        raise ModelPublishError("--hmm-dir cannot be empty or whitespace")
+    source = Path(source_value).expanduser().resolve()
     if not source.is_dir():
         raise ModelPublishError(f"HMM model directory does not exist: {source}")
 
     config = _resolve_optional_config(
         source, model_dir, config_path, model_name, model_size, quant_type
     )
-    resolved_name = model_name.strip() or (config.model_name if config else "")
-    resolved_size = model_size.strip() or (config.model_size if config else "")
-    resolved_target = target.strip() or os.getenv("HOUMO_TARGET", "").strip()
-    if not resolved_target and re.fullmatch(r"[A-Za-z0-9.-]+", source.name):
-        if source.name.lower().startswith(("xh", "xg")):
-            resolved_target = source.name
-    resolved_version = version.strip() or os.getenv("HOUMO_VERSION", "").strip()
-    resolved_version = (
-        resolved_version[1:]
-        if resolved_version.lower().startswith("v")
-        else resolved_version
+    resolved_name, resolved_size, resolved_target, resolved_version = (
+        _resolve_publish_name_fields(
+            source, config, model_name, model_size, target, version
+        )
     )
-
-    missing = [
-        name
-        for name, value in (
-            ("model name (--name)", resolved_name),
-            ("model size (--size)", resolved_size),
-            ("target (--target or HOUMO_TARGET)", resolved_target),
-            ("version (--version or HOUMO_VERSION)", resolved_version),
-        )
-        if not value
-    ]
-    if missing:
-        raise ModelPublishError(
-            "cannot generate HMM archive name; missing " + ", ".join(missing)
-        )
-
-    for label, value in (
-        ("model name", resolved_name),
-        ("model size", resolved_size),
-        ("target", resolved_target),
-        ("version", resolved_version),
-    ):
-        _validate_name_component(label, value)
 
     spec_values = {
         "quant_type": quant_type.strip() or (config.quant_type if config else ""),
@@ -192,6 +186,44 @@ def resolve_publish_spec(
     )
 
 
+def _resolve_publish_name_fields(
+    source: Path,
+    config: Optional[ResolvedModelConfig],
+    model_name: str,
+    model_size: str,
+    target: str,
+    version: str,
+) -> tuple[str, str, str, str]:
+    """Resolve and validate the fields required by canonical HMM names."""
+    resolved_name = model_name.strip() or (config.model_name if config else "")
+    resolved_size = model_size.strip() or (config.model_size if config else "")
+    resolved_target = target.strip() or os.getenv("HOUMO_TARGET", "").strip()
+    if (
+        not resolved_target
+        and re.fullmatch(r"[A-Za-z0-9.-]+", source.name)
+        and source.name.lower().startswith(("xh", "xg"))
+    ):
+        resolved_target = source.name
+    resolved_version = version.strip() or os.getenv("HOUMO_VERSION", "").strip()
+    if resolved_version.lower().startswith("v"):
+        resolved_version = resolved_version[1:]
+
+    fields = (
+        ("model name", "--name", resolved_name),
+        ("model size", "--size", resolved_size),
+        ("target", "--target or HOUMO_TARGET", resolved_target),
+        ("version", "--version or HOUMO_VERSION", resolved_version),
+    )
+    missing = [f"{label} ({option})" for label, option, value in fields if not value]
+    if missing:
+        raise ModelPublishError(
+            "cannot generate HMM archive name; missing " + ", ".join(missing)
+        )
+    for label, _option, value in fields:
+        _validate_name_component(label, value)
+    return resolved_name, resolved_size, resolved_target, resolved_version
+
+
 def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
     """Create a rootless ZIP containing all directories and regular files."""
     destination = spec.archive_path
@@ -233,7 +265,11 @@ def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
     )
     try:
         with zipfile.ZipFile(
-            partial, "w", zipfile.ZIP_DEFLATED, allowZip64=True
+            partial,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=1,
+            allowZip64=True,
         ) as archive:
             for path in directories:
                 relative = path.relative_to(spec.hmm_dir).as_posix().rstrip("/") + "/"
@@ -260,6 +296,7 @@ def publish_hmm_archive(
     password: str = "",
     overwrite: bool = False,
     session: Optional[requests.Session] = None,
+    upload_url: str = "",
 ) -> PublishResult:
     """Upload one package and verify its JFrog metadata."""
     archive = spec.archive_path
@@ -271,13 +308,15 @@ def publish_hmm_archive(
         raise ModelPublishError(
             "JFrog upload requires JFROG_USER and JFROG_PASSWORD environment variables"
         )
-    upload_url = build_publish_url(spec, repository_url)
-    metadata_url = _storage_url(upload_url)
+    resolved_upload_url = build_publish_url(
+        spec, repository_url=repository_url, upload_url=upload_url
+    )
+    metadata_url = _storage_url(resolved_upload_url)
     client = session or requests.Session()
     size = archive.stat().st_size
     print(f"Verifying local archive: {archive}", flush=True)
     sha256, md5 = _checksums(archive, size)
-    print(f"Checking remote artifact: {upload_url}", flush=True)
+    print(f"Checking remote artifact: {resolved_upload_url}", flush=True)
 
     try:
         existing = client.get(metadata_url, auth=(user, secret), timeout=15)
@@ -296,11 +335,12 @@ def publish_hmm_archive(
             )
             if same:
                 return PublishResult(
-                    archive, upload_url, uploaded=False, already_exists=True
+                    archive, resolved_upload_url, uploaded=False, already_exists=True
                 )
             if not overwrite:
                 raise ModelPublishError(
-                    f"remote artifact already exists with different content: {upload_url}; "
+                    "remote artifact already exists with different content: "
+                    f"{resolved_upload_url}; "
                     "use --overwrite to replace it"
                 )
             print("Remote content differs; --overwrite is enabled.", flush=True)
@@ -309,12 +349,12 @@ def publish_hmm_archive(
         else:
             print("Remote artifact does not exist; starting upload.", flush=True)
 
-        print(f"Uploading archive: {upload_url}", flush=True)
+        print(f"Uploading archive: {resolved_upload_url}", flush=True)
         with archive.open("rb") as stream:
             upload_stream = _ProgressReader(stream, size, f"Uploading {archive.name}")
             try:
                 response = client.put(
-                    upload_url,
+                    resolved_upload_url,
                     data=upload_stream,
                     auth=(user, secret),
                     headers={
@@ -335,20 +375,42 @@ def publish_hmm_archive(
         checksums = payload.get("checksums", {}) if isinstance(payload, dict) else {}
         if int(payload.get("size", 0)) != size:
             raise ModelPublishError(
-                f"uploaded file size verification failed: {upload_url}"
+                f"uploaded file size verification failed: {resolved_upload_url}"
             )
         remote_sha256 = str(checksums.get("sha256", "")).lower()
         remote_md5 = str(checksums.get("md5", "")).lower()
         if remote_sha256 != sha256 and remote_md5 != md5:
             raise ModelPublishError(
-                f"uploaded file checksum verification failed: {upload_url}"
+                f"uploaded file checksum verification failed: {resolved_upload_url}"
             )
     except requests.RequestException as error:
         raise ModelPublishError(f"JFrog upload failed: {error}") from error
-    return PublishResult(archive, upload_url, uploaded=True)
+    return PublishResult(archive, resolved_upload_url, uploaded=True)
 
 
-def build_publish_url(spec: PublishSpec, repository_url: str = "") -> str:
+def build_publish_url(
+    spec: PublishSpec, repository_url: str = "", upload_url: str = ""
+) -> str:
+    direct_url = upload_url.strip()
+    if upload_url and not direct_url:
+        raise ModelPublishError("--upload-url cannot be empty or whitespace")
+    if direct_url:
+        normalized_url = direct_url.rstrip("/")
+        parsed = urlparse(normalized_url)
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or "/artifactory/" not in parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ModelPublishError(
+                "--upload-url must be an HTTP(S) JFrog directory or .zip URL "
+                "without query parameters or fragments"
+            )
+        if parsed.path.lower().endswith(".zip"):
+            return normalized_url
+        return f"{normalized_url}/{quote(spec.archive_name, safe='._+-')}"
     repo = (
         repository_url
         or os.getenv("POSTMO_JFROG_RELEASE_URL", "")

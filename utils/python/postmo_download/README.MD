@@ -358,6 +358,25 @@ postmo-download publish --hmm-dir ./output/xh2
 http://artifactory.houmo.ai/artifactory/Dadao/models
 ```
 
+如需跳过标准的 `<target>-v<version>/<model目录>` 路径拼接，使用
+`--upload-url` 指定 JFrog 目标目录。工具只在该目录后追加自动生成的 ZIP 文件名：
+
+```bash
+postmo-download publish \
+  --hmm-dir ./output/xh2 \
+  --upload-url \
+  http://10.10.1.53:8082/artifactory/toolchain/support/models
+```
+
+上例最终上传到：
+
+```text
+http://10.10.1.53:8082/artifactory/toolchain/support/models/<自动生成的HMM压缩包名>.zip
+```
+
+`--upload-url` 也可以包含完整的 ZIP 文件名；此时地址将原样使用。它不会追加
+target、version 或模型目录，并且不能与 `--repository-url` 同时使用。
+
 ### 6.2 仅打包
 
 ```bash
@@ -369,6 +388,7 @@ postmo-download publish --hmm-dir ./output/xh2 --pack-only
 - ZIP 默认生成在 `hmm-dir` 的父目录。
 - 递归包含所有普通文件、子目录和空目录。
 - ZIP 内路径相对于 `hmm-dir`，不包含最外层目录。
+- 使用 Deflate 快速压缩级别（`compresslevel=1`），优先缩短大模型打包时间。
 - 自动忽略 `.postmo-download-artifact.json`。
 - 拒绝打包符号链接。
 - 打包开始前打印文件数和目录数。
@@ -393,6 +413,18 @@ postmo-download publish \
 
 上传阶段会显示：本地 ZIP 校验进度、远端查询、内容比较、上传进度和上传后校验。
 SHA-256 与 MD5 在一次文件读取中同时计算。
+
+也可以用 `--archive-path` 直接上传任意已有 ZIP，不需要提供 `--hmm-dir`、模型配置
+或命名参数。此模式自动按 upload-only 执行，并要求指定 `--upload-url`：
+
+```bash
+postmo-download publish \
+  --archive-path /data/packages/my_model.zip \
+  --upload-url http://10.10.1.53:8082/artifactory/toolchain/support/models
+```
+
+目标 URL 为目录时，工具会追加本地文件名 `my_model.zip`；目标 URL 已包含 `.zip`
+文件名时，则按完整地址上传。
 
 ### 6.4 显式指定 HMM 命名参数
 
