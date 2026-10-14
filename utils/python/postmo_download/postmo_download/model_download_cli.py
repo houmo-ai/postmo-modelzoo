@@ -317,6 +317,11 @@ def _run_publish(args: argparse.Namespace) -> None:
     if archive_upload:
         if not args.archive_path.strip():
             raise ModelPublishError("--archive-path cannot be empty or whitespace")
+        if args.archive_name.strip():
+            raise ModelPublishError(
+                "--archive-name cannot be used with --archive-path; "
+                "specify the remote filename in a complete --upload-url"
+            )
         if args.pack_only:
             raise ModelPublishError("--archive-path cannot be used with --pack-only")
         if not args.upload_url.strip():

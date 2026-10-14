@@ -411,8 +411,9 @@ postmo-download publish \
   --upload-only
 ```
 
-上传阶段会显示：本地 ZIP 校验进度、远端查询、内容比较、上传进度和上传后校验。
-SHA-256 与 MD5 在一次文件读取中同时计算。
+上传阶段会显示：远端查询、必要的内容比较、上传进度和上传后校验。新文件或直接覆盖
+时，SHA-256 与 MD5 会在上传数据流中同步计算，避免上传前额外完整读取一次 ZIP；仅当
+远端已有同尺寸文件、需要判断能否跳过上传时，才会先读取本地 ZIP 比较校验和。
 
 也可以用 `--archive-path` 直接上传任意已有 ZIP，不需要提供 `--hmm-dir`、模型配置
 或命名参数。此模式自动按 upload-only 执行，并要求指定 `--upload-url`：
@@ -425,6 +426,15 @@ postmo-download publish \
 
 目标 URL 为目录时，工具会追加本地文件名 `my_model.zip`；目标 URL 已包含 `.zip`
 文件名时，则按完整地址上传。
+
+`--archive-path` 不能与 `--archive-name` 同时使用。需要修改远端文件名时，请直接在
+完整的 `--upload-url` 中指定，例如：
+
+```bash
+postmo-download publish \
+  --archive-path /data/packages/my_model.zip \
+  --upload-url http://10.10.1.53:8082/artifactory/toolchain/support/models/remote_name.zip
+```
 
 ### 6.4 显式指定 HMM 命名参数
 

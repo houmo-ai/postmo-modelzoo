@@ -5,3 +5,4 @@ safetensors
 torchao==0.16.0
 accelerate
 prettytable
+kernels==0.9.0

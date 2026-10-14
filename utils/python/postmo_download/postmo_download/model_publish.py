@@ -314,25 +314,30 @@ def publish_hmm_archive(
     metadata_url = _storage_url(resolved_upload_url)
     client = session or requests.Session()
     size = archive.stat().st_size
-    print(f"Verifying local archive: {archive}", flush=True)
-    sha256, md5 = _checksums(archive, size)
+    sha256 = ""
+    md5 = ""
     print(f"Checking remote artifact: {resolved_upload_url}", flush=True)
 
     try:
         existing = client.get(metadata_url, auth=(user, secret), timeout=15)
         if existing.status_code == 200:
-            print(
-                "Remote artifact found; comparing size and checksums...",
-                flush=True,
-            )
             payload = existing.json()
             checksums = (
                 payload.get("checksums", {}) if isinstance(payload, dict) else {}
             )
-            same = int(payload.get("size", 0)) == size and (
-                str(checksums.get("sha256", "")).lower() == sha256
-                or str(checksums.get("md5", "")).lower() == md5
-            )
+            remote_size = int(payload.get("size", 0))
+            same = False
+            if remote_size == size:
+                print(
+                    "Remote artifact has the same size; comparing checksums...",
+                    flush=True,
+                )
+                print(f"Verifying local archive: {archive}", flush=True)
+                sha256, md5 = _checksums(archive, size)
+                same = (
+                    str(checksums.get("sha256", "")).lower() == sha256
+                    or str(checksums.get("md5", "")).lower() == md5
+                )
             if same:
                 return PublishResult(
                     archive, resolved_upload_url, uploaded=False, already_exists=True
@@ -353,19 +358,26 @@ def publish_hmm_archive(
         with archive.open("rb") as stream:
             upload_stream = _ProgressReader(stream, size, f"Uploading {archive.name}")
             try:
+                headers = {
+                    "Content-Type": "application/zip",
+                    "Content-Length": str(size),
+                }
+                if sha256 and md5:
+                    headers.update(
+                        {
+                            "X-Checksum-Sha256": sha256,
+                            "X-Checksum-Md5": md5,
+                        }
+                    )
                 response = client.put(
                     resolved_upload_url,
                     data=upload_stream,
                     auth=(user, secret),
-                    headers={
-                        "Content-Type": "application/zip",
-                        "Content-Length": str(size),
-                        "X-Checksum-Sha256": sha256,
-                        "X-Checksum-Md5": md5,
-                    },
+                    headers=headers,
                     timeout=(15, 300),
                 )
                 response.raise_for_status()
+                sha256, md5 = upload_stream.checksums()
             finally:
                 upload_stream.close()
         print("Verifying uploaded artifact metadata...", flush=True)
@@ -586,15 +598,22 @@ class _ProgressReader:
         self.stream = stream
         self.total = total
         self.progress = _progress(total, description)
+        self.sha256 = hashlib.sha256()
+        self.md5 = hashlib.md5()
 
     def read(self, size: int = -1) -> bytes:
         chunk = self.stream.read(size)
+        self.sha256.update(chunk)
+        self.md5.update(chunk)
         if self.progress is not None:
             self.progress.update(len(chunk))
         return chunk
 
     def __len__(self) -> int:
         return self.total
+
+    def checksums(self) -> tuple[str, str]:
+        return self.sha256.hexdigest(), self.md5.hexdigest()
 
     def close(self) -> None:
         if self.progress is not None:
