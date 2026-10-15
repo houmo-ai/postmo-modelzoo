@@ -45,6 +45,7 @@ from .model_publish import (
     package_hmm_directory,
     publish_hmm_archive,
     resolve_archive_upload_spec,
+    resolve_custom_archive_spec,
     resolve_publish_spec,
 )
 from .hmm_naming import normalize_quant_type
@@ -330,24 +331,30 @@ def _run_publish(args: argparse.Namespace) -> None:
     else:
         if not args.hmm_dir or not args.hmm_dir.strip():
             raise ModelPublishError("--hmm-dir cannot be empty or whitespace")
-        spec = resolve_publish_spec(
-            hmm_dir=args.hmm_dir,
-            model_dir=args.model_dir,
-            config_path=args.config,
-            model_name=args.name,
-            model_size=args.size,
-            target=args.target,
-            version=args.version,
-            quant_type=args.quant_type,
-            prefill_len=args.prefill_len,
-            context_len=args.context_len,
-            batch=args.batch,
-            device=args.device,
-            core=args.core,
-            hmm_suffix=args.hmm_suffix,
-            output_dir=args.output_dir,
-            archive_name=args.archive_name,
-        )
+        custom_archive = bool(args.archive_name.strip() and args.upload_url.strip())
+        if custom_archive:
+            spec = resolve_custom_archive_spec(
+                args.hmm_dir, args.archive_name, args.output_dir
+            )
+        else:
+            spec = resolve_publish_spec(
+                hmm_dir=args.hmm_dir,
+                model_dir=args.model_dir,
+                config_path=args.config,
+                model_name=args.name,
+                model_size=args.size,
+                target=args.target,
+                version=args.version,
+                quant_type=args.quant_type,
+                prefill_len=args.prefill_len,
+                context_len=args.context_len,
+                batch=args.batch,
+                device=args.device,
+                core=args.core,
+                hmm_suffix=args.hmm_suffix,
+                output_dir=args.output_dir,
+                archive_name=args.archive_name,
+            )
     upload_url = build_publish_url(
         spec,
         repository_url=args.repository_url,

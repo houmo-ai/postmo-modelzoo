@@ -100,6 +100,33 @@ def resolve_archive_upload_spec(archive_path: str) -> PublishSpec:
     )
 
 
+def resolve_custom_archive_spec(
+    source_dir: str, archive_name: str, output_dir: str = ""
+) -> PublishSpec:
+    """Resolve an explicitly named ZIP without requiring HMM model metadata."""
+    source_value = str(source_dir or "").strip()
+    if not source_value:
+        raise ModelPublishError("--hmm-dir cannot be empty or whitespace")
+    source = Path(source_value).expanduser().resolve()
+    if not source.is_dir():
+        raise ModelPublishError(f"HMM model directory does not exist: {source}")
+    final_name = archive_name.strip()
+    if Path(final_name).name != final_name or not final_name.lower().endswith(".zip"):
+        raise ModelPublishError("--archive-name must be a plain .zip filename")
+    destination_dir = (
+        Path(output_dir).expanduser().resolve() if output_dir else source.parent
+    )
+    return PublishSpec(
+        hmm_dir=source,
+        archive_path=destination_dir / final_name,
+        archive_name=final_name,
+        model_name="",
+        model_size="",
+        target="",
+        version="",
+    )
+
+
 def resolve_publish_spec(
     hmm_dir: str,
     model_dir: str = "",

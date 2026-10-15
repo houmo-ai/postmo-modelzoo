@@ -377,6 +377,16 @@ http://10.10.1.53:8082/artifactory/toolchain/support/models/<自动生成的HMM�
 `--upload-url` 也可以包含完整的 ZIP 文件名；此时地址将原样使用。它不会追加
 target、version 或模型目录，并且不能与 `--repository-url` 同时使用。
 
+同时显式提供 `--hmm-dir`、`--archive-name` 和 `--upload-url` 时，工具进入自定义
+打包上传模式，不读取模型配置，也不要求 name、size、target、version、device 或 core：
+
+```bash
+postmo-download publish \
+  --hmm-dir /data/quant_models/hmquant-output \
+  --archive-name hmquant-output.zip \
+  --upload-url http://10.10.1.53:8082/artifactory/toolchain/release/models_outdated/qwen3.5
+```
+
 ### 6.2 仅打包
 
 ```bash
