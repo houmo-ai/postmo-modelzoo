@@ -243,7 +243,7 @@ DeviceMonitor::DeviceMonitor(const std::vector<int>& device_ids,
   }
 }
 
-DeviceMonitor::~DeviceMonitor() = default;
+DeviceMonitor::~DeviceMonitor() { stop(); }
 
 namespace {
 template <typename T>
@@ -333,6 +333,9 @@ void DeviceMonitor::sampleDevice(int dev_id) {
 }
 
 void DeviceMonitor::start() {
+  if (g_thread_.joinable()) {
+    throw std::logic_error("DeviceMonitor is already started");
+  }
   hm_device_info dev_info = {0};
   int ret = hm_sys_get_device_info(&dev_info);
   if (ret <= 0 || dev_info.num_devices <= 0) {
@@ -365,23 +368,27 @@ void DeviceMonitor::start() {
     device_stats_map_[dev_id] = stats;
   }
 
-  g_thread_ = std::thread([this]() {
-    create_log_dir(log_dir_);
-    if (!running_.load()) running_.store(true);
+  // Publish running before launching: stop() must not be undone by a late worker.
+  running_.store(true, std::memory_order_relaxed);
+  try {
+    g_thread_ = std::thread([this]() {
+      auto next_time = std::chrono::steady_clock::now();
+      while (running_.load()) {
+        for (int dev_id : deviceIds) {
+          sampleDevice(dev_id);
+        }
 
-    auto next_time = std::chrono::steady_clock::now();
-    while (running_.load()) {
-      for (int dev_id : deviceIds) {
-        sampleDevice(dev_id);
+        next_time += std::chrono::milliseconds(interval_ms_);
+        std::unique_lock<std::mutex> lock(mtx_);
+        cv_.wait_until(lock, next_time, [&]() {
+          return !running_.load(std::memory_order_relaxed);
+        });
       }
-
-      next_time += std::chrono::milliseconds(interval_ms_);
-      std::unique_lock<std::mutex> lock(mtx_);
-      cv_.wait_until(lock, next_time, [&]() {
-        return !running_.load(std::memory_order_relaxed);
-      });
-    }
-  });
+    });
+  } catch (...) {
+    running_.store(false, std::memory_order_relaxed);
+    throw;
+  }
 }
 
 void DeviceMonitor::stop() {

@@ -149,9 +149,41 @@ static TtsPerfSettings ParseTtsSettings(
   return settings;
 }
 
+static std::vector<TtsPerfSettings> ParseTtsCases(
+    std::unordered_map<std::string, std::string> args) {
+  const std::string rates = args.count("token_per_second")
+                                ? args.at("token_per_second") : "3";
+  if (rates.empty() || rates.back() == ',') {
+    throw std::invalid_argument("token_per_second requires nonempty positive integers");
+  }
+  std::vector<int> values;
+  std::istringstream stream(rates);
+  std::string value;
+  while (std::getline(stream, value, ',')) {
+    values.push_back(ValidateTtsPositiveInteger({{"token_per_second", value}},
+                                               "token_per_second"));
+  }
+  std::vector<TtsPerfSettings> cases;
+  for (size_t index = 0; index < values.size(); ++index) {
+    args["token_per_second"] = std::to_string(values[index]);
+    auto settings = ParseTtsSettings(args);
+    settings.perf_case_index = static_cast<int>(index + 1);
+    settings.perf_case_total = static_cast<int>(values.size());
+    if (values.size() > 1 && !settings.output_wav.empty()) {
+      const auto path = fs::u8path(settings.output_wav);
+      settings.output_wav = (path.parent_path() /
+          (path.stem().u8string() + "_case" + std::to_string(index + 1) +
+           "_tps" + std::to_string(values[index]) + path.extension().u8string())).u8string();
+    }
+    cases.push_back(std::move(settings));
+  }
+  return cases;
+}
+
 static void PrintTtsSettings(const TtsPerfSettings& settings) {
   std::cout << COLOR_YELLOW << std::string(25, '=') << " TTS Perf Settings "
             << std::string(25, '=') << "\n"
+            << "case: " << settings.perf_case_index << "/" << settings.perf_case_total << "\n"
             << "model: " << settings.model_name << "\n"
             << "mode: streaming fixed-frame\n"
             << "text_projection: " << settings.text_projection_path << "\n"
@@ -494,20 +526,19 @@ static int RunTts(std::unordered_map<std::string, std::string> args,
           "LLM/VLM arguments belong to 'postmo_perf llm', not 'postmo_perf tts'");
     }
     const bool use_global_dump_file = args.erase("tts_global_dump_file") > 0;
-    TtsPerfSettings settings = ParseTtsSettings(std::move(args));
-    if (run_perf_by_yaml && !use_global_dump_file) {
-      PerfDumper stream_dumper;
-      stream_dumper.setLogDevices({settings.device_id});
-      if (!settings.dump_file.empty()) {
-        stream_dumper.setYamlFile(settings.dump_file, false);
-      }
-      return RunTtsCore(settings, stream_dumper);
+    const auto cases = ParseTtsCases(std::move(args));
+    PerfDumper stream_dumper;
+    auto& dumper = run_perf_by_yaml && !use_global_dump_file
+                       ? stream_dumper : perf_dumper;
+    const auto& first = cases.front();
+    dumper.setLogDevices({first.device_id});
+    if (!first.dump_file.empty()) {
+      dumper.setYamlFile(first.dump_file, run_perf_by_yaml && use_global_dump_file);
     }
-    perf_dumper.setLogDevices({settings.device_id});
-    if (!settings.dump_file.empty()) {
-      perf_dumper.setYamlFile(settings.dump_file, run_perf_by_yaml);
+    for (const auto& settings : cases) {
+      if (RunTtsCore(settings, dumper) != 0) return 1;
     }
-    return RunTtsCore(settings, perf_dumper);
+    return 0;
   } catch (const std::exception& e) {
     std::cerr << "TTS Perf Error: " << e.what() << std::endl;
     return 1;
@@ -518,7 +549,22 @@ static std::unordered_map<std::string, std::string> ParseTtsStreamArgs(
     const YAML::Node& stream) {
   std::unordered_map<std::string, std::string> args;
   for (const auto& kv : stream) {
-    args[kv.first.as<std::string>()] = kv.second.as<std::string>();
+    const auto key = kv.first.as<std::string>();
+    if (key == "token_per_second" && kv.second.IsSequence()) {
+      if (kv.second.size() == 0) {
+        throw std::invalid_argument("token_per_second list must not be empty");
+      }
+      std::string rates;
+      for (const auto& rate : kv.second) {
+        const auto value = rate.as<std::string>();
+        if (value.empty()) throw std::invalid_argument("Empty token_per_second item");
+        if (!rates.empty()) rates += ',';
+        rates += value;
+      }
+      args[key] = rates;
+    } else {
+      args[key] = kv.second.as<std::string>();
+    }
   }
   return args;
 }

@@ -1,14 +1,15 @@
 # postmo_perf 性能测试工具
 
-本代码用于在后摩系列芯片（XH2）的设备上测试 llm、vlm、asr 和 tts 模型推理性能。当前支持 linux、windows11 和 android native 环境（使用 adb 运行）。
+本代码用于在后摩系列芯片（XH2）的设备上测试 llm、vlm、asr、tts 和 embedding 模型推理性能。当前支持 linux、windows11 和 android native 环境（使用 adb 运行）。
 
-项目只生成一个 `postmo_perf` 可执行文件。LLM/VLM、ASR、TTS 按子命令组织，共享 `common` 监控与 dump 代码，并在同一进程内分发到对应实现。
+项目只生成一个 `postmo_perf` 可执行文件。LLM/VLM、ASR、TTS、Embedding 按子命令组织，共享 `common` 监控与 dump 代码，并在同一进程内分发到对应实现。
 
 | 工具 | 目录 | 命令 | 职责 |
 | --- | --- | --- | --- |
 | LLM/VLM | `llm_perf/` | `postmo_perf llm` | 大语言模型和视觉语言模型性能测试 |
 | ASR | `asr_perf/` | `postmo_perf asr` | ASR 模拟性能测试 |
 | TTS | `tts_perf/` | `postmo_perf tts` | Qwen3-TTS 模拟性能测试 |
+| Embedding | `embedding_perf/` | `postmo_perf embedding` | GTE、Qwen3、Qwen3-VL、WeMM 模拟 Prefill 性能测试 |
 
 统一入口按子命令分发，子命令之后的参数保持不变：
 
@@ -16,9 +17,12 @@
 postmo_perf llm --prefill model_prefill.hmm --decode model_decode.hmm --embedding quant_embedding.bin --input 256 --output 100
 postmo_perf asr --config asr_perf/configs/template.yaml
 postmo_perf tts --config tts_perf/configs/template.yaml
+postmo_perf embedding --config embedding_perf/configs/template.yaml
 ```
 
-安装产物在 `tools/bin/`，仅包含一个 `postmo_perf` 可执行文件。三个子命令的 YAML 不支持混合 Streams：每个子命令只接受自己类型的配置。例如，`postmo_perf llm` 遇到 `--encode` 或 `--tts_audio_length` 会报错并提示改用 `postmo_perf asr` / `postmo_perf tts`。
+安装产物在 `tools/bin/`，仅包含一个 `postmo_perf` 可执行文件。各子命令的 YAML 不支持混合 Streams：每个子命令只接受自己类型的配置。例如，`postmo_perf llm` 遇到 `--encode` 或 `--tts_audio_length` 会报错并提示改用 `postmo_perf asr` / `postmo_perf tts`。
+
+Embedding 首版支持单 device、batch=1、分块 Prefill 和可选的单规格 Vision；不执行真实图像预处理、特征融合或向量后处理。输入契约、完整命令和计时边界见 [Embedding 使用说明](#embedding-性能测试)。四个模型已使用 v1.6.0 制品完成 Linux XH2 单设备回归；具体输入长度、视觉规格及未验证范围见该说明的验收章节。
 
 ## 目录
 
@@ -31,6 +35,8 @@ postmo_perf tts --config tts_perf/configs/template.yaml
     - [1.4 用法说明](#14-用法说明)
       - [1.4.1 embedding模型转换](#141-embedding模型转换)
       - [1.4.2 指令启动](#142-指令启动)
+      - [Embedding 性能测试](#embedding-性能测试)
+      - [OCR 模型的 VLM 性能测试方式](#ocr-模型的-vlm-性能测试方式)
       - [1.4.3 配置文件启动](#143-配置文件启动)
   - [2.快速开始](#2快速开始)
     - [2.1 环境准备](#21-环境准备)
@@ -50,18 +56,19 @@ postmo_perf tts --config tts_perf/configs/template.yaml
 | 文件名称                | 说明                                                |
 | ----------------------- | --------------------------------------------------- |
 | CMakeLists.txt          | 顶层构建，编译唯一的 `postmo_perf` 可执行文件         |
-| postmo_perf.cc          | `postmo_perf <llm\|asr\|tts>` 统一进程内分发入口    |
-| common/                 | 三个子命令共享的 CLI、device_monitor、host_monitor、perf_dumper |
+| postmo_perf.cc          | `postmo_perf <llm\|asr\|tts\|embedding>` 统一进程内分发入口    |
+| common/                 | 各子命令共享的 CLI、device_monitor、host_monitor、perf_dumper |
 | llm_perf/llm_perf.cc    | LLM/VLM 子命令入口                                  |
-| llm_perf/HmEmbedding.cc | embedding类实现                                     |
-| llm_perf/HmllmInfer.cc  | 实现llm模型单batch具体推理流程                      |
-| llm_perf/HmvllmInfer.cc | 实现vlm模型单batch具体推理流程                      |
-| llm_perf/HmllmInferMultiBatch.cc | 实现llm多batch具体推理流程，仅支持xh2     |
+| llm_perf/src/utils/HmEmbedding.cc | embedding类实现                                     |
+| llm_perf/src/llm/HmllmInfer.cc  | 实现llm模型单batch具体推理流程                      |
+| llm_perf/src/vlm/HmvllmInfer.cc | 实现vlm模型单batch具体推理流程                      |
+| llm_perf/src/llm/HmllmInferMultiBatch.cc | 实现llm多batch具体推理流程，仅支持xh2     |
 | asr_perf/asr_perf.cc    | ASR 子命令入口                                      |
-| asr_perf/PerfAsr.cc     | 实现ASR模拟性能测试（PerfAsr）流程                  |
+| asr_perf/src/PerfAsr.cc     | 实现ASR模拟性能测试（PerfAsr）流程                  |
 | tts_perf/tts_perf.cc    | TTS 子命令入口                                      |
-| tts_perf/PerfTts.cc     | 实现Qwen3-TTS模拟性能测试流程                       |
-| convert_embed.py        | 将LLM/VLM/ASR单表embedding的pt模型转换为bin文件；暂不支持Qwen3-TTS。当前仍位于 `tools/llm_perf/convert_embed.py` |
+| embedding_perf/ | Embedding 模拟输入、分块 Prefill、可选 Vision 与结果输出 |
+| tts_perf/src/PerfTts.cc     | 实现Qwen3-TTS模拟性能测试流程                       |
+| convert_embed.py        | 将普通单表token embedding转换为原始FP16 `.bin`，供LLM/VLM/ASR及Embedding使用；Qwen3-TTS使用专用转换流程 |
 | device_monitor          | 监控设备温度、功率、IPU频率的类实现                 |
 | perf_tracker            | 性能采集类功能实现                                  |
 | perf_dumper             | 性能数据落盘及性能数据可视化类功能实现              |
@@ -71,7 +78,7 @@ postmo_perf tts --config tts_perf/configs/template.yaml
 | build_win.bat           | Win11平台 postmo_perf 编译脚本                      |
 | build_OHOS.sh           | OHOS平台 postmo_perf 交叉编译脚本                   |
 
-LLM/VLM、ASR、TTS 会共同链接进 `postmo_perf`，当前不提供按子命令裁剪的 CMake 选项。
+LLM/VLM、ASR、TTS、Embedding 会共同链接进 `postmo_perf`，当前不提供按子命令裁剪的 CMake 选项。
 
 功能支持度说明：
   - 具体支持的模型参考models目录下llm和vlm模型支持的平台。
@@ -99,8 +106,8 @@ Qwen3-TTS支持度如下：
 | 模型链路 | TextEmbedding、TextProjection、Talker Prefill/Decode、CodePredictor Prefill/Decode、StatefulDecoder |
 | 指标 | E2E、RTF、TTFA、Codec Frames/s及各阶段总耗时/调用次数/平均耗时 |
 | 进度与日志 | Warmup和每个正式loop显示codec frame进度条；每个loop写入`logs/perf_dumper_<dev1_dev2>_<YYYY_MM_DD_HH_MM_SS>.log`，终端和YAML展示Average结果 |
-| WAV输出 | `--output_wav`可选，仅保存最后一个正式loop，写盘耗时不计入E2E和RTF |
-| Embedding准备 | 不支持使用`tools/llm_perf/convert_embed.py`转换；必须使用Qwen3-TTS demo目录的`get_model.py`准备 |
+| WAV输出 | `--output_wav`可选，每组保存最后一个正式loop；多组文件名增加case和token速率后缀，写盘耗时不计入E2E和RTF |
+| Embedding准备 | 不支持使用`tools/postmo_perf/convert_embed.py`转换；必须使用Qwen3-TTS demo目录的`get_model.py`准备 |
 
 ### 1.2 流程说明
 
@@ -286,36 +293,48 @@ codec_frames_per_second = target_codec_frames / codec_generation_seconds
 - --code_embedding         : 指定CodePredictor 15组codebook embedding文件，即`quant_embedding_code_predictor.bin`，必填。
 - --text_embedding         : 指定文本token embedding文件，即`text_embedding.bin`，必填。
 - --tts_audio_length       : 请求音频时长，单位秒，必填，必须是有限且大于0的单值。
-- --token_per_second       : 每秒模拟正文token数，只支持正整数，默认3。
+- --token_per_second       : 每秒模拟正文token数，支持单个正整数或逗号分隔的多组正整数（如`3,4,5`），默认3。
 - --devices                : 指定单个device_id，不指定时优先从`HOUMO_VISIBLE_DEVICES`读取，环境变量未设置时默认0。TTS不支持多device，DeviceMonitor仅监控最终选中的device。
 - --loop                   : 指定正式性能测试轮数，默认1，范围1-1000000。
-- --no_warm_up             : 默认执行一次完整TTS warm_up，配置后跳过warm_up。
+- --no_warm_up             : 每组速率默认执行一次完整TTS warm_up，配置后跳过warm_up。
 - --interval               : 配置DeviceMonitor和HostMonitor采样间隔，单位毫秒(ms)，默认500ms。
 - --model_name             : 指定日志和性能结果中的模型名称，默认`qwen3-tts`。
-- --output_wav             : 可选，仅保存最后一个成功正式loop的waveform，采样率固定24000 Hz，写盘耗时不计入E2E和RTF。
+- --output_wav             : 可选，每组保存最后一个成功正式loop的waveform；多组文件名增加case和速率后缀。采样率固定24000 Hz，写盘耗时不计入E2E和RTF。
 - --dump_file              : 可选，将TTS性能结果保存到yaml文件。
 
 TTS固定条件：仅支持streaming fixed-frame模式；language固定Chinese；speaker固定vivian；seed固定42；StatefulDecoder chunk固定12 frames；每个codec frame固定0.08秒；`token_per_second`默认3；仅支持单device；`output_wav`可选。正文token由固定seed随机生成，不依赖真实文本或tokenizer。TTS不支持`--mode`、`--input`、`--output`、`--text`、`--tokenizer`、`--language`、`--speaker`、`--seed`、`--chunk_size`、`--max_new_tokens`、`--max_frames`、`--greedy`、`--temperature`、`--top_k`和`--top_p`。
 
-TTS运行期间，Warmup和每个正式loop通过codec frame进度条显示当前生成进度。每个正式loop的E2E、RTF、TTFA、Codec Frames/s和阶段明细写入`logs/perf_dumper_<dev1_dev2>_<YYYY_MM_DD_HH_MM_SS>.log`（TTS当前仅有一个设备ID）；终端只展示所有正式loop的Average结果；`--dump_file`指定的YAML同样保存Average结果。
+TTS运行期间，Warmup和每个正式loop通过codec frame进度条显示当前生成进度。每个正式loop的E2E、RTF、TTFA、Codec Frames/s和阶段明细写入`logs/perf_dumper_<dev1_dev2>_<YYYY_MM_DD_HH_MM_SS>.log`（TTS当前仅有一个设备ID）；终端按组展示正式loop的Average结果；`--dump_file`指定的YAML同样按组保存Average结果。TTS多速率能力已完成Linux编译链接，实机多组回归待完成。
 
-4. 以配置文件启动
+4. `postmo_perf embedding` 模拟性能测试相关参数
+
+- `--prefill`、`--embedding`：必填，分别指定 `.hmm` 和原始 FP16 `.bin` 权重。
+- `--visual`：可选，每个请求执行一次指定规格的 Vision。
+- `--input`：必填，支持 `255,256,257,513` 等多组有效输入长度；每组独立 warmup、loop 和汇总，共用一次模型加载。embedding 没有 Decode，不接受 `--output`。
+- `--devices`、`--batch`：当前仅支持单设备和 batch=1。
+- `--loop`、`--no_warm_up`、`--LazyMode`、`--interval`、`--dump_file`：控制循环、预热、加载、监控与结果输出；完整说明见 [Embedding 使用说明](#embedding-性能测试)。
+
+YAML 复用 LLM 的 `PerfMetrics/PerfSettings/PerfResults` 和监控节点。推荐比较 `PerfResults.e2e_latency`（剔除 reset，单位秒）、`prefill_speed` 与 `prefill_infer_speed_avg`（tokens/s）；reset、execution 及包含 reset 的请求明细仍在终端/日志中记录，不增加 YAML 字段。
+
+5. 以配置文件启动
+
 - --config, -c      : 使用配置文件启动对应工具，需要提前准备好配置文件，配置文件模板参考1.4节。
-5. 目前支持通过DEBUG_DEV_INPUT宏开启SetInput输入的Debug模式，须在顶层CMakeLists.txt为`postmo_perf`添加如下编译选项：`target_compile_definitions(postmo_perf PRIVATE DEBUG_DEV_INPUT)`。
+
+6. 目前支持通过DEBUG_DEV_INPUT宏开启SetInput输入的Debug模式，须在顶层CMakeLists.txt为`postmo_perf`添加如下编译选项：`target_compile_definitions(postmo_perf PRIVATE DEBUG_DEV_INPUT)`。
 
 ### 1.4 用法说明
 
 #### 1.4.1 embedding模型转换
 
-对于普通LLM/VLM/ASR单表embedding，可以使用`tools/llm_perf/convert_embed.py`将一个`.pt`权重转换为同名`.bin`文件：
+对于普通 LLM/VLM/ASR 及 Embedding 的单表 token 权重，可以使用`tools/postmo_perf/convert_embed.py`将一个 `.pt` 权重统一转换为同名的原始 FP16 `.bin` 文件。支持 Tensor、包含 `weight`/单 Tensor/`.weight` 项的字典以及带 Tensor `weight` 的对象；要求非空二维 `[vocabulary, hidden]`。安装后仍名为 `convert_embed.py`：
 
 ```bash
-python convert_embed.py --path <embedding_weight_path>
+python3 tools/postmo_perf/convert_embed.py --path <embedding_weight_path>
 ```
 
 当前asr_perf的ASR模拟性能测试直接使用随机输入，不要求通过命令行传入embedding；但ASR模型的其他推理或资产准备流程如果使用单表`.pt` embedding，仍可使用该脚本转换。
 
-> **Qwen3-TTS限制：**`tools/llm_perf/convert_embed.py`暂时不支持Qwen3-TTS。Qwen3-TTS perf同时依赖三类不同结构的embedding，其中CodePredictor权重包含15组按codebook排列的embedding，不能按普通单表embedding方式转换。
+> **Qwen3-TTS限制：**`tools/postmo_perf/convert_embed.py`暂时不支持Qwen3-TTS。Qwen3-TTS perf同时依赖三类不同结构的embedding，其中CodePredictor权重包含15组按codebook排列的embedding，不能按普通单表embedding方式转换。
 
 Qwen3-TTS需要以下三个二进制文件：
 
@@ -408,9 +427,149 @@ TTS模拟性能测试使用示例：
 # 准备六个HMM和quant_embedding.bin、quant_embedding_code_predictor.bin、text_embedding.bin。
 # 使用默认token_per_second=3、默认warm_up和单device 0，不保存WAV
 ./postmo_perf tts --model_name qwen3-tts --text_projection qwen3-tts/text_projection.hmm --talker_prefill qwen3-tts/talker_prefill.hmm --talker_decode qwen3-tts/talker_decode.hmm --code_predictor_prefill qwen3-tts/code_predictor_prefill.hmm --code_predictor_decode qwen3-tts/code_predictor_decode.hmm --stateful_decoder qwen3-tts/stateful_decoder.hmm --embedding qwen3-tts/quant_embedding.bin --code_embedding qwen3-tts/quant_embedding_code_predictor.bin --text_embedding qwen3-tts/text_embedding.bin --tts_audio_length 10.0
-# 保存最后一个正式loop的WAV并落盘性能结果
-./postmo_perf tts --model_name qwen3-tts --text_projection qwen3-tts/text_projection.hmm --talker_prefill qwen3-tts/talker_prefill.hmm --talker_decode qwen3-tts/talker_decode.hmm --code_predictor_prefill qwen3-tts/code_predictor_prefill.hmm --code_predictor_decode qwen3-tts/code_predictor_decode.hmm --stateful_decoder qwen3-tts/stateful_decoder.hmm --embedding qwen3-tts/quant_embedding.bin --code_embedding qwen3-tts/quant_embedding_code_predictor.bin --text_embedding qwen3-tts/text_embedding.bin --tts_audio_length 10.0 --token_per_second 3 --devices 0 --loop 3 --output_wav qwen3-tts/output.wav --dump_file qwen3-tts/perf_result.yaml
+# 依次测试3/4/5 token/s，每组保存最后一个正式loop的WAV并落盘性能结果
+./postmo_perf tts --model_name qwen3-tts --text_projection qwen3-tts/text_projection.hmm --talker_prefill qwen3-tts/talker_prefill.hmm --talker_decode qwen3-tts/talker_decode.hmm --code_predictor_prefill qwen3-tts/code_predictor_prefill.hmm --code_predictor_decode qwen3-tts/code_predictor_decode.hmm --stateful_decoder qwen3-tts/stateful_decoder.hmm --embedding qwen3-tts/quant_embedding.bin --code_embedding qwen3-tts/quant_embedding_code_predictor.bin --text_embedding qwen3-tts/text_embedding.bin --tts_audio_length 10.0 --token_per_second 3,4,5 --devices 0 --loop 3 --output_wav qwen3-tts/output.wav --dump_file qwen3-tts/perf_result.yaml
 ```
+
+TTS 的 `token_per_second` 支持单值或逗号分隔的多组速率，例如 `--token_per_second 3,4,5`。YAML 支持 `token_per_second: [3, 4, 5]` 或 `token_per_second: "3,4,5"`。各组共用 `tts_audio_length`，依次重新加载模型并独立执行 warmup、正式 loop 和平均值统计；日志与 YAML 使用 `perf_case_index`、`perf_case_total` 和本组 `token_per_second` 标识结果。所有组汇总到同一性能结果文件。
+
+多组指定 `--output_wav output.wav` 时，各组分别保存为 `output_case1_tps3.wav`、`output_case2_tps4.wav`、`output_case3_tps5.wav`；单组保持原文件名。每组的正文 token 数仍按 `ceil(tts_audio_length * token_per_second)` 推导，并受原有 fixed-frame 容量约束。
+
+#### Embedding 性能测试
+
+Embedding 使用 `postmo_perf embedding`，根据 HMM 输入输出处理数据和状态，无需模型类型参数。当前要求 XH2、单设备、batch=1、静态 `.hmm` 和小于 4 GiB 的原始 FP16 单表权重。
+
+在仓库根目录先转换对应模型权重，例如：
+
+```bash
+python3 tools/postmo_perf/convert_embed.py \
+  --path models/embedding/gte/output/xh2/hmquant/quant_embedding.pt
+```
+
+以下依次展示 GTE、Qwen3-Embedding、Qwen3-VL-Embedding 和 WeMM 的运行方式；制品路径及视觉规格按实际编译结果调整：
+
+```bash
+export HOUMO_TARGET=xh2
+
+tools/bin/postmo_perf embedding \
+  --prefill models/embedding/gte/output/xh2/gte-1.5b_prefill.hmm \
+  --embedding models/embedding/gte/output/xh2/hmquant/quant_embedding.bin \
+  --input 255,256,257,513 --devices 0 --loop 3 \
+  --dump_file embedding_result.yaml
+
+tools/bin/postmo_perf embedding \
+  --prefill models/embedding/qwen3-embedding/output/xh2/qwen3-embedding-8b_prefill.hmm \
+  --embedding models/embedding/qwen3-embedding/output/xh2/hmquant/quant_embedding.bin \
+  --input 255,256,257,513 --devices 0 --loop 3
+
+tools/bin/postmo_perf embedding \
+  --prefill /path/to/prefill.hmm --embedding /path/to/quant_embedding.bin \
+  --visual /path/to/visual.hmm --input 1024 --devices 0 --loop 3
+
+tools/bin/postmo_perf embedding \
+  --prefill /path/to/prefill.hmm --embedding /path/to/quant_embedding.bin \
+  --visual /path/to/visual_m96.hmm --input 1024 --devices 0 --loop 3
+
+# 配置文件路径相对于当前工作目录；先修改模板中的制品路径。
+tools/bin/postmo_perf embedding --config tools/postmo_perf/embedding_perf/configs/template.yaml
+```
+
+`--input 255,256,257,513` 表示四组顺序测试；每组独立 warmup、正式 loop 和汇总，每个 Stream 共用一次模型加载。YAML 可用 `input: [255, 256, 257, 513]` 或逗号字符串。Embedding 没有 Decode，不接受 `--output`。
+
+参数和负载约定：
+
+- `input` 为有效 Prefill token 总数，必须大于 0 且严格小于图的 KV context 容量；包括模拟视觉占位和提示词位置。Prefill 长度、hidden width 和 dtype 由图读取。
+- token 使用 mt19937 固定 seed 42，每轮相同；执行 Host embedding 查表，末块无效区域补零。多模态三轴使用相同递增位置，padding 位置重复最后一个有效位置，DeepStack 为零，linear attention mask 按有效长度填充。
+- 可选 Vision 每请求执行一次完整编译容量，使用固定像素模式、零位置/rotary 索引、0.25 插值权重和零 additive attention mask。输出会取回，但不融合进独立的模拟 Prefill 输入；不传 `visual` 时仅测 Prefill。
+- 每个请求重置 KV/局部状态；显式 conv/recurrent 输出使用独立输入输出缓冲，并在 Run+Sync 成功后交换。没有对应输出的 recurrent 输入遵循编译图的内部更新协议。
+- 每个 Prefill 块获取 hidden/embedding 输出；不执行 tokenizer、真实图片处理、pooling、normalize、检索、视觉缓存或视频调度。
+- `--devices` 优先于 `HOUMO_VISIBLE_DEVICES`，否则默认 0，最终只允许一个设备；`--batch` 只能为 1。`--no_warm_up` 关闭每组预热，`--LazyMode` 开启 Host lazy loading，`--interval` 为 300～60000 ms，默认 500。
+- YAML 路径相对于当前工作目录。flag 可写 true/false 或空值。所有 Stream 必须使用相同 dump_file，禁止在 root 和 Stream 两层同时设置。
+
+计时和结果：
+
+- 使用单调时钟；模型与权重加载、token ID 生成、固定辅助输入准备不计入请求耗时。逐块输入准备、查表/复制、状态绑定、SetInput、Run+Sync、GetOutput 计入对应执行阶段。
+- reset、execution、包含 reset 的请求时间及 requests/s 在终端和每轮/平均值日志中记录；YAML 按 LLM 结构输出每组正式 loop 的平均值。
+- YAML 仅使用 LLM 已有节点和字段：`PerfMetrics` 下包含 `PerfSettings`、`PerfResults`、`HostMonitor`（Linux）、`DeviceMonitor`、`ModelLoadMemory`。不再输出 `ModelMetadata`、`Loops`、`Average`、`Monitoring`，也不新增字段。
+- 不适用的 Decode、output、TTFT、TPOT、`e2e_tps` 字段省略；不会用输入 token 吞吐冒充 LLM 的输出 token 吞吐。`ModelName` 使用 Prefill 文件名（去除扩展名），不新增命令行参数。
+- `PerfSettings` 的设备、batch、loop、warmup、LazyMode、`monitor_interval` 和 `perf_case_index/perf_case_total` 与 LLM 一致；字段类型、监控单位和性能数值格式复用同一输出函数。
+- `e2e_latency` 使用排除 reset 的 execution 时间，单位秒；Prefill/Vision 时间单位 ms，输入速度单位 tokens/s，Vision 速度单位 images/s；`kvcache_mem` 为 KV 和局部状态输入的总容量，单位 MiB（与 LLM 相同，额外双缓冲不重复计入）。
+- `prefill_infer_time_avg` 沿用 LLM 的公式，即 Prefill Run+Sync 总时间除以有效输入 token 数（ms/token），不是每个 Prefill 调用的平均时间；`vision_infer_time_avg` 为本请求的一次 Vision Run+Sync 时间（ms）。
+- 使用公共 `logs/perf_dumper_<device>_<timestamp>.log` 和设备监控；监控统计覆盖当前 Stream 的加载、预热及正式测试，Linux 额外记录主机内存。日志/终端/YAML 写出不在请求计时内；监控在独立线程运行。
+- YAML 在全部测试成功后写出；出错返回非零，已经产生的日志可作为部分执行的诊断记录。
+
+| 原 embedding YAML 指标 | 对齐后的 LLM 字段 | 单位 |
+| --- | --- | --- |
+| `valid_input_tokens` | `PerfResults.input_token` | token |
+| `prefill_ms` / `visual_ms` | `prefill_time` / `vision_time` | ms |
+| `prefill_tokens_per_second` | `prefill_speed` | tokens/s |
+| `prefill_infer_tokens_per_second` | `prefill_infer_speed_avg` | tokens/s |
+| `embedding_ms` | `prefill_embedding_time` | ms |
+| `execution_ms` | `e2e_latency`（除以 1000） | s |
+| Prefill/Vision 加载时间 | `prefill_load_time` / `vision_load_time` | ms |
+
+`reset_ms`、`simulated_request_ms`、requests/s、调用次数及逐轮细项保留在日志/终端；不映射为含义不同的 LLM 字段。以上是 YAML 格式变更，不保留原 embedding 专属节点；LLM 原有输出保持不变。
+
+
+2026-10-15 使用 v1.6.0 制品、Linux XH2 device 0、batch=1 完成实机回归：
+
+| 模型 | 已验证负载 |
+| --- | --- |
+| GTE-Qwen2-1.5B-Instruct | 255/256/257/513/2047 tokens |
+| Qwen3-Embedding-8B | 255/256/257/513/8191 tokens |
+| Qwen3-VL-Embedding-2B | 1024 tokens，Prefill-only 和 896x896x2 Vision |
+| WeMM-Embedding-2B | 1024 tokens、256K context，Prefill-only 和 m96/m1536 Vision |
+
+context 越界和截断权重均已验证报错并返回 1，无 SIGABRT；先前 execution 指标已通过实机核对。此后仅对齐 YAML 序列化：execution 秒值改用 LLM 的 `e2e_latency`，新的输出结构待复测。WeMM m196/m384/m704、其他制品版本及其他平台未在此次验收中逐一验证。
+
+Embedding 目录使用 `include/embedding/` 存放头文件、`src/` 存放实现、`configs/` 存放配置；`embedding_perf.cc` 为入口。
+
+#### OCR 模型的 VLM 性能测试方式
+
+PaddleOCR-VL-1.6 和 GLM-OCR 的识别模型由 Vision、Prefill 和 Decode 组成，性能测试复用 `postmo_perf llm --visual` 入口，无需单独的 OCR 子命令或模型类型参数。
+
+**当前状态：以下命令说明制品与现有 VLM 参数的对应关系。当前 VLM 实现尚未完成这两个 OCR 的位置张量 shape/dtype、输入名称等图接口适配，也未完成实机验证；这些示例不代表当前版本已支持直接运行。**
+
+在仓库根目录准备对应模型的 HMM 和 embedding 权重后，可按以下方式组织测试命令。所有 HMM 和 embedding 必须来自同一模型、同一套匹配的制品；视觉文件名按实际编译规格调整。
+
+```bash
+export HOUMO_TARGET=xh2
+
+# PaddleOCR-VL-1.6：将单表 embedding 转为原始 FP16 .bin
+python3 tools/postmo_perf/convert_embed.py \
+  --path models/ocr/paddleocr-vl-1.6/output/xh2/hmquant/quant_embedding.pt
+
+# PaddleOCR-VL-1.6：896x896 Vision + 模拟 Prefill/Decode
+./tools/bin/postmo_perf llm \
+  --visual models/ocr/paddleocr-vl-1.6/output/xh2/paddleocr-vl-1.6-0.9b_visual_896x896.hmm \
+  --prefill models/ocr/paddleocr-vl-1.6/output/xh2/paddleocr-vl-1.6-0.9b_prefill.hmm \
+  --decode models/ocr/paddleocr-vl-1.6/output/xh2/paddleocr-vl-1.6-0.9b_decode.hmm \
+  --embedding models/ocr/paddleocr-vl-1.6/output/xh2/hmquant/quant_embedding.bin \
+  --input 1024 --output 128 --devices 0 --batch 1 --loop 3 \
+  --dump_file paddleocr_vl_perf.yaml
+
+# GLM-OCR：将单表 embedding 转为原始 FP16 .bin
+python3 tools/postmo_perf/convert_embed.py \
+  --path models/ocr/glm-ocr/output/xh2/hmquant/quant_embedding.pt
+
+# GLM-OCR：672x672x2 Vision + 模拟 Prefill/Decode
+./tools/bin/postmo_perf llm \
+  --visual models/ocr/glm-ocr/output/xh2/glm-ocr-0.9b_visual_672x672x2.hmm \
+  --prefill models/ocr/glm-ocr/output/xh2/glm-ocr-0.9b_prefill.hmm \
+  --decode models/ocr/glm-ocr/output/xh2/glm-ocr-0.9b_decode.hmm \
+  --embedding models/ocr/glm-ocr/output/xh2/hmquant/quant_embedding.bin \
+  --input 1024 --output 128 --devices 0 --batch 1 --loop 3 \
+  --dump_file glm_ocr_perf.yaml
+```
+
+测试负载与结果的含义：
+
+- `--visual` 指定实际编译的视觉规格，每轮执行一次 Vision；本入口使用模拟张量，不读取真实图片。
+- `--input` 是语言部分的总有效输入 token 数，包含模拟视觉占位和提示词位置。若希望接近某张图片的 Demo 负载，可参考该 Demo 报告的输入 token 数。
+- 现有 `llm` 路径的 `--output` 控制 Decode 执行次数，不包含 Prefill 产生的首 token；上例表示执行 128 次 Decode。输入与输出需预留足够的 context 容量，避免现有实现缩短输出负载。
+- 分别查看 Vision、Prefill 和 Decode 的总耗时以及 SetInput、Run+Sync、GetOutput 耗时。现有 TTFT 仅表示 Prefill 总耗时，不包含 Vision。
+- Vision 输出不会融合进模拟文本输入；结果用于描述指定负载下的阶段模型性能，不代表真实图片识别的完整端到端耗时，也不评估识别准确率。
+- GLM-OCR 的 layout/full pipeline 不在该测试范围内。需要真实图片识别及其前后处理耗时时，请使用各模型目录的 `demo.py`。
 
 #### 1.4.3 配置文件启动
 
@@ -420,8 +579,9 @@ TTS模拟性能测试使用示例：
 ./postmo_perf llm --config llm_perf/perf_config.yaml
 ./postmo_perf asr -c asr_perf/configs/template.yaml
 ./postmo_perf tts -c tts_perf/configs/template.yaml
+./postmo_perf embedding -c embedding_perf/configs/template.yaml
 ```
-配置文件启动等效于多次指令启动。每个工具只接受自己类型的 Streams，混合 LLM/ASR/TTS 会报错。LLM/VLM、ASR、TTS 的每个Stream都按相同优先级确定运行和监控设备：优先使用Stream中的`devices`；未配置时读取`HOUMO_VISIBLE_DEVICES`；环境变量也未设置时默认使用device 0。DeviceMonitor只监控该Stream最终选中的device。
+配置文件启动等效于多次指令启动。每个工具只接受自己类型的 Streams，混合不同子命令的参数会报错。LLM/VLM、ASR、TTS、Embedding 的每个Stream都按相同优先级确定运行和监控设备：优先使用Stream中的`devices`；未配置时读取`HOUMO_VISIBLE_DEVICES`；环境变量也未设置时默认使用device 0。DeviceMonitor只监控该Stream最终选中的device。
 
 LLM/VLM 配置文件参考 `llm_perf/perf_config.yaml`：
 ``` yaml
@@ -533,7 +693,7 @@ Streams:
     code_embedding: qwen3-tts/quant_embedding_code_predictor.bin
     text_embedding: qwen3-tts/text_embedding.bin
     tts_audio_length: 10.0
-    token_per_second: 3
+    token_per_second: [3, 4, 5]
     devices: "0"
     loop: 3
     output_wav: qwen3-tts/output.wav
@@ -541,11 +701,10 @@ Streams:
 dump_file: tts_perf_result.yaml
 ```
 
-**dump_file最外层的优先级高于Streams下的dump_file**
-- **如果外层dump_file不存在，则使用Streams下的dump_file。**
-- **外层dump_file存在时，则使用外层dump_file，忽略Streams下的dump_file。**
+**LLM/ASR/TTS 的 dump_file 最外层优先级高于 Streams 下的 dump_file：外层不存在时使用 Stream 的值，外层存在时忽略 Stream 的值。Embedding 禁止在两层同时设置，并要求所有 Stream 使用同一 dump_file。**
+
 上述模板等效于同时执行多次指令启动，用户可以根据实际需求自行配置。
-如果单个Streams条目内的input/output配置为多组参数，则会在单次模型加载和单次warm_up之后，按组顺序执行性能测试，并在yaml结果中保留每组测试结果。
+LLM/VLM 的多组 input/output 在单次模型加载和单次 warm_up 后按组执行；Embedding 的多组 input 共用模型加载，每组分别 warmup；TTS 的多组 token_per_second 每组重新加载并分别 warmup。各组结果均分别写入 YAML。
 
 ## 2.快速开始
 
@@ -629,6 +788,7 @@ build_win.bat
 # ASR / TTS
 ./postmo_perf asr -c asr_perf/configs/template.yaml
 ./postmo_perf tts -c tts_perf/configs/template.yaml
+./postmo_perf embedding -c embedding_perf/configs/template.yaml
 ```
 
 结果示例：

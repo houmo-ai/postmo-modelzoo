@@ -2,7 +2,7 @@
 #
 # File: convert_embed.py
 # Description:
-#   Convert embedding format - Tool to convert embedding weights from PyTorch format to binary format for different model types.
+#   Convert ordinary single-table token embeddings to raw FP16 binary rows.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,12 +17,9 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-import os
 import argparse
+from pathlib import Path
 import torch
-
-HOUMO_TARGET = os.getenv("HOUMO_TARGET")
-assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 
 
 def parse_args():
@@ -80,19 +77,20 @@ def _load_embedding_weight(embedding_path):
     )
 
 
-if __name__ == "__main__":
+def main():
     args = parse_args()
-    embedding_path = args.path
-    if os.path.exists(embedding_path) and embedding_path.endswith(".pt"):
-        embedding_weight = _load_embedding_weight(embedding_path)
-        if embedding_weight.dtype == torch.bfloat16:
-            embedding_weight = embedding_weight.float().half()
+    embedding_path = Path(args.path)
+    if not embedding_path.is_file() or embedding_path.suffix != ".pt":
+        raise ValueError("Invalid embedding path (expect existing .pt file)")
+    weight = _load_embedding_weight(embedding_path)
+    if weight.ndim != 2 or min(weight.shape) <= 0:
+        raise ValueError("Embedding weight must be a nonempty [vocabulary, hidden] table")
+    # All postmo_perf single-table consumers expect raw FP16 rows.
+    data = weight.detach().to(device="cpu", dtype=torch.float16).contiguous()
+    output_path = embedding_path.with_suffix(".bin")
+    data.numpy().tofile(output_path)
+    print(f"Saved FP16 embedding {tuple(data.shape)} to {output_path}")
 
-        embedding_data = embedding_weight.detach().cpu().numpy()
-        output_path = embedding_path.replace(".pt", ".bin")
-        embedding_data.tofile(output_path)
-        print(f"embeding file saved to {output_path}")
-    else:
-        raise ValueError(
-            f"Invalid embedding path (expect existing .pt file): {embedding_path}"
-        )
+
+if __name__ == "__main__":
+    main()

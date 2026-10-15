@@ -67,7 +67,8 @@ class PerfDumper {
                 const HostMemoryInfo &host_mem_info,
                 const HostMemoryInfo &max_host_mem_info,
                 const std::unordered_map<int, DeviceStats> &post_init_dev_stats,
-                const std::unordered_map<int, DeviceStats> &end_device_stats);
+                const std::unordered_map<int, DeviceStats> &end_device_stats,
+                bool embedding_only = false);
 
   void showPerfBrief(
       const PerfSettings &perf_settings,
@@ -109,6 +110,8 @@ class PerfDumper {
 #endif
 
   void generateYamlFile();
+
+  void writeEmbeddingPerf(const YAML::Node& record);
 
   ~PerfDumper();
 

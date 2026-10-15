@@ -3,7 +3,7 @@
  *
  * File: postmo_perf.cc
  * Description:
- *   Unified command entry point for LLM/VLM, ASR, and TTS performance tests.
+ *   Unified entry point for LLM/VLM, ASR, TTS and embedding performance.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -31,15 +31,17 @@ namespace {
 void ShowHelp(const char* program) {
   std::cout << "postmo_perf - unified performance tool entrypoint\n\n"
             << "Usage:\n"
-            << "  " << program << " <llm|asr|tts> [options...]\n\n"
+            << "  " << program << " <llm|asr|tts|embedding> [options...]\n\n"
             << "Commands:\n"
             << "  llm    Run LLM/VLM performance tests\n"
             << "  asr    Run ASR performance tests\n"
-            << "  tts    Run TTS performance tests\n\n"
+            << "  tts    Run TTS performance tests\n"
+            << "  embedding  Run simulated embedding performance tests\n\n"
             << "Examples:\n"
             << "  " << program << " llm --help\n"
             << "  " << program << " asr --help\n"
-            << "  " << program << " tts --help\n";
+            << "  " << program << " tts --help\n"
+            << "  " << program << " embedding --help\n";
 }
 
 using PerfEntrypoint = int (*)(int, char**);
@@ -48,6 +50,7 @@ PerfEntrypoint ResolveEntrypoint(const std::string& command) {
   if (command == "llm") return RunLlmPerfMain;
   if (command == "asr") return RunAsrPerfMain;
   if (command == "tts") return RunTtsPerfMain;
+  if (command == "embedding") return RunEmbeddingPerfMain;
   return nullptr;
 }
 

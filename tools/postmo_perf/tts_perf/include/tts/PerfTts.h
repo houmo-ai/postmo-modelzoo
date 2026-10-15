@@ -43,6 +43,8 @@ struct TtsPerfSettings {
 
   double requested_audio_length_s = 0.0;
   int token_per_second = 3;
+  int perf_case_index = 1;
+  int perf_case_total = 1;
   size_t body_text_tokens = 0;
   size_t text_projection_tokens = 0;
   size_t target_codec_frames = 0;

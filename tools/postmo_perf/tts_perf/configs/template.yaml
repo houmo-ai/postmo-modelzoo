@@ -10,7 +10,7 @@ Streams:
     code_embedding: qwen3-tts/quant_embedding_code_predictor.bin
     text_embedding: qwen3-tts/text_embedding.bin
     tts_audio_length: 10.0
-    token_per_second: 3
+    token_per_second: [3, 4, 5]  # Also accepts "3,4,5" or a single integer
     devices: "0"
     loop: 3
     output_wav: qwen3-tts/output.wav

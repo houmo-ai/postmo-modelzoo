@@ -1,0 +1,9 @@
+set(EMBEDDING_PERF_SOURCES
+  ${CMAKE_CURRENT_LIST_DIR}/src/embedding_settings.cc
+  ${CMAKE_CURRENT_LIST_DIR}/src/embedding_runner.cc
+  ${CMAKE_CURRENT_LIST_DIR}/embedding_perf.cc
+)
+set(EMBEDDING_PERF_INCLUDE_DIRS
+  ${CMAKE_CURRENT_LIST_DIR}
+  ${CMAKE_CURRENT_LIST_DIR}/include
+)

@@ -165,6 +165,13 @@ void PerfDumper::setYamlFile(const std::string &yaml_file, bool run_yaml_perf) {
   }
 }
 
+void PerfDumper::writeEmbeddingPerf(const YAML::Node& record) {
+  YAML::Emitter output;
+  output << record;
+  if (!output.good()) throw std::runtime_error("Cannot serialize embedding result");
+  get_perf_logger(log_file)->info("{}", output.c_str());
+}
+
 #ifdef POSTMO_PERF_LLM
 void PerfDumper::dumpPerf(
     const PerfSettings &perf_settings,
@@ -172,7 +179,8 @@ void PerfDumper::dumpPerf(
     const HostMemoryInfo &host_mem_info,
     const HostMemoryInfo &max_host_mem_info,
     const std::unordered_map<int, DeviceStats> &post_init_dev_stats,
-    const std::unordered_map<int, DeviceStats> &end_device_stats) {
+    const std::unordered_map<int, DeviceStats> &end_device_stats,
+    bool embedding_only) {
   if (dump_file.empty()) return;
   if (init_yaml) {
     root.reset();
@@ -252,6 +260,19 @@ void PerfDumper::dumpPerf(
   model_perf_results["TPOT"] = format_double(results.metrics.tpot);
   model_perf_results["e2e_latency"] = format_double(results.metrics.e2e_time);
   model_perf_results["e2e_tps"] = format_double(results.metrics.e2e_tps);
+
+  if (embedding_only) {
+    // Reuse the LLM schema, omitting generation-only fields for vector encoding.
+    for (const auto* key : {"decode", "output", "warm_up_output", "skip_perf"}) {
+      model_perf_settings.remove(key);
+    }
+    for (const auto* key : {"output_token", "decode_load_time", "decode_time",
+                           "decode_speed", "decode_infer_time_avg",
+                           "decode_infer_speed_avg", "decode_embedding_time",
+                           "TTFT", "TPOT", "e2e_tps"}) {
+      model_perf_results.remove(key);
+    }
+  }
 
   // Host Monitor
 #if defined(__linux__)
@@ -460,6 +481,8 @@ void PerfDumper::dumpTtsPerf(
   model_perf_settings["nominal_audio_length_s"] =
       perf_settings.nominal_audio_length_s;
   model_perf_settings["token_per_second"] = perf_settings.token_per_second;
+  model_perf_settings["perf_case_index"] = perf_settings.perf_case_index;
+  model_perf_settings["perf_case_total"] = perf_settings.perf_case_total;
   model_perf_settings["body_text_tokens"] = perf_settings.body_text_tokens;
   model_perf_settings["text_projection_tokens"] =
       perf_settings.text_projection_tokens;
@@ -588,7 +611,9 @@ void PerfDumper::writeTtsPerfBrief(const TtsPerfSettings &perf_settings,
                  name, time_ms, count, average_ms);
   };
 
-  logger->info("TTS Perf Loop: {}/{}", loop_index, perf_settings.loop);
+  logger->info("TTS Perf Case: {}/{} | Loop: {}/{}",
+               perf_settings.perf_case_index, perf_settings.perf_case_total,
+               loop_index, perf_settings.loop);
   logger->info("  Model: {}", perf_settings.model_name);
   logger->info("  Mode: streaming fixed-frame");
   logger->info("  Requested Audio: {:.3f} s | Nominal Audio: {:.3f} s",

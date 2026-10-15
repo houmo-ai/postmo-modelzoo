@@ -8,6 +8,7 @@ add_qwen3_tts_streaming_frontend(postmo_perf_qwen3_tts_frontend)
 include(${CMAKE_CURRENT_SOURCE_DIR}/llm_perf/CMakeLists.txt)
 include(${CMAKE_CURRENT_SOURCE_DIR}/asr_perf/CMakeLists.txt)
 include(${CMAKE_CURRENT_SOURCE_DIR}/tts_perf/CMakeLists.txt)
+include(${CMAKE_CURRENT_SOURCE_DIR}/embedding_perf/CMakeLists.txt)
 
 set(POSTMO_PERF_SOURCES
   ${POSTMO_PERF_COMMON_SOURCES}
@@ -15,6 +16,7 @@ set(POSTMO_PERF_SOURCES
   ${LLM_PERF_SOURCES}
   ${ASR_PERF_SOURCES}
   ${TTS_PERF_SOURCES}
+  ${EMBEDDING_PERF_SOURCES}
 )
 
 add_executable(postmo_perf ${POSTMO_PERF_SOURCES})
@@ -23,6 +25,7 @@ target_include_directories(postmo_perf PRIVATE
   ${LLM_PERF_INCLUDE_DIRS}
   ${ASR_PERF_INCLUDE_DIRS}
   ${TTS_PERF_INCLUDE_DIRS}
+  ${EMBEDDING_PERF_INCLUDE_DIRS}
   ${CMAKE_CURRENT_SOURCE_DIR}/common/include
 )
 target_compile_definitions(postmo_perf PRIVATE
@@ -33,7 +36,7 @@ target_compile_definitions(postmo_perf PRIVATE
 postmo_perf_link_common(postmo_perf postmo_perf_qwen3_tts_frontend)
 
 install(TARGETS postmo_perf DESTINATION .)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/llm_perf/convert_embed.py
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/convert_embed.py
         DESTINATION .
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
                     GROUP_READ GROUP_EXECUTE

@@ -3,7 +3,7 @@
  *
  * File: postmo_perf_entrypoints.h
  * Description:
- *   Declares the LLM/VLM, ASR, and TTS subcommand entry points.
+ *   Declares LLM/VLM, ASR, TTS and embedding subcommand entry points.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,5 +26,6 @@
 int RunLlmPerfMain(int argc, char* argv[]);
 int RunAsrPerfMain(int argc, char* argv[]);
 int RunTtsPerfMain(int argc, char* argv[]);
+int RunEmbeddingPerfMain(int argc, char* argv[]);
 
 #endif  // POSTMO_PERF_ENTRYPOINTS_H_

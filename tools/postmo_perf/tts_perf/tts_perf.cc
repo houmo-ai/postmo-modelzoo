@@ -59,7 +59,7 @@ static void ShowTtsHelp(char* argv[]) {
          "  --tts_audio_length NUM       Requested audio length in seconds; "
          "must be finite and > 0 (required).\n"
          "  --token_per_second NUM       Simulated text tokens per second "
-         "(positive integer, default: 3).\n"
+         "(comma-separated positive integers, default: 3).\n"
          "  --devices NUM                Single device id (default: CLI, "
          "HOUMO_VISIBLE_DEVICES, or 0).\n"
          "  --loop NUM                   Loop test rounds (default: 1).\n"
