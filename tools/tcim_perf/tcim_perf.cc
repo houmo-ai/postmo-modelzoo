@@ -32,6 +32,7 @@
 #include <future>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -73,7 +74,7 @@ extern "C" {
 #define COLOR_CYAN "\x1b[96;20m"
 #define COLOR_RESET "\x1b[0m"
 
-#define GET_TIME() std::chrono::system_clock::now()
+#define GET_PERF_TIME() std::chrono::steady_clock::now()
 #define GET_COST(start, end) \
   std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()
 
@@ -106,18 +107,18 @@ typedef struct {
   int warm_up = 0;
   bool infer_only = false;
   bool is_result_check = true;
-  uint32_t infer_min_cost = 99999;
-  uint32_t infer_max_cost = 0;
-  uint32_t infer_total_cost = 0;
-  uint32_t input_min_cost = 99999;
-  uint32_t input_max_cost = 0;
-  uint32_t input_total_cost = 0;
-  uint32_t output_min_cost = 99999;
-  uint32_t output_max_cost = 0;
-  uint32_t output_total_cost = 0;
-  uint32_t e2e_min_cost = 99999;
-  uint32_t e2e_max_cost = 0;
-  uint32_t e2e_total_cost = 0;
+  uint64_t infer_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t infer_max_cost = 0;
+  uint64_t infer_total_cost = 0;
+  uint64_t input_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t input_max_cost = 0;
+  uint64_t input_total_cost = 0;
+  uint64_t output_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t output_max_cost = 0;
+  uint64_t output_total_cost = 0;
+  uint64_t e2e_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t e2e_max_cost = 0;
+  uint64_t e2e_total_cost = 0;
 } ThreadInfo;
 
 typedef struct {
@@ -674,17 +675,17 @@ int PrepareOptGolden(PooledModule *pooled_md, tcim::Module *module,
 
 int ModulePoolFunc(ModulePool *module_pool, int tid, int did, ThreadInfo &info,
                    TaskQueue &qin, TaskQueue &qout, Barrier &barrier) {
-  auto start = GET_TIME();
-  auto end = GET_TIME();
+  auto start = GET_PERF_TIME();
+  auto end = GET_PERF_TIME();
   int ret = 0;
   float cost = 0.0;
   // load model
-  start = GET_TIME();
+  start = GET_PERF_TIME();
   std::unique_lock<std::mutex> lock_xx(qin.mutex);
   auto option = tcim::Module::Option(info.weight_manager);
   auto pooled_md = module_pool->Load(info.model_path, option);
   lock_xx.unlock();
-  end = GET_TIME();
+  end = GET_PERF_TIME();
   cost = GET_COST(start, end) / 1000.0 / info.warm_up;
   if (pooled_md == nullptr) {
     barrier.barrier();
@@ -699,12 +700,12 @@ int ModulePoolFunc(ModulePool *module_pool, int tid, int did, ThreadInfo &info,
     // warm up
     std::lock_guard<std::mutex> lock_in(qin.mutex);
     auto task0 = qin.queue.front();
-    std::vector<int32_t> wm_perf_stats;
-    start = GET_TIME();
+    std::vector<int64_t> wm_perf_stats;
+    start = GET_PERF_TIME();
     for (int i = 0; i < info.warm_up; i++) {
       ret = pooled_md->Infer(task0.data_in, task0.data_out, wm_perf_stats, 1);
     }
-    end = GET_TIME();
+    end = GET_PERF_TIME();
     cost = GET_COST(start, end) / 1000.0 / info.warm_up;
     LOG_INFO("Device {} Thread {} Warm Up {} average cost {} ms.", did, tid,
              info.warm_up, cost);
@@ -734,12 +735,25 @@ int ModulePoolFunc(ModulePool *module_pool, int tid, int did, ThreadInfo &info,
               task.req_id);
     tcim::Module::RunOption run_option;
     run_option.Rounds(info.loop_num);
-    std::vector<int32_t> perf_stats;
-    start = GET_TIME();
+    std::vector<int64_t> perf_stats;
+    start = GET_PERF_TIME();
     ret = pooled_md->Infer(task.data_in, task.data_out, perf_stats, infer_stage,
                            run_option);
-    end = GET_TIME();
+    end = GET_PERF_TIME();
     cost = GET_COST(start, end);
+
+    if (ret != tcim::Status::OK || perf_stats.size() < 3 ||
+        perf_stats[0] < 0 || perf_stats[1] < 0 || perf_stats[2] < 0) {
+      LOG_ERROR(
+          "Device {} Thread {} received invalid module pool perf stats for "
+          "task {}.",
+          did, tid, task.req_id);
+      return -1;
+    }
+
+    const auto input_cost = static_cast<uint64_t>(perf_stats[0]);
+    const auto infer_cost = static_cast<uint64_t>(perf_stats[1]);
+    const auto output_cost = static_cast<uint64_t>(perf_stats[2]);
 
     info.e2e_total_cost += cost;
     if (info.e2e_max_cost < cost) {
@@ -753,23 +767,17 @@ int ModulePoolFunc(ModulePool *module_pool, int tid, int did, ThreadInfo &info,
     }
     if (info.e2e_min_cost > cost) info.e2e_min_cost = cost;
 
-    info.input_total_cost += perf_stats[0];
-    if (info.input_max_cost < perf_stats[0])
-      info.input_max_cost = perf_stats[0];
-    if (info.input_min_cost > perf_stats[0])
-      info.input_min_cost = perf_stats[0];
+    info.input_total_cost += input_cost;
+    if (info.input_max_cost < input_cost) info.input_max_cost = input_cost;
+    if (info.input_min_cost > input_cost) info.input_min_cost = input_cost;
 
-    info.infer_total_cost += perf_stats[1];
-    if (info.infer_max_cost < perf_stats[1])
-      info.infer_max_cost = perf_stats[1];
-    if (info.infer_min_cost > perf_stats[1])
-      info.infer_min_cost = perf_stats[1];
+    info.infer_total_cost += infer_cost;
+    if (info.infer_max_cost < infer_cost) info.infer_max_cost = infer_cost;
+    if (info.infer_min_cost > infer_cost) info.infer_min_cost = infer_cost;
 
-    info.output_total_cost += perf_stats[2];
-    if (info.output_max_cost < perf_stats[2])
-      info.output_max_cost = perf_stats[2];
-    if (info.output_min_cost > perf_stats[2])
-      info.output_min_cost = perf_stats[2];
+    info.output_total_cost += output_cost;
+    if (info.output_max_cost < output_cost) info.output_max_cost = output_cost;
+    if (info.output_min_cost > output_cost) info.output_min_cost = output_cost;
 
     if (!info.infer_only) {
       std::unique_lock<std::mutex> lock_out(qout.mutex);
@@ -789,16 +797,16 @@ int ModulePoolFunc(ModulePool *module_pool, int tid, int did, ThreadInfo &info,
 
 int StreamEngineFunc(int tid, int did, ThreadInfo &info, StreamEngine *engine,
                      TaskQueue &qin, TaskQueue &qout, Barrier &barrier) {
-  auto start = GET_TIME();
-  auto end = GET_TIME();
+  auto start = GET_PERF_TIME();
+  auto end = GET_PERF_TIME();
   float cost = 0.0;
   // load model
-  start = GET_TIME();
+  start = GET_PERF_TIME();
   std::unique_lock<std::mutex> lock_xx(qin.mutex);
   auto option = tcim::Module::Option(info.weight_manager);
   auto module = tcim::Module::LoadFromFile(info.model_path, option);
   lock_xx.unlock();
-  end = GET_TIME();
+  end = GET_PERF_TIME();
   cost = GET_COST(start, end) / 1000.0 / info.warm_up;
   if (module.GetInitStatus() != tcim::Status::OK) {
     barrier.barrier();
@@ -817,12 +825,12 @@ int StreamEngineFunc(int tid, int did, ThreadInfo &info, StreamEngine *engine,
       module.SetInput(tensor.first, tensor.second);
     }
     lock_in.unlock();
-    start = GET_TIME();
+    start = GET_PERF_TIME();
     for (int i = 0; i < info.warm_up; i++) {
       module.Run(false);
     }
     module.Sync();
-    end = GET_TIME();
+    end = GET_PERF_TIME();
     cost = GET_COST(start, end) / 1000.0 / info.warm_up;
     LOG_INFO("Device {} Thread {} Warm Up {} average cost {} ms.", did, tid,
              info.warm_up, cost);
@@ -850,13 +858,13 @@ int StreamEngineFunc(int tid, int did, ThreadInfo &info, StreamEngine *engine,
 
     LOG_DEBUG("Device {} Thread {} ready to infer task {}", did, tid,
               task.req_id);
-    start = GET_TIME();
+    start = GET_PERF_TIME();
     if (!info.infer_only) {
       for (auto &tensor : task.data_in) {
         module.SetInput(tensor.first, tensor.second);
       }
     }
-    auto input_end = GET_TIME();
+    auto input_end = GET_PERF_TIME();
     auto ipt_cost = GET_COST(start, input_end);
     info.input_total_cost += ipt_cost;
     if (info.input_max_cost < ipt_cost) info.input_max_cost = ipt_cost;
@@ -866,7 +874,7 @@ int StreamEngineFunc(int tid, int did, ThreadInfo &info, StreamEngine *engine,
     run_option.Rounds(info.loop_num);
     engine->RunSync(module, run_option);
 
-    auto infer_end = GET_TIME();
+    auto infer_end = GET_PERF_TIME();
     auto infer_cost = GET_COST(input_end, infer_end);
     info.infer_total_cost += infer_cost;
     if (info.infer_max_cost < infer_cost) info.infer_max_cost = infer_cost;
@@ -874,15 +882,15 @@ int StreamEngineFunc(int tid, int did, ThreadInfo &info, StreamEngine *engine,
 
     if (!info.infer_only) {
       for (auto &tensor : task.data_out) {
-        // auto output_start = GET_TIME();
+        // auto output_start = GET_PERF_TIME();
         module.GetOutput(tensor.first, tensor.second);
-        // auto output_end = GET_TIME();
+        // auto output_end = GET_PERF_TIME();
         // cost = GET_COST(output_start, output_end);
         // std::cout << "GetOutput " << tensor.first << ": " << cost / 1000.0
         // << " ms" << std::endl;
       }
     }
-    end = GET_TIME();
+    end = GET_PERF_TIME();
     auto opt_cost = GET_COST(infer_end, end);
     info.output_total_cost += opt_cost;
     if (info.output_max_cost < opt_cost) info.output_max_cost = opt_cost;
@@ -918,8 +926,8 @@ int StreamEngineFunc(int tid, int did, ThreadInfo &info, StreamEngine *engine,
 void MainThreadWarm(PooledModule *pooled_md, tcim::Module *module, int warm_up,
                     std::map<std::string, tcim::Tensor> &input_datas,
                     std::map<std::string, tcim::Tensor> &output_golden) {
-  auto start = GET_TIME();
-  auto end = GET_TIME();
+  auto start = GET_PERF_TIME();
+  auto end = GET_PERF_TIME();
 
   // create tmp outputs
   std::map<std::string, tcim::Tensor> output_datas;
@@ -931,22 +939,22 @@ void MainThreadWarm(PooledModule *pooled_md, tcim::Module *module, int warm_up,
   }
 
   if (pooled_md != nullptr) {
-    std::vector<int32_t> wm_perf_stats;
-    start = GET_TIME();
+    std::vector<int64_t> wm_perf_stats;
+    start = GET_PERF_TIME();
     for (int i = 0; i < warm_up; i++) {
       auto ret = pooled_md->Infer(input_datas, output_datas, wm_perf_stats, 1);
     }
-    end = GET_TIME();
+    end = GET_PERF_TIME();
   } else {
     for (auto &tensor : input_datas) {
       module->SetInput(tensor.first, tensor.second);
     }
-    start = GET_TIME();
+    start = GET_PERF_TIME();
     for (int i = 0; i < warm_up; i++) {
       module->Run(false);
     }
     module->Sync();
-    end = GET_TIME();
+    end = GET_PERF_TIME();
   }
   auto cost = GET_COST(start, end) / 1000.0 / warm_up;
   LOG_INFO("Main Thread Warm Up {} average cost {} ms.", warm_up, cost);
@@ -956,18 +964,18 @@ void ProcessPerfResults(
     const ThreadInfo *thread_info, size_t thread_num, int loop_num,
     int sample_num, int batch, float total_cost, const std::string &output_path,
     const std::map<std::string, tcim::Tensor> &input_datas) {
-  uint32_t infer_min_cost = 999999;
-  uint32_t infer_max_cost = 0;
-  uint32_t infer_total_cost = 0;
-  uint32_t input_min_cost = 999999;
-  uint32_t input_max_cost = 0;
-  uint32_t input_total_cost = 0;
-  uint32_t output_min_cost = 999999;
-  uint32_t output_max_cost = 0;
-  uint32_t output_total_cost = 0;
-  uint32_t e2e_min_cost = 999999;
-  uint32_t e2e_max_cost = 0;
-  uint32_t e2e_total_cost = 0;
+  uint64_t infer_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t infer_max_cost = 0;
+  uint64_t infer_total_cost = 0;
+  uint64_t input_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t input_max_cost = 0;
+  uint64_t input_total_cost = 0;
+  uint64_t output_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t output_max_cost = 0;
+  uint64_t output_total_cost = 0;
+  uint64_t e2e_min_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t e2e_max_cost = 0;
+  uint64_t e2e_total_cost = 0;
 
   for (int i = 0; i < thread_num; i++) {
     if (thread_info[i].infer_min_cost < infer_min_cost) {
@@ -1081,8 +1089,8 @@ int PerfFunc(CliArguments &arguments) {
   std::string hm_target = "";
   bool is_result_check = true;
   int device_id = 0;
-  auto start = GET_TIME();
-  auto end = GET_TIME();
+  auto start = GET_PERF_TIME();
+  auto end = GET_PERF_TIME();
   auto cost = GET_COST(start, end);
   int ret = 0;
 
@@ -1294,7 +1302,7 @@ int PerfFunc(CliArguments &arguments) {
     barrier.wait();
     barrier.reset();
     LOG_INFO("Interval Mode, push a task every {} milliseconds.", interval);
-    start = GET_TIME();
+    start = GET_PERF_TIME();
   }
 
   // the task index should start from 1
@@ -1341,7 +1349,7 @@ int PerfFunc(CliArguments &arguments) {
     LOG_INFO("Sample queue size is: {}", (qin.queue.size() - 1));
     barrier.wait();
     barrier.reset();
-    start = GET_TIME();
+    start = GET_PERF_TIME();
   }
 
   // wait all threads done
@@ -1351,7 +1359,7 @@ int PerfFunc(CliArguments &arguments) {
       LOG_ERROR("Execute thread {} failed.", i);
     }
   }
-  end = GET_TIME();
+  end = GET_PERF_TIME();
   LOG_INFO("All Perf threads done.");
 
   // check result

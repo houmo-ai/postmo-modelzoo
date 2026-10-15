@@ -26,7 +26,9 @@
 #include <unistd.h>
 
 #include <cassert>
+#include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -56,7 +58,7 @@ typedef struct InferTask {
   std::shared_ptr<std::condition_variable> cv;
   bool is_end = false;
   int infer_stage = 0;
-  int32_t* stats_vals = nullptr;
+  int64_t* stats_vals = nullptr;
 
   InferTask() : is_end(true) {}
 
@@ -72,7 +74,7 @@ typedef struct InferTask {
         option(opt) {
     mutex = std::make_shared<std::mutex>();
     cv = std::make_shared<std::condition_variable>();
-    stats_vals = new int32_t[3];
+    stats_vals = new int64_t[3];
     stats_vals[0] = 0;
     stats_vals[1] = 0;
     stats_vals[2] = 0;
@@ -321,7 +323,7 @@ class PooledModule {
   inline tcim::Status Infer(
       const std::map<std::string, tcim::Tensor>& inputs,
       std::map<std::string, tcim::Tensor>& outputs,
-      std::vector<int32_t>& perf_stats, int infer_stage = 0,
+      std::vector<int64_t>& perf_stats, int infer_stage = 0,
       const tcim::Module::RunOption& option = tcim::Module::RunOption());
   /**
    * @brief Get the statistical information of the current PooledModule object.
@@ -371,12 +373,15 @@ tcim::TensorInfo PooledModule::GetInputInfo(const std::string& name,
 }
 
 tcim::Tensor PooledModule::GetInput(const std::string& name) {
-  return module_->GetInput(name);
+  return module_->GetDevInput(name);
 }
 
 int PooledModule::GetInput(const std::string& name, tcim::Tensor& tensor) {
-  int ret = module_->GetInput(name, tensor);
-  return ret;
+  auto input = module_->GetDevInput(name);
+  if (input.GetInitStatus() != tcim::Status::OK) {
+    return input.GetInitStatus();
+  }
+  return input.CopyTo(tensor);
 }
 
 size_t PooledModule::GetOutputNum() { return module_->GetOutputNum(); }
@@ -398,7 +403,7 @@ std::string PooledModule::GetCustomMsg() { return module_->GetCustomMsg(); }
 tcim::Status PooledModule::Infer(
     const std::map<std::string, tcim::Tensor>& inputs,
     std::map<std::string, tcim::Tensor>& outputs,
-    std::vector<int32_t>& perf_stats, int infer_stage,
+    std::vector<int64_t>& perf_stats, int infer_stage,
     const tcim::Module::RunOption& option) {
   if (CheckModulePool()) {
     LOG_ERROR("Please initialize the ModulePool first.");
@@ -415,7 +420,7 @@ tcim::Status PooledModule::Infer(
 
   InferTask task(model_name_, module_, inputs, outputs, infer_stage, option);
 
-  auto start = GET_TIME();
+  auto start = std::chrono::steady_clock::now();
   std::unique_lock<std::mutex> run_lock(*task.mutex);
   std::unique_lock<std::mutex> queue_lock(*(task_queue_->mutex));
   LOG_DEBUG("==> PooledModule ({}){} push task into task queue.",
@@ -426,7 +431,7 @@ tcim::Status PooledModule::Infer(
   LOG_DEBUG("PooledModule ({}){} is waiting task done...",
             reinterpret_cast<void*>(this), model_name_);
   task.cv->wait(run_lock);
-  auto end = GET_TIME();
+  auto end = std::chrono::steady_clock::now();
   auto cost = GET_COST(start, end) / 1000.0;
 
   LOG_DEBUG(
@@ -725,8 +730,8 @@ int ModulePool::LoadModule(bool is_file, const std::string& module_name,
 void ModulePool::InferThread(int stream_id,
                              std::shared_ptr<InferTaskQueue> qin) {
   LOG_DEBUG("===> ModulePool InferThread start, stream id:{}", stream_id);
-  auto start = GET_TIME();
-  auto end = GET_TIME();
+  auto start = std::chrono::steady_clock::now();
+  auto end = std::chrono::steady_clock::now();
   tcim::Stream stream = streams_[stream_id];
   StreamStats stream_stats = {0};
   {
@@ -783,42 +788,42 @@ void ModulePool::InferThread(int stream_id,
     // 5. set input
     if (task.infer_stage < 2) {
       LOG_DEBUG("ModulePool InferThread, stream id:{}, set input.", stream_id);
-      start = GET_TIME();
+      start = std::chrono::steady_clock::now();
       for (const auto& input : task.inputs) {
         module->SetInput(input.first, input.second);
       }
-      end = GET_TIME();
+      end = std::chrono::steady_clock::now();
       task.stats_vals[0] = GET_COST(start, end);
     }
 
     if ((task.infer_stage == 0 || task.infer_stage == 2) &&
         (outputs_device == tcim::Device::HDPL)) {
       // 6. set output
-      start = GET_TIME();
+      start = std::chrono::steady_clock::now();
       for (auto& output : task.outputs) {
-        module->SetOutput(output.first, output.second);
+        module->SetDevOutput(output.first, output.second);
       }
-      end = GET_TIME();
+      end = std::chrono::steady_clock::now();
       task.stats_vals[2] = GET_COST(start, end);
     }
 
     LOG_DEBUG("InferThread stream {} start inference", stream_id);
     // 7. run and sync
-    start = GET_TIME();
+    start = std::chrono::steady_clock::now();
     module->Run(false, task.option);
     module->Sync();
-    end = GET_TIME();
+    end = std::chrono::steady_clock::now();
     task.stats_vals[1] = GET_COST(start, end);
 
     if ((task.infer_stage == 0 || task.infer_stage == 2) &&
         outputs_device == tcim::Device::CPU) {
       LOG_DEBUG("InferThread stream {} start get output", stream_id);
       // 8. get output
-      start = GET_TIME();
+      start = std::chrono::steady_clock::now();
       for (auto& output : task.outputs) {
         module->GetOutput(output.first, output.second);
       }
-      end = GET_TIME();
+      end = std::chrono::steady_clock::now();
       task.stats_vals[2] = GET_COST(start, end);
     }
 
