@@ -57,10 +57,10 @@ if should_run_step "demo"; then
     echo "Execute demo."
     python3 demo.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
 
-    if command -v llm_perf &>/dev/null; then
+    if command -v postmo_perf &>/dev/null; then
         echo "Execute performance case (${MODEL_NAME}-${MODEL_SIZE})."
         cd "${SCRIPT_DIR}"
-        llm_perf --encode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_encode.hmm" \
+        postmo_perf asr --encode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_encode.hmm" \
             --prefill "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_prefill.hmm" \
             --decode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_decode.hmm" \
             --no_warm_up

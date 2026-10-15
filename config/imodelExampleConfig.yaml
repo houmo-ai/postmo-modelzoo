@@ -873,15 +873,16 @@ hmatc:
 #         script: ../tools/bandwidth_perf/run.sh
 #   test:
 #     - tools_bandwidth_perf_test
-llm_perf:
+postmo_perf:
   include:
-    - tools/llm_perf
+    - tools/postmo_perf
   exclude: null
   example_case: null
   test:
     - asr_qwen3-asr_test
     - tts_qwen3_tts_test
     - llm_qwen3.5_tool_test
+    - embedding_wemm-embedding_test
 hmeval_examples_llm:
   include:
     - hmeval

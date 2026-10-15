@@ -18,7 +18,7 @@ show_model_help() {
     echo "  --dflash                Enable DFlash2 mode (qwen3.8-27b). Demo uses python/demo_dflash.py."
     echo "  --argmax                Download token-argmax HMM packages (qwen3.8-27b) and run scheme B demo."
     echo "  --lora                   Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
-    echo "  --ndevice               Number of devices for python demos, cpp demo, and llm_perf. Default: 1."
+    echo "  --ndevice               Number of devices for python demos, cpp demo, and postmo_perf. Default: 1."
     echo "  --context_length        Context length for get_model.py and build.py, such as 128k, 256k, or a token count."
     echo "                          Default: MTP 128k; DFlash2 128k (256k when ndevice>1); otherwise config.yaml."
     echo "  --quant_type            Quantization type passed to get_model.py. Quant and demo-only download."
@@ -280,11 +280,11 @@ if should_run_step "demo"; then
         fi
         python3 python/demo.py "${demo_args[@]}"
         if [ "${LORA}" = "true" ]; then
-            echo "Skip prefix caching, cpp demo, and llm_perf in LoRA mode."
+            echo "Skip prefix caching, cpp demo, and postmo_perf in LoRA mode."
         else
             python3 python/demo_prefix_caching.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}" --ndevice "${NDEVICE}" "${DO_ARGMAX_ARGS[@]}"
 
-            python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
+            python3 "${HOUMO_EXAMPLES_PATH}/tools/postmo_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
             echo "Execute cpp demo."
             cd cpp && ./build_linux.sh && cd ..
             if [[ "${NDEVICE}" -eq 1 ]]; then
@@ -293,7 +293,7 @@ if should_run_step "demo"; then
                     --prompt "描述这些图片" \
                     --image_path "${HOUMO_EXAMPLES_PATH}/data/pic/beach.jpeg"
             fi
-            if command -v llm_perf &>/dev/null; then
+            if command -v postmo_perf &>/dev/null; then
                 echo "Execute performance case (${MODEL_NAME}-${MODEL_SIZE})."
                 visual_prefix="output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_visual"
                 visual_model_path=""
@@ -324,7 +324,7 @@ if should_run_step "demo"; then
                 else
                     model_suffix="hmm"
                 fi
-                llm_perf --model_name "${MODEL_NAME}-${MODEL_SIZE}" \
+                postmo_perf llm --model_name "${MODEL_NAME}-${MODEL_SIZE}" \
                     --devices "${devices_param}" \
                     --input 256,1024,2048 \
                     --output 256,256,256 \

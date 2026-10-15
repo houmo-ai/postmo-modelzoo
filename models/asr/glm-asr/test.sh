@@ -53,16 +53,16 @@ if should_run_step "demo"; then
     echo "Execute demo."
     python3 demo.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
 
-    python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
+    python3 "${HOUMO_EXAMPLES_PATH}/tools/postmo_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
 
     echo "Execute cpp demo."
     cd cpp && ./build_linux.sh && cd ..
     ./bin/demo --audio "${HOUMO_EXAMPLES_PATH}/data/audio/audio.mp3"
-    if command -v llm_perf &>/dev/null; then
+    if command -v postmo_perf &>/dev/null; then
         echo "Execute performance case (${MODEL_NAME}-${MODEL_SIZE})."
         cd "${SCRIPT_DIR}"
         devices_param=$(get_devices_param "${NDEVICE}")
-        llm_perf --encode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_encode.hmm" \
+        postmo_perf asr --encode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_encode.hmm" \
             --prefill "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_prefill.hmm" \
             --decode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_decode.hmm" \
             --no_warm_up

@@ -232,7 +232,7 @@ Usage: test.sh [options]
   -h, --help              Show this help message.
 ```
 
-当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py` 以及对应的 Python Demo。默认值分别是 `qwen3-asr` 和 `0.6b`。`--system_prompt` 仅由 `demo_asr.py` 消费。ASR 分支继续执行 C++ 演示和可选 `llm_perf` 流程；ForcedAligner 分支只执行 `demo_forcedaligner.py`。
+当前脚本会把 `model_name` 和 `model_size` 透传给 `get_model.py`、`ptq.py`、`build.py` 以及对应的 Python Demo。默认值分别是 `qwen3-asr` 和 `0.6b`。`--system_prompt` 仅由 `demo_asr.py` 消费。ASR 分支继续执行 C++ 演示和可选 `postmo_perf asr` 流程；ForcedAligner 分支只执行 `demo_forcedaligner.py`。
 
 支持的模型组合为：
 

@@ -17,7 +17,7 @@ NDEVICE=1
 
 show_model_help() {
     echo "                          Name/size is fixed to qwen-agentworld-35b-a3b."
-    echo "  --ndevice               Number of devices for llm_perf. Default: 1. Demo step only when llm_perf is installed."
+    echo "  --ndevice               Number of devices for postmo_perf. Default: 1. Demo step only when postmo_perf is installed."
     echo "  --quant_type            Quantization type passed to get_model.py. Quant and demo-only download."
 }
 
@@ -84,16 +84,16 @@ if should_run_step "demo"; then
     echo "Execute demo."
     python3 demo.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
 
-    if command -v llm_perf &>/dev/null; then
+    if command -v postmo_perf &>/dev/null; then
         echo "Execute performance case (${MODEL_NAME}-${MODEL_SIZE})."
-        python3 "${HOUMO_EXAMPLES_PATH}/tools/llm_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
+        python3 "${HOUMO_EXAMPLES_PATH}/tools/postmo_perf/convert_embed.py" --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
         devices_param=$(get_devices_param "${NDEVICE}")
         if [[ "${NDEVICE}" -gt 1 ]]; then
             model_suffix="hmms"
         else
             model_suffix="hmm"
         fi
-        llm_perf --model_name "${MODEL_NAME}-${MODEL_SIZE}" --devices "${devices_param}" \
+        postmo_perf llm --model_name "${MODEL_NAME}-${MODEL_SIZE}" --devices "${devices_param}" \
             --input 256,1024,2048 --output 256,256,256 --loop 1 --batch 1 ${LOAD_MODE} \
             --prefill "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_prefill.${model_suffix}" \
             --decode "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_decode.${model_suffix}" \

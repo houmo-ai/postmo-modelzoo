@@ -239,7 +239,7 @@ python3 demo.py --perf false
 
 以上步骤可以通过 `test.sh` 脚本执行。脚本默认执行 `demo` 步骤，并在未指定 `--skip_download` 时先下载预编译模型：
 
-运行前请确保 `HOUMO_EXAMPLES_PATH` 指向当前仓库根目录。`demo` 阶段使用该路径调用 `tools/llm_perf/convert_embed.py`。
+运行前请确保 `HOUMO_EXAMPLES_PATH` 指向当前仓库根目录。`demo` 阶段使用该路径调用 `tools/postmo_perf/convert_embed.py`。
 
 ```bash
 export HOUMO_EXAMPLES_PATH=/path/to/imodelzoo
@@ -301,10 +301,10 @@ bash test.sh -s all --skip_download
 - `quant`：检查 GPU，按需下载原始模型，并调用 `ptq.py` 生成量化 HMONNX 中间模型。
 - `build`：调用 `build.py` 编译 prefill、decode、vision 4x 和 vision 16x 模型。
 - `demo`：默认下载预编译模型后调用 `demo.py`；与其他步骤组合执行时直接使用本地构建产物。Python Demo 完成后，脚本将 `output/${HOUMO_TARGET}/hmquant/quant_embedding.pt` 转换为 `quant_embedding.bin`。
-- 如果环境中存在 `llm_perf`，`demo` 阶段会分别使用 `visual_4x.hmm` 和 `visual_16x.hmm` 执行两组性能测试；未安装 `llm_perf` 时跳过性能命令，但仍会生成 `quant_embedding.bin`。
+- 如果环境中存在 `postmo_perf`，`demo` 阶段会分别使用 `visual_4x.hmm` 和 `visual_16x.hmm` 执行两组性能测试；未安装 `postmo_perf` 时跳过性能命令，但仍会生成 `quant_embedding.bin`。
 - `all`：依次执行 quant、build 和 demo。
 
-`llm_perf` 使用以下固定测试参数：
+`postmo_perf llm` 使用以下固定测试参数：
 
 - 输入长度：`256,1024,2048`
 - 输出长度：`256,256,256`
@@ -323,7 +323,7 @@ bash test.sh -s all --skip_download
 
 ### 4.2 性能结果
 
-`test.sh` 已接入 4x 和 16x 视觉模型的 `llm_perf` 测试。暂无可提供的参考性能数据，待后续实测补充。
+`test.sh` 已接入 4x 和 16x 视觉模型的 `postmo_perf llm` 测试。暂无可提供的参考性能数据，待后续实测补充。
 
 ## 5 免责声明
 

@@ -54,6 +54,19 @@ if should_run_step "demo"; then
     fi
     echo "Execute demo."
     python3 demo.py --model_name "${MODEL_NAME}" --model_size "${MODEL_SIZE}"
+
+    if command -v postmo_perf &>/dev/null; then
+        echo "Execute postmo_perf embedding cases (${MODEL_NAME}-${MODEL_SIZE})."
+        python3 "${HOUMO_EXAMPLES_PATH}/tools/postmo_perf/convert_embed.py" \
+            --path "output/${HOUMO_TARGET}/hmquant/quant_embedding.pt"
+        perf_args=(
+            --prefill "output/${HOUMO_TARGET}/${MODEL_NAME}-${MODEL_SIZE}_prefill.hmm"
+            --embedding "output/${HOUMO_TARGET}/hmquant/quant_embedding.bin"
+            --input 256,512 --devices 0 --loop 1 --no_warm_up
+        )
+        postmo_perf embedding "${perf_args[@]}" \
+            --dump_file "${SCRIPT_DIR}/${MODEL_NAME}-${MODEL_SIZE}_embedding_perf.yaml"
+    fi
 fi
 
 if [[ "${TEST_VENV_ACTIVE:-0}" -eq "1" ]]; then

@@ -205,7 +205,7 @@ bash test.sh -s demo --skip_download
 
 - `quant`：下载原始模型并调用 `ptq.py` 执行量化导出。
 - `build`：调用 `build.py` 编译。
-- `demo`：下载预编译模型后执行 `demo.py`；若环境中存在 `llm_perf`，末尾还会自动执行性能测试。
+- `demo`：下载预编译模型后执行 `demo.py`；若环境中存在 `postmo_perf`，末尾还会自动执行性能测试。
 
 ## 4 参考结果
 

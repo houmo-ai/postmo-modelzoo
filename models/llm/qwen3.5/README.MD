@@ -434,9 +434,9 @@ bash test.sh -s demo --skip_download --lora --model_name qwen3.6 --model_size 35
 - `quant`：下载原始模型并调用 `ptq.py` 执行量化导出；启用 `--mtp` 时会把 `--mtp` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_mtp.yaml` workflow；启用 `--lora` 时会把 `--lora` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_lora.yaml` workflow；启用 `--dflash` 时会把 `--dflash` 同步传给 `ptq.py`。
 - `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora` 并逐个编译 LoRA adapter；当 `--dflash` 启用时调用 `build.py --dflash`。
 - `demo`：下载预编译模型后执行 `python/demo.py`；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`；当 `--dflash` 启用时执行 `python/demo_dflash.py`。
-- 非 MTP `demo`：先执行 Python demo，再生成 C++ demo 使用的 embedding 文件并编译 C++ demo；单设备时执行 C++ demo，环境中存在 `llm_perf` 时继续执行性能测试。
-- LoRA `demo`：跳过 prefix caching、C++ demo 和 `llm_perf`。
-- Python 和 C++ demo 会扫描输出目录中的 `${model_name}-${model_size}_visual_m${gear}.hmm` 并加载可用的 dynamic vision gears；`llm_perf` 使用当前已发布的最大 gear，并保留 `visual.hmm` 兼容回退。没有可用视觉模型时脚本会报错退出。
+- 非 MTP `demo`：先执行 Python demo，再生成 C++ demo 使用的 embedding 文件并编译 C++ demo；单设备时执行 C++ demo，环境中存在 `postmo_perf` 时继续执行性能测试。
+- LoRA `demo`：跳过 prefix caching、C++ demo 和 `postmo_perf llm`。
+- Python 和 C++ demo 会扫描输出目录中的 `${model_name}-${model_size}_visual_m${gear}.hmm` 并加载可用的 dynamic vision gears；`postmo_perf llm` 使用当前已发布的最大 gear，并保留 `visual.hmm` 兼容回退。没有可用视觉模型时脚本会报错退出。
 
 ## 4 参考结果
 
