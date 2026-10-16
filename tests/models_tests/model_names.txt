@@ -20,6 +20,7 @@ mineru2dot5
 minicpm_o_4dot5
 minicpm_v_4dot5
 minicpm_v_4dot6
+minicpm_v_4dot7
 minicpmo
 mobilenetv2
 moss_transcribe_diarize

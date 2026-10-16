@@ -575,6 +575,18 @@ vla_pi0.5:
 #####################################################
 # ====================== vlm ====================== #
 #####################################################
+vlm_minicpm-v-4.7:
+  include:
+    - models/vlm/minicpm-v-4.7
+  exclude:
+    - models/vlm/minicpm-v-4.7/README.MD
+  example_case:
+    - vlm_minicpm-v-4.7_test:
+        test_type: models_tests
+        script: minicpm_v_4dot7
+        args: all
+  test:
+    - vlm_minicpm-v-4.7_test
 vlm_minicpm-v-4.6:
   include:
     - models/vlm/minicpm-v-4.6

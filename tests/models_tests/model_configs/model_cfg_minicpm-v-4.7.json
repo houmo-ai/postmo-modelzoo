@@ -1,0 +1,37 @@
+{
+    "obsolete": false,
+    "model_dir": "models/vlm/minicpm-v-4.7",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [1],
+        "dev_mem": ["48g"]
+    },
+    "support_platform": ["x86_64", "aarch64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "demo"]
+    },
+    "support_hmatc": null,
+    "get_model_params": {
+        "xh2": {
+            "type": ["hmm", "hmm"],
+            "download_dir": ["cached_models", "cached_models"],
+            "extract_dir": ["cached_models/hmm_xh2_v4_7_1b_256k", "cached_models/hmm_xh2_v4_7_35b-a3b_256k"],
+            "model_name": ["minicpm-v-4.7", "minicpm-v-4.7"],
+            "model_size": ["1b", "35b-a3b"]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model_size": ["1b", "35b-a3b"],
+            "tokenizer-dir": ["cached_models/MiniCPM-V-4.7-1B", "cached_models/MiniCPM-V-4.7-35B-A3B"],
+            "model-dir": ["cached_models/hmm_xh2_v4_7_1b_256k", "cached_models/hmm_xh2_v4_7_35b-a3b_256k"],
+            "max-new-tokens": ["32", "32"]
+        }
+    },
+    "test_sh_params": [["--model_size", "1b"], ["--model_size", "35b-a3b"]],
+    "enable_demo_test": true
+}

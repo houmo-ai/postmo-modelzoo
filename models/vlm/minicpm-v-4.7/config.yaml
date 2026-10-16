@@ -1,0 +1,29 @@
+default_model_name: "minicpm-v-4.7"
+default_model_size: "35b-a3b"
+
+model_configs:
+  minicpm-v-4.7:
+    "1b":
+      modelscope_repo: ["OpenBMB/MiniCPM-V-4.7-1B"]
+      model_name: "minicpm-v-4.7"
+      model_size: "1b"
+      ncore: 2
+      quant_type: "w8a8h1_sefp"
+      context_length: "256k"
+      ndevice: 1
+      batch: 1
+      prefill_length: 256
+      hmm_url: "http://10.10.1.53:8082/artifactory/toolchain/support/models/minicpm-v-4.7/hmm_xh2_minicpm-v-4.7-1b_w8a8_256_256k_b1_1chip_2cores_v1.5.0.zip"
+      workflow_config: "workflows/xh2a/llm_models/minicpm_v_4_7/1b/minicpm_v_4_7_xh2a_w8a8.yaml"
+    "35b-a3b":
+      modelscope_repo: ["OpenBMB/MiniCPM-V-4.7-35B-A3B"]
+      model_name: "minicpm-v-4.7"
+      model_size: "35b-a3b"
+      ncore: 2
+      quant_type: "w4a8h0_ssfp"
+      context_length: "256k"
+      ndevice: 1
+      batch: 1
+      prefill_length: 256
+      hmm_url: "http://10.10.1.53:8082/artifactory/toolchain/support/models/minicpm-v-4.7/hmm_xh2_minicpm-v-4.7-35b-a3b_w4a8_256_256k_b1_1chip_2cores_v1.5.0.zip"
+      workflow_config: "workflows/xh2a/llm_models/minicpm_v_4_7/35b_a3b/minicpm_v_4_7_moe_xh2a_w4a8_autoround.yaml"
