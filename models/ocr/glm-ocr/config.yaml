@@ -9,6 +9,7 @@ model_configs:
       model_size: "0.9b"
       ncore: 2
       context_length: "8k"
+      quant_type: "w8a16"
       ndevice: 1
       batch: 1
       prefill_length: 256

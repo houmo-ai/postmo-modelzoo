@@ -33,16 +33,13 @@ assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 HOUMO_CORE_NUM = int(os.getenv("HOUMO_CORE_NUM", 2))
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
 LAYOUT_REPO_ID = "PaddlePaddle/PP-DocLayoutV3_safetensors"
-LAYOUT_MODEL_DIR = os.path.join(
-    os.path.dirname(__file__), "PP-DocLayoutV3_safetensors"
-)
+LAYOUT_MODEL_DIR = os.path.join(os.path.dirname(__file__), "PP-DocLayoutV3_safetensors")
 LAYOUT_REQUIRED_FILES = ["config.json", "preprocessor_config.json", "model.safetensors"]
 
 
 def _layout_model_files_exist(model_dir: str) -> bool:
     return all(
-        os.path.isfile(os.path.join(model_dir, name))
-        for name in LAYOUT_REQUIRED_FILES
+        os.path.isfile(os.path.join(model_dir, name)) for name in LAYOUT_REQUIRED_FILES
     )
 
 
@@ -198,6 +195,7 @@ if __name__ == "__main__":
             "context_len": context_length,
             "prefill_len": prefill_length,
             "batch": batch,
+            "quant_type": model_config.get("quant_type", "w8a16"),
         },
         "modelscope_repo": {"repo_ids": model_config.get("modelscope_repo", [])},
     }
