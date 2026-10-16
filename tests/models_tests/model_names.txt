@@ -5,6 +5,7 @@ cosyvoice3
 ct_transformer
 deepseek
 deepseek_r1_qwen3_8b
+depthsplat
 dinov3_base
 efficientnet
 emotion2vec

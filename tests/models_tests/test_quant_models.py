@@ -113,6 +113,19 @@ def test_llm_deepseek_r1_qwen3_8b_quant(setup_logging) -> None:
     _quant_func("deepseek-r1-qwen3-8b", setup_logging)
 
 
+@pytest.mark.depthsplat
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.quant
+@pytest.mark.dependency(
+    name="test_quant_models.py::test_reconstruction_depthsplat_quant",
+    depends_on=["test_get_models.py::test_reconstruction_depthsplat_get_model"],
+)
+def test_reconstruction_depthsplat_quant(setup_logging) -> None:
+    """test_reconstruction_depthsplat_quant"""
+    _quant_func("depthsplat", setup_logging)
+
+
 @pytest.mark.dinov3_base
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

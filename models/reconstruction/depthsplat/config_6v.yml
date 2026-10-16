@@ -1,0 +1,27 @@
+# 6v 逐元素协方差图的量化和编译配置；在本示例目录下运行 hmatc。
+model:
+  name: depthsplat_6v                         # HMONNX 和 HMM 的名称前缀
+  save_dir: output_6v                         # 输出根目录，相对运行目录
+  model_path: depthsplat_6v_512x960.onnx      # 浮点 ONNX，相对运行目录
+  inputs:
+    image:
+      shape: [6, 3, 512, 960]                 # 6 个 RGB 视角，值域 [0,1]
+      data_format: null                        # 输入已经归一化，不再预处理
+    intrinsics:
+      shape: [6, 3, 3]                        # 按图像尺寸归一化的相机内参
+      data_format: null                        # 不对内参做图像预处理
+    extrinsics:
+      shape: [6, 4, 4]                        # OpenCV 相机到世界的变换
+      data_format: null                        # 不对外参做图像预处理
+
+quant:
+  quant_type: w8a16h1_sefp                    # 已有 HMONNX 的量化类型
+  calib_data: calib/6v                        # 重新量化时使用，相对运行目录
+  calib_num: 1                                # 当前 HMATC 忽略此字段，固定使用 1 个样本
+
+build:
+  ncore: 2                                    # 编译使用 2 核
+  opt_level: 2                                # O2，与原 6v 配置一致
+  flash_attention: 2                         # 算子级 flash attention，与原 6v 相同
+  enable_common_subgraph: false              # 与原 6v 构建配置一致
+  parallel_jobs: 16                           # 编译并行任务数

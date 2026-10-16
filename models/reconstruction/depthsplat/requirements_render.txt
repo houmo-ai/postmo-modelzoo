@@ -1,0 +1,3 @@
+# The modified rasterizer accepts precomputed covariance and spherical harmonics.
+# Install after CUDA-compatible PyTorch, with --no-build-isolation.
+git+https://github.com/dcharatan/diff-gaussian-rasterization-modified.git

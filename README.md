@@ -196,6 +196,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | qwen3-omni              | omni         | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-reranker          | reranker     | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-vl-reranker       | reranker     | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| depthsplat              | reconstruction | xh2  | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | sam2                    | segmentation | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | sam3                    | segmentation | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | yolov8m-seg             | segmentation | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |

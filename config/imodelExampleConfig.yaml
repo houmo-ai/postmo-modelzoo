@@ -506,6 +506,23 @@ reranker_qwen3-vl-reranker_tool:
 
 
 #####################################################
+# ================ reconstruction ================= #
+#####################################################
+reconstruction_depthsplat:
+  include:
+    - models/reconstruction/depthsplat
+  exclude:
+    - models/reconstruction/depthsplat/README.MD
+  example_case:
+    - reconstruction_depthsplat_test:
+        test_type: models_tests
+        script: depthsplat
+        args: all
+  test:
+    - reconstruction_depthsplat_test
+
+
+#####################################################
 # ====================== llm ====================== #
 #####################################################
 llm_ling-3.0-flash:

@@ -1,0 +1,28 @@
+# 2 视角 256x256，整图 W8A16。浮点 ONNX 由 export/export_onnx_2v.py 产出，
+# 已含 10 个几何 MatMul 的 Slice + Mul + Add 展开。
+model:
+  name: depthsplat_2v                      # 产物名前缀
+  save_dir: output_2v                      # 量化与编译产物目录，相对本文件所在目录
+  model_path: depthsplat_2v_256x256.onnx   # 浮点 ONNX，与本文件同目录
+  inputs:
+    image:
+      shape: [2, 3, 256, 256]              # RGB [0,1]，两个上下文视角折叠在第 0 维
+      data_format: null                    # 输入已是 [0,1]，不做 mean/std 归一化
+    intrinsics:
+      shape: [2, 3, 3]                     # 归一化内参，第 0 行 /W，第 1 行 /H
+      data_format: null
+    extrinsics:
+      shape: [2, 4, 4]                     # OpenCV 相机到世界
+      data_format: null
+
+quant:
+  quant_type: w8a16h1_sefp                 # 整图 W8A16；默认 w8a8h1_sefp 的渲染损失不可用
+  calib_data: calib/2v                      # 2 视角 256x256 校准样本，相对本文件所在目录
+  calib_num: 1
+
+build:
+  ncore: 2
+  opt_level: 2
+  flash_attention: 2                       # 与量化时的 attention 实现保持一致
+  enable_common_subgraph: false
+  parallel_jobs: 16

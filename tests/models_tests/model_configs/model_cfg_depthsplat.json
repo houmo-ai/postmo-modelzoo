@@ -1,0 +1,76 @@
+{
+    "obsolete": false,
+    "model_dir": "models/reconstruction/depthsplat",
+    "model_type": "cv",
+    "dependencies": {
+        "ndevice": [1],
+        "dev_mem": ["12g"]
+    },
+    "support_platform": ["x86_64", "aarch64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "quant", "compile", "demo"]
+    },
+    "support_hmatc": {
+        "xh2": ["hmquant", "hmbuild"]
+    },
+    "get_model_params": {
+        "xh2": {
+            "type": ["raw", "hmm", "hmm"],
+            "variant": ["2v", "2v", "6v"],
+            "model_dir": ["cached_models", "cached_models", "cached_models"],
+            "data_dir": ["cached_models", "cached_models", "cached_models"],
+            "build_model_dir": [
+                null,
+                "cached_results/output_2v/xh2",
+                "cached_results/output_6v/xh2"
+            ]
+        }
+    },
+    "hmquant_params": {
+        "params": {
+            "required": {
+                "config": ["./config_2v.yml"]
+            },
+            "optional": {
+                "target": [null],
+                "result_path": [null]
+            }
+        }
+    },
+    "hmbuild_params": {
+        "xh2": {
+            "required": {
+                "config": ["./config_2v.yml"]
+            },
+            "optional": {
+                "result_path": [null],
+                "batch": [null],
+                "ncore": [null],
+                "opt_level": [null],
+                "roi_num": [null]
+            }
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "variant": ["2v", "6v"],
+            "backend": ["hmm", "hmm"],
+            "data_dir": ["cached_models/data", "cached_models/data"],
+            "hmm": [
+                "cached_results/output_2v/xh2/depthsplat_2v_xh2_b2_2core_O2.hmm",
+                "cached_results/output_6v/xh2/depthsplat_6v_xh2_b6_2core_O2.hmm"
+            ]
+        }
+    },
+    "test_sh_params": {
+        "xh2": [
+            ["-s", "demo", "--variant", "2v"],
+            ["-s", "demo", "--variant", "6v"]
+        ]
+    },
+    "enable_demo_test": true
+}

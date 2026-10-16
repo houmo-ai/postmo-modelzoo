@@ -98,6 +98,15 @@ def test_llm_deepseek_demo(setup_logging) -> None:
     _demo_func("deepseek", setup_logging)
 
 
+@pytest.mark.depthsplat
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.demo
+def test_reconstruction_depthsplat_demo(setup_logging) -> None:
+    """test_reconstruction_depthsplat_demo"""
+    _demo_func("depthsplat", setup_logging)
+
+
 @pytest.mark.dinov3_base
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

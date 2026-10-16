@@ -1,0 +1,5 @@
+# Demo and dataset reading; use a CUDA-compatible PyTorch for optional rendering.
+numpy
+Pillow
+onnxruntime
+torch

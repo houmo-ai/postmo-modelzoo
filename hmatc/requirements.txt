@@ -3,7 +3,7 @@ wheel
 numpy
 prettytable
 onnx
-onnxsim
+onnxsim==0.6.2
 onnxruntime
 pycocotools
 pandas

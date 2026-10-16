@@ -126,6 +126,19 @@ def test_llm_deepseek_compile(setup_logging) -> None:
     _compile_func("deepseek", setup_logging)
 
 
+@pytest.mark.depthsplat
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_12g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_reconstruction_depthsplat_compile",
+    depends_on=["test_quant_models.py::test_reconstruction_depthsplat_quant"],
+)
+def test_reconstruction_depthsplat_compile(setup_logging) -> None:
+    """test_reconstruction_depthsplat_compile"""
+    _compile_func("depthsplat", setup_logging)
+
+
 @pytest.mark.dinov3_base
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
