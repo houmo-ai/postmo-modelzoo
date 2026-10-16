@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
-from hmatc.utils.utils import hmatc_get_file, get_houmo_version
+from hmatc.utils.utils import hmatc_get_file
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
+HMM_VERSION = "v1.2.0"
+HMEVAL_MODEL_PATH = "models/tools/hmeval"
 
 if __name__ == "__main__":
     import argparse
@@ -19,7 +21,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": HMM_VERSION,
         "model_type": "llm",
         "model_name": "qwen3",
         "model_info": {
@@ -29,6 +31,13 @@ if __name__ == "__main__":
             "context_len": args.context_length,
             "prefill_len": 256,
             "batch": 1,
+        },
+        "hmm_files": {
+            "hmm_path": (
+                f"{HMEVAL_MODEL_PATH}/qwen3/"
+                f"hmm_xh2_qwen3_{args.model_size}_256_{args.context_length}_"
+                f"b1_1chip_2cores_{HMM_VERSION}.zip"
+            ),
         },
         "modelscope_repo": {
             "repo_ids": [f"Qwen/Qwen3-{args.model_size.upper()}"],

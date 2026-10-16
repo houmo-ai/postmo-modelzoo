@@ -151,6 +151,11 @@ So local imports in the same folder (e.g. `from xxx_impl import ...`) work by de
 
 Before running evaluation, download the hmm model files:
 
+Both examples are pinned to HMM version `1.2.0`. Their HMM archives use paths
+under `models/tools/hmeval`, relative to the `Dadao` repository root. This lets
+the shared downloader use internal Artifactory when available and fall back to
+the public OSS mirror otherwise.
+
 ```bash
 cd examples/qwen3
 python3 get_model.py --download-dir ./models
@@ -168,7 +173,7 @@ python3 get_model.py --download-dir ./models
 ```bash
 hmeval \
 	--model examples/qwen3/hm_xh2_qwen3.py \
-	--model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.1.0/ \
+	--model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.2.0/ \
 	--dataset gsm8k \
 	--limit 2 \
 	--model-args tokenizer_dir=examples/qwen3/models/tokenizers
@@ -179,7 +184,7 @@ hmeval \
 ```bash
 hmeval \
 	--model examples/qwen3-vl/hm_xh2_qwen3_vl.py \
-	--model-dir examples/qwen3-vl/models/hmm_xh2_qwen3-vl_4b_256_32k_b1_1chip_2cores_v1.1.0/ \
+	--model-dir examples/qwen3-vl/models/hmm_xh2_qwen3-vl_4b_256_32k_b1_1chip_2cores_v1.2.0/ \
 	--dataset mm_bench \
 	--limit 2 \
 	--model-args tokenizer_dir=examples/qwen3-vl/models/tokenizers
@@ -190,7 +195,7 @@ hmeval \
 ```bash
 hmeval \
 	--model examples/qwen3/hm_xh2_qwen3.py \
-	--model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.0.0/ \
+	--model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.2.0/ \
 	--dataset mmlu gsm8k ceval \
 	--model-args tokenizer_dir=examples/qwen3/models/tokenizers
 ```

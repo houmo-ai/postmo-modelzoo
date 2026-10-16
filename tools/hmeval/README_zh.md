@@ -154,6 +154,10 @@ class MyCustomModel(ModelAPI):
 
 评测前先下载 hmm 模型文件：
 
+两个示例均固定使用 HMM `1.2.0` 版本。HMM 压缩包使用 `Dadao`
+仓库根目录下的相对路径 `models/tools/hmeval`，公共下载器会优先
+使用内网 Artifactory，不可达时回退到公网 OSS 镜像。
+
 ```bash
 cd examples/qwen3
 python3 get_model.py --download-dir ./models
@@ -171,7 +175,7 @@ python3 get_model.py --download-dir ./models
 ```bash
 hmeval \
   --model examples/qwen3/hm_xh2_qwen3.py \
-  --model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.1.0/ \
+  --model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.2.0/ \
   --dataset gsm8k \
   --limit 2 \
   --model-args tokenizer_dir=examples/qwen3/models/tokenizers
@@ -182,7 +186,7 @@ hmeval \
 ```bash
 hmeval \
   --model examples/qwen3-vl/hm_xh2_qwen3_vl.py \
-  --model-dir examples/qwen3-vl/models/hmm_xh2_qwen3-vl_4b_256_32k_b1_1chip_2cores_v1.1.0/ \
+  --model-dir examples/qwen3-vl/models/hmm_xh2_qwen3-vl_4b_256_32k_b1_1chip_2cores_v1.2.0/ \
   --dataset mm_bench \
   --limit 2 \
   --model-args tokenizer_dir=examples/qwen3-vl/models/tokenizers
@@ -193,7 +197,7 @@ hmeval \
 ```bash
 hmeval \
   --model examples/qwen3/hm_xh2_qwen3.py \
-  --model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.1.0/ \
+  --model-dir examples/qwen3/models/hmm_xh2_qwen3_8b_256_8k_b1_1chip_2cores_v1.2.0/ \
   --dataset mmlu gsm8k ceval \
   --model-args tokenizer_dir=examples/qwen3/models/tokenizers
 ```
