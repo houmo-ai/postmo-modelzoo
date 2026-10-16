@@ -34,7 +34,7 @@ echo "Downloading hmm model..."
 python3 get_model.py --download-dir ./models
 
 # Install specific dependencies
-pip3 install transformers==4.57.1 qwen_vl_utils -i https://pypi.tuna.tsinghua.edu.cn/simple
+pip3 install transformers==4.57.1 datasets==3.6.0 qwen_vl_utils -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 # Run evaluation
 echo "Running evaluation..."
