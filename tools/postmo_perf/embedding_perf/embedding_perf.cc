@@ -76,7 +76,7 @@ void AddSample(Sample& average, const Sample& value, int loops) {
 }
 PerfSettings ReportSettings(const Settings& settings, int tokens, size_t index) {
   PerfSettings result{};
-  result.model_name = fs::u8path(settings.prefill).stem().u8string();
+  result.model_name = settings.model_name;
   result.prefill_path = settings.prefill;
   result.embedding_path = settings.embedding;
   result.visual_path = settings.visual;

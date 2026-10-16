@@ -30,6 +30,7 @@
 
 namespace embedding_perf {
 struct Settings {
+  std::string model_name;
   std::string prefill;
   std::string embedding;
   std::string visual;

@@ -1,7 +1,8 @@
 # All paths are resolved against the process working directory.
 # Sequential streams; one device, batch 1, seed 42.
 Streams:
-  - prefill: output/xh2/gte-1.5b_prefill.hmm
+  - ModelName: gte-1.5b
+    prefill: output/xh2/gte-1.5b_prefill.hmm
     embedding: output/xh2/hmquant/quant_embedding.bin
     input: [255, 256, 257, 513]
     devices: [0]

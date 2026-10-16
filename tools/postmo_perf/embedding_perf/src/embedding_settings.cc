@@ -109,6 +109,7 @@ std::string YamlValue(const YAML::Node& value, const std::string& key) {
 Settings ParseSettings(const Arguments& args) {
   const std::set<std::string> allowed = {
       "prefill", "embedding", "visual", "input", "devices",
+      "model_name", "ModelName",
       "loop", "interval", "batch", "no_warm_up", "LazyMode", "dump_file"};
   for (const auto& item : args) {
     if (!allowed.count(item.first)) {
@@ -117,6 +118,14 @@ Settings ParseSettings(const Arguments& args) {
   }
   Settings settings;
   settings.prefill = Artifact(args, "prefill", ".hmm");
+  if (args.count("model_name")) {
+    settings.model_name = Required(args, "model_name");
+  } else if (args.count("ModelName")) {
+    settings.model_name = Required(args, "ModelName");
+  } else {
+    settings.model_name =
+        std::filesystem::u8path(settings.prefill).stem().u8string();
+  }
   settings.embedding = Artifact(args, "embedding", ".bin");
   const auto bytes = std::filesystem::file_size(std::filesystem::u8path(settings.embedding));
   if (!bytes || bytes % 2 || bytes > std::numeric_limits<uint32_t>::max()) {
@@ -192,6 +201,7 @@ void ShowHelp(const char* program) {
   std::cout << "Usage: " << program << " --config FILE\n"
       << "   or: " << program << " --prefill FILE.hmm"
       << " --embedding FILE.bin --input N[,N...] [options]\n\n"
+      << "  --model_name TEXT   Report name (default: Prefill filename stem)\n"
       << "  --visual FILE.hmm   Optional fixed-gear Vision, once per request\n"
       << "  --devices ID        One device: CLI > HOUMO_VISIBLE_DEVICES > 0\n"
       << "  --loop N            Formal loops per input case (default 1)\n"

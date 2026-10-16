@@ -452,6 +452,7 @@ python3 tools/postmo_perf/convert_embed.py \
 export HOUMO_TARGET=xh2
 
 tools/bin/postmo_perf embedding \
+  --model_name gte-1.5b \
   --prefill models/embedding/gte/output/xh2/gte-1.5b_prefill.hmm \
   --embedding models/embedding/gte/output/xh2/hmquant/quant_embedding.bin \
   --input 255,256,257,513 --devices 0 --loop 3 \
@@ -491,7 +492,7 @@ tools/bin/postmo_perf embedding --config tools/postmo_perf/embedding_perf/config
 - 使用单调时钟；模型与权重加载、token ID 生成、固定辅助输入准备不计入请求耗时。逐块输入准备、查表/复制、状态绑定、SetInput、Run+Sync、GetOutput 计入对应执行阶段。
 - reset、execution、包含 reset 的请求时间及 requests/s 在终端和每轮/平均值日志中记录；YAML 按 LLM 结构输出每组正式 loop 的平均值。
 - YAML 仅使用 LLM 已有节点和字段：`PerfMetrics` 下包含 `PerfSettings`、`PerfResults`、`HostMonitor`（Linux）、`DeviceMonitor`、`ModelLoadMemory`。不再输出 `ModelMetadata`、`Loops`、`Average`、`Monitoring`，也不新增字段。
-- 不适用的 Decode、output、TTFT、TPOT、`e2e_tps` 字段省略；不会用输入 token 吞吐冒充 LLM 的输出 token 吞吐。`ModelName` 使用 Prefill 文件名（去除扩展名），不新增命令行参数。
+- 不适用的 Decode、output、TTFT、TPOT、`e2e_tps` 字段省略；不会用输入 token 吞吐冒充 LLM 的输出 token 吞吐。可通过 `--model_name` 指定 `ModelName`，YAML 支持 `model_name` 或 `ModelName`；未指定时使用 Prefill 文件名（去除扩展名）。
 - `PerfSettings` 的设备、batch、loop、warmup、LazyMode、`monitor_interval` 和 `perf_case_index/perf_case_total` 与 LLM 一致；字段类型、监控单位和性能数值格式复用同一输出函数。
 - `e2e_latency` 使用排除 reset 的 execution 时间，单位秒；Prefill/Vision 时间单位 ms，输入速度单位 tokens/s，Vision 速度单位 images/s；`kvcache_mem` 为 KV 和局部状态输入的总容量，单位 MiB（与 LLM 相同，额外双缓冲不重复计入）。
 - `prefill_infer_time_avg` 沿用 LLM 的公式，即 Prefill Run+Sync 总时间除以有效输入 token 数（ms/token），不是每个 Prefill 调用的平均时间；`vision_infer_time_avg` 为本请求的一次 Vision Run+Sync 时间（ms）。
