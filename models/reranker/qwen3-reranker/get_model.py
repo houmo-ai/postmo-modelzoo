@@ -160,7 +160,6 @@ if __name__ == "__main__":
             "prefill_len": prefill_length,
             "batch": batch,
         },
-        "raw_files": {"raw_path": "3rdparty/wikitext-2-raw-v1.zip"},
         "modelscope_repo": {"repo_ids": model_config.get("modelscope_repo", [])},
     }
 

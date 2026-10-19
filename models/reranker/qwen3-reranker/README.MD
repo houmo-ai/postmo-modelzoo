@@ -55,10 +55,16 @@ pip3 install -r requirements.txt
 
 通过get_model脚本下载模型，可通过参数选择下载原始模型、量化模型或芯片模型。
 
-如果需要自己量化，可选择下载原始模型和 T2Reranking 数据集，原始模型默认下载到 `qwen3-reranker-8b` 目录：
+如果需要自己量化，可选择下载原始模型，原始模型默认下载到 `qwen3-reranker-8b` 目录：
 
 ```bash
 python3 get_model.py --type raw
+```
+
+`get_model.py` 只下载模型，不下载校准数据集。量化使用的 T2Reranking 需要单独下载到当前目录的 `T2Reranking_Data`。`test.sh -s quant` 和 `test.sh -s all` 会自动执行该下载；不使用 `test.sh` 时，在本目录手动执行：
+
+```bash
+modelscope download --dataset C-MTEB/T2Reranking --local_dir ./T2Reranking_Data
 ```
 
 如果仅查看演示结果，可选择下载芯片模型，下载后的模型存放在当前目录（注意相同模型会覆盖，请自行保存）：
