@@ -117,9 +117,7 @@ def get_args() -> argparse.Namespace:
     )
     args = parser.parse_args()
 
-    default_model_size, default_model_name, model_configs = get_model_configs(
-        args.config_path
-    )
+    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
     args.model_name = first_not_none(args.model_name, default_model_name)
     args.model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
@@ -129,17 +127,11 @@ def get_args() -> argparse.Namespace:
 
     model_prefix = f"{args.model_name}-{args.model_size}"
     if args.encode_path is None:
-        args.encode_path = os.path.join(
-            "output", HOUMO_TARGET, f"{model_prefix}_encode.hmm"
-        )
+        args.encode_path = os.path.join("output", HOUMO_TARGET, f"{model_prefix}_encode.hmm")
     if args.prefill_path is None:
-        args.prefill_path = os.path.join(
-            "output", HOUMO_TARGET, f"{model_prefix}_prefill.hmm"
-        )
+        args.prefill_path = os.path.join("output", HOUMO_TARGET, f"{model_prefix}_prefill.hmm")
     if args.decode_path is None:
-        args.decode_path = os.path.join(
-            "output", HOUMO_TARGET, f"{model_prefix}_decode.hmm"
-        )
+        args.decode_path = os.path.join("output", HOUMO_TARGET, f"{model_prefix}_decode.hmm")
     if args.ndevice > 1:
         if args.prefill_path.endswith(".hmm"):
             args.prefill_path = args.prefill_path.replace(".hmm", ".hmms")
@@ -175,9 +167,7 @@ def _load_state_tensor(path: str) -> torch.Tensor:
 class HmMossTranscribeDiarize:
     def __init__(self, args):
         self.ndevice = args.ndevice
-        dev_manager = tcim.runtime.DevManager(
-            get_hm_devices(self.ndevice), "Xh2HalBackend"
-        )
+        dev_manager = tcim.runtime.DevManager(get_hm_devices(self.ndevice), "Xh2HalBackend")
         weight_manager = tcim.runtime.WeightManager(dev_manager)
         option1 = tcim.runtime.Option(weight_manager)
         option2 = tcim.runtime.Option(weight_manager)
@@ -192,14 +182,8 @@ class HmMossTranscribeDiarize:
         logger.info("prefill model loaded")
 
         self.num_hidden_layers = self._get_nblocks()
-        dummy_tensor_names = [
-            f"model_layers_{i}_self_attn_kcache_input"
-            for i in range(self.num_hidden_layers)
-        ]
-        dummy_tensor_names += [
-            f"model_layers_{i}_self_attn_vcache_input"
-            for i in range(self.num_hidden_layers)
-        ]
+        dummy_tensor_names = [f"model_layers_{i}_self_attn_kcache_input" for i in range(self.num_hidden_layers)]
+        dummy_tensor_names += [f"model_layers_{i}_self_attn_vcache_input" for i in range(self.num_hidden_layers)]
         option3.set_dummy_tensors(dummy_tensor_names)
 
         logger.info(f"Loading decode from: {args.decode_path}")
@@ -209,34 +193,25 @@ class HmMossTranscribeDiarize:
         self.embed_input_name = self._language_embed_name(self.prefill_sess)
         self.max_prefill = self.prefill_sess.get_input_info(self.embed_input_name).shape[1]
         self.hidden_size = self.prefill_sess.get_input_info(self.embed_input_name).shape[2]
-        self.context_max_length = self.prefill_sess.get_input_info(
-            dummy_tensor_names[0]
-        ).shape[2]
+        self.context_max_length = self.prefill_sess.get_input_info(dummy_tensor_names[0]).shape[2]
 
         for name in dummy_tensor_names:
-            cache = self.prefill_sess.get_input(name)
+            cache = self.prefill_sess.get_dev_input(name)
             self.decode_sess.set_input(name, cache)
 
         logger.info(f"Loading processor and tokenizer from: {args.processor_path}")
-        self.processor = AutoProcessor.from_pretrained(
-            args.processor_path, trust_remote_code=True
-        )
+        self.processor = AutoProcessor.from_pretrained(args.processor_path, trust_remote_code=True)
         self.tokenizer = getattr(self.processor, "tokenizer", None)
         if self.tokenizer is None:
-            self.tokenizer = AutoTokenizer.from_pretrained(
-                args.processor_path, trust_remote_code=True
-            )
+            self.tokenizer = AutoTokenizer.from_pretrained(args.processor_path, trust_remote_code=True)
         self.audio_token_id = int(
-            getattr(self.processor, "audio_token_id", None)
-            or self.tokenizer.convert_tokens_to_ids(AUDIO_PAD_TOKEN)
+            getattr(self.processor, "audio_token_id", None) or self.tokenizer.convert_tokens_to_ids(AUDIO_PAD_TOKEN)
         )
         eos = self.tokenizer.eos_token_id
         self.eos_token_ids = [eos] if isinstance(eos, int) else list(eos or [])
         self.hop_length = int(getattr(self.processor.feature_extractor, "hop_length", 160))
         self.merge_size = int(getattr(self.processor, "audio_merge_size", AUDIO_MERGE_SIZE))
-        self.n_samples = int(
-            getattr(self.processor.feature_extractor, "n_samples", AUDIO_WINDOW_SAMPLES)
-        )
+        self.n_samples = int(getattr(self.processor.feature_extractor, "n_samples", AUDIO_WINDOW_SAMPLES))
 
         logger.info(f"Loading token embedding from: {args.embedding_path}")
         embed_w = _load_state_tensor(args.embedding_path).float()
@@ -260,10 +235,7 @@ class HmMossTranscribeDiarize:
         self.e2e_time = 0.0
 
     def _get_nblocks(self) -> int:
-        input_names = [
-            self.prefill_sess.get_input_name(i)
-            for i in range(self.prefill_sess.get_num_inputs())
-        ]
+        input_names = [self.prefill_sess.get_input_name(i) for i in range(self.prefill_sess.get_num_inputs())]
         pattern = r"^model_layers_(\d+)_self_attn_kcache_input$"
         return sum(1 for item in input_names if re.match(pattern, item))
 
@@ -288,9 +260,7 @@ class HmMossTranscribeDiarize:
         else:
             waveform = waveform.squeeze(0)
         if orig_sr != SAMPLING_RATE:
-            waveform = torchaudio.functional.resample(
-                waveform, orig_freq=orig_sr, new_freq=SAMPLING_RATE
-            )
+            waveform = torchaudio.functional.resample(waveform, orig_freq=orig_sr, new_freq=SAMPLING_RATE)
         return waveform.numpy().astype(np.float32)
 
     def _extract_features(self, chunk: np.ndarray) -> np.ndarray:
@@ -313,9 +283,7 @@ class HmMossTranscribeDiarize:
         if input_features.ndim == 2:
             input_features = input_features[None, ...]
         encoder_input_name = self.encoder_sess.get_input_name(0)
-        self.encoder_sess.set_input(
-            encoder_input_name, input_features.astype(np.float16)
-        )
+        self.encoder_sess.set_input(encoder_input_name, input_features.astype(np.float16))
         start_time = time.time()
         self.encoder_sess.run()
         self.encoder_sess.sync()
@@ -360,11 +328,7 @@ class HmMossTranscribeDiarize:
         elif hidden_t.ndim == 2:
             hidden_t = hidden_t[-1:]
         logits = self.lm_head(hidden_t)
-        return int(
-            torch.argmax(logits.to(dtype=torch.float32), dim=-1)
-            .reshape(-1)[0]
-            .item()
-        )
+        return int(torch.argmax(logits.to(dtype=torch.float32), dim=-1).reshape(-1)[0].item())
 
     def _run_prefill(self, embeds: np.ndarray) -> Tuple[int, int]:
         seq_len = embeds.shape[0]
@@ -375,31 +339,21 @@ class HmMossTranscribeDiarize:
             padded = np.zeros((1, self.max_prefill, self.hidden_size), dtype=np.float16)
             padded[0, :valid] = block.astype(np.float16)
             self.prefill_sess.set_input(self.embed_input_name, padded)
-            self.prefill_sess.set_input(
-                "valid_length", np.array([offset], dtype=np.int32)
-            )
-            self.prefill_sess.set_input(
-                "current_length", np.array([valid], dtype=np.int32)
-            )
+            self.prefill_sess.set_input("valid_length", np.array([offset], dtype=np.int32))
+            self.prefill_sess.set_input("current_length", np.array([valid], dtype=np.int32))
             start_time = time.time()
             self.prefill_sess.run()
             self.prefill_sess.sync()
             self.prefill_time += time.time() - start_time
-            hidden = self.prefill_sess.get_output(
-                self.prefill_sess.get_output_name(0)
-            ).numpy()
+            hidden = self.prefill_sess.get_output(self.prefill_sess.get_output_name(0)).numpy()
             last_id = self._project_hidden(hidden)
         return last_id, seq_len
 
     def _run_decode(self, token_id: int, valid_length: int) -> int:
         token_tensor = torch.tensor([[token_id]])
         next_embed = self.embed_tokens(token_tensor).half().detach().numpy()
-        self.decode_sess.set_input(
-            self._language_embed_name(self.decode_sess), next_embed.astype(np.float16)
-        )
-        self.decode_sess.set_input(
-            "valid_length", np.array([valid_length], dtype=np.int32)
-        )
+        self.decode_sess.set_input(self._language_embed_name(self.decode_sess), next_embed.astype(np.float16))
+        self.decode_sess.set_input("valid_length", np.array([valid_length], dtype=np.int32))
         self.decode_sess.set_input("current_length", np.array([1], dtype=np.int32))
         start_time = time.time()
         self.decode_sess.run()
@@ -427,17 +381,13 @@ class HmMossTranscribeDiarize:
         for i, start in enumerate(range(0, len(audio_array), self.n_samples)):
             chunk = audio_array[start : start + self.n_samples]
             token_len = _audio_token_length(len(chunk), self.hop_length, self.merge_size)
-            logger.info(
-                f"Processing Chunk {i + 1}/{n_chunks} ({len(chunk) / SAMPLING_RATE:.1f}s)"
-            )
+            logger.info(f"Processing Chunk {i + 1}/{n_chunks} ({len(chunk) / SAMPLING_RATE:.1f}s)")
             features = self._extract_features(chunk)
             audio_embeds = self._run_encoder(features)
             if audio_embeds.ndim == 3:
                 audio_embeds = audio_embeds[0]
             if audio_embeds.shape[0] < token_len:
-                raise RuntimeError(
-                    f"encoder returned {audio_embeds.shape[0]} tokens, need {token_len}"
-                )
+                raise RuntimeError(f"encoder returned {audio_embeds.shape[0]} tokens, need {token_len}")
             parts.append(audio_embeds[:token_len])
             total_audio_tokens += token_len
 
@@ -485,9 +435,7 @@ class HmMossTranscribeDiarize:
         return text, len(generated), audio_duration
 
 
-def show_statictic_info(
-    inference: HmMossTranscribeDiarize, output_tokens: int, audio_duration: float
-):
+def show_statictic_info(inference: HmMossTranscribeDiarize, output_tokens: int, audio_duration: float):
     logger.success(f"Encoder Time: {inference.encoder_time * 1000:.3f} ms")
     logger.success(f"Prefill Cost: {inference.prefill_time * 1000:.3f} ms")
     logger.success(f"Decode Cost: {inference.decode_time * 1000:.3f} ms")
@@ -497,8 +445,7 @@ def show_statictic_info(
     logger.success(f"TTFT (Time to First Token): {inference.ttft_time * 1000:.3f} ms")
     logger.success(f"E2E Latency: {inference.e2e_time:.3f} seconds")
     logger.success(
-        f"E2E TPS (End-to-End Tokens Per Second): "
-        f"{output_tokens / max(inference.e2e_time, 1e-5):.2f} tokens/s"
+        f"E2E TPS (End-to-End Tokens Per Second): " f"{output_tokens / max(inference.e2e_time, 1e-5):.2f} tokens/s"
     )
     rtf = inference.e2e_time / max(audio_duration, 1e-5)
     logger.success(f"RTF (Real-Time Factor): {rtf:.3f}")

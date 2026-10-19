@@ -179,11 +179,12 @@ def get_args() -> argparse.Namespace:
         dest="flash_attention",
         nargs=2,
         type=int,
-        default=(0, 0),
+        default=None,
         help="FlashAttention optimization switches: "
         "1st int = prefill/decode model switch (0=off, 1/2=on), "
         "2nd int = encoder model switch (0=off, 1=on); "
-        "e.g., --flash_attention 0 0 (prefill&decode=0, encoder=0)",
+        "defaults to config.yaml (fallback: 0 0); "
+        "e.g., --flash_attention 2 0 (prefill&decode=2, encoder=0)",
     )
     parser.add_argument(
         "--enable_common_subgraph",
@@ -216,6 +217,9 @@ def get_args() -> argparse.Namespace:
     args.context_length = first_not_none(
         args.context_length,
         parse_context_length(model_config.get("context_length", "2k")),
+    )
+    args.flash_attention = first_not_none(
+        args.flash_attention, model_config.get("flash_attention", (0, 0))
     )
     _validate_flash_attention(args.flash_attention)
     return args

@@ -21,7 +21,7 @@
 
 - `model_name=moss-transcribe-diarize`
 - `model_size=0.9b`
-- `context_length=2k`
+- `context_length=128k`
 - `ndevice=1`
 - `quant_type=w8a8_sefp`
 - `workflow_config=workflows/xh2a/llm_models/moss_transcribe_diarize/0_9b/moss_transcribe_diarize.yaml`
@@ -32,7 +32,7 @@
 
 **后摩设备运行要求：**
 
-- `moss-transcribe-diarize 0.9b`: 单卡12GB可运行
+- `moss-transcribe-diarize 0.9b`: 单卡24GB可运行
 
 **量化硬件要求：**
 

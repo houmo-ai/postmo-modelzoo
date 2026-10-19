@@ -349,7 +349,7 @@ def test_backbone_mobilenetv2_compile(setup_logging) -> None:
 
 @pytest.mark.moss_transcribe_diarize
 @pytest.mark.ndevice_1
-@pytest.mark.dev_mem_12g
+@pytest.mark.dev_mem_24g
 @pytest.mark.compile
 @pytest.mark.dependency(
     name="test_compile_models.py::test_asr_moss_transcribe_diarize_compile",

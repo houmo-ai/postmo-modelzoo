@@ -4,7 +4,7 @@
     "model_type": "llm",
     "dependencies": {
         "ndevice": [1],
-        "dev_mem": ["12g"]
+        "dev_mem": ["24g"]
     },
     "support_platform": ["x86_64"],
     "support_backend": ["xh2"],
@@ -18,8 +18,8 @@
     "perf_metrics": {
         "xh2": {
             "x86_64": {
-                "decode": 84.47,
-                "end2end": 12.98
+                "decode": 88.94,
+                "end2end": 33.84
             }
         }
     },
@@ -49,7 +49,7 @@
             "stage": ["build"],
             "j": ["24"],
             "output_dir": ["cached_results/hmm_xh2"],
-            "context_length": ["2048"]
+            "context_length": ["131072"]
         }
     },
     "demo_params": {
