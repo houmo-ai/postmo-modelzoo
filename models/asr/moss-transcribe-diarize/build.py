@@ -62,9 +62,7 @@ def find_part_hmonnx(part_dir: str) -> str:
     if not candidates:
         raise FileNotFoundError(f"HMONNX file not found in {part_dir}")
     preferred = [
-        path
-        for path in candidates
-        if "with_act" in os.path.basename(path) or "w8a8" in os.path.basename(path)
+        path for path in candidates if "with_act" in os.path.basename(path) or "w8a8" in os.path.basename(path)
     ]
     return (preferred or candidates)[0]
 
@@ -91,13 +89,9 @@ def _validate_flash_attention(flash_vals: tuple) -> None:
     """Validates FlashAttention parameter values."""
     llm_val, encoder_val = flash_vals
     if llm_val not in [0, 1, 2]:
-        raise ValueError(
-            f"Prefill&Decode FlashAttention values only support 0/1/2, current value:{llm_val}"
-        )
+        raise ValueError(f"Prefill&Decode FlashAttention values only support 0/1/2, current value:{llm_val}")
     if encoder_val not in [0, 1]:
-        raise ValueError(
-            f"Encoder FlashAttention values only support 0/1, current value:{encoder_val}"
-        )
+        raise ValueError(f"Encoder FlashAttention values only support 0/1, current value:{encoder_val}")
 
 
 def get_args() -> argparse.Namespace:
@@ -200,27 +194,21 @@ def get_args() -> argparse.Namespace:
     )
 
     args = parser.parse_args()
-    default_model_size, default_model_name, model_configs = get_model_configs(
-        args.config_path
-    )
+    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
     args.model_name = first_not_none(args.model_name, default_model_name)
     if args.model_size is None:
         if args.model_name == default_model_name:
             args.model_size = default_model_size
         else:
-            args.model_size = next(
-                iter(model_configs.get(args.model_name, {})), default_model_size
-            )
+            args.model_size = next(iter(model_configs.get(args.model_name, {})), default_model_size)
     model_config = model_configs.get(args.model_name, {}).get(args.model_size, {})
     args.ncore = first_not_none(args.ncore, model_config.get("ncore", HOUMO_CORE_NUM))
     args.ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
     args.context_length = first_not_none(
         args.context_length,
-        parse_context_length(model_config.get("context_length", "2k")),
+        parse_context_length(model_config.get("context_length", "128k")),
     )
-    args.flash_attention = first_not_none(
-        args.flash_attention, model_config.get("flash_attention", (0, 0))
-    )
+    args.flash_attention = first_not_none(args.flash_attention, model_config.get("flash_attention", (2, 0)))
     _validate_flash_attention(args.flash_attention)
     return args
 
@@ -248,20 +236,14 @@ def test(model_name, model_dir, output_dir, profile, batch=1, prefix=None):
         print(
             f"input_info[{input_name}] shape = {input_info.shape}, dtype = {input_info.dtype}, format = {input_info.format.name}"
         )
-        input_data_path = os.path.join(
-            model_dir, f"hmquant_{prefix}_{sanitize_name(input_name)}_input.npy"
-        )
+        input_data_path = os.path.join(model_dir, f"hmquant_{prefix}_{sanitize_name(input_name)}_input.npy")
         input_data = np.load(input_data_path).astype(input_info.dtype)
         input_data = np.concatenate([input_data for i in range(batch)], axis=0)
-        print(
-            f"golden input[{input_name}] shape = {input_data.shape}, dtype = {input_data.dtype}"
-        )
+        print(f"golden input[{input_name}] shape = {input_data.shape}, dtype = {input_data.dtype}")
         start = time.time()
         module.set_input(input_name, input_data)
         profile["set_input"] += time.time() - start
-    print(
-        f'{model_name} set {input_num} inputs completed in {profile["set_input"]*1000:.3f} ms.'
-    )
+    print(f'{model_name} set {input_num} inputs completed in {profile["set_input"]*1000:.3f} ms.')
 
     # infer model
     start = time.time()
@@ -283,29 +265,19 @@ def test(model_name, model_dir, output_dir, profile, batch=1, prefix=None):
         start = time.time()
         output_data = module.get_output(output_name).numpy()
         profile["get_output"] += time.time() - start
-        print(
-            f"output[{output_name}] shape = {output_data.shape}, dtype = {output_data.dtype}"
-        )
-        output_data_path = os.path.join(
-            model_dir, f"hmquant_{prefix}_{sanitize_name(output_name)}_output.npy"
-        )
+        print(f"output[{output_name}] shape = {output_data.shape}, dtype = {output_data.dtype}")
+        output_data_path = os.path.join(model_dir, f"hmquant_{prefix}_{sanitize_name(output_name)}_output.npy")
         if os.path.exists(output_data_path):
             golden_output = np.load(output_data_path)
-            golden_output = np.concatenate(
-                [golden_output for i in range(batch)], axis=0
-            )
+            golden_output = np.concatenate([golden_output for i in range(batch)], axis=0)
         else:
             result_check = False
-            print(
-                f"[warning] compare canceled while golden data not found -> {output_data_path}"
-            )
+            print(f"[warning] compare canceled while golden data not found -> {output_data_path}")
             continue
         if golden_output.shape == output_data.shape:
             cosine_dist = cosine_distance(golden_output, output_data)
             is_match = (golden_output == output_data).all()
-            print(
-                f"[compare] golden output [{output_name}] match={is_match}, similarity={cosine_dist:.6f}"
-            )
+            print(f"[compare] golden output [{output_name}] match={is_match}, similarity={cosine_dist:.6f}")
             if is_match:
                 continue
             if cosine_dist < GOLDEN_THRESH:
@@ -315,9 +287,7 @@ def test(model_name, model_dir, output_dir, profile, batch=1, prefix=None):
             print(
                 f"[compare] golden output [{output_name}] shape not match {golden_output.shape} vs {output_data.shape}"
             )
-    print(
-        f'{model_name} get {output_num} ouputs completed in {profile["get_output"]*1000:.3f} ms.'
-    )
+    print(f'{model_name} get {output_num} ouputs completed in {profile["get_output"]*1000:.3f} ms.')
     if not result_check:
         print("[error] result check failed.")
         exit(-1)
@@ -332,14 +302,12 @@ if __name__ == "__main__":
 
     with ProcessMemoryMonitor(interval=2, quiet=True) as monitor:
         if args.stage == "build" or args.stage == "all":
-            assert (
-                get_platform() == "x86_64"
-            ), "Only supported for compilation on the x86_64 platform."
+            assert get_platform() == "x86_64", "Only supported for compilation on the x86_64 platform."
 
-            for suffix, subdir, flash_attention in (
-                ("encode", "encode", encoder_flash_attention),
-                ("prefill", "prefill", llm_flash_attention),
-                ("decode", "decode", llm_flash_attention),
+            for suffix, subdir, flash_attention, llm_opt in (
+                ("encode", "encode", encoder_flash_attention, False),
+                ("prefill", "prefill", llm_flash_attention, True),
+                ("decode", "decode", llm_flash_attention, True),
             ):
                 part_dir = os.path.join(args.model_dir, subdir)
                 if not os.path.exists(part_dir):
@@ -356,6 +324,7 @@ if __name__ == "__main__":
                     ncore=args.ncore,
                     ndevice=args.ndevice,
                     flash_attn=flash_attention,
+                    llm_opt=llm_opt,
                     context_length=args.context_length,
                     parallel_jobs=args.j,
                     enable_common_subgraph=args.enable_common_subgraph,
@@ -373,6 +342,4 @@ if __name__ == "__main__":
                     profile,
                     prefix=args.model_name,
                 )
-    print(
-        f"\n=== Build/test completed. Peak memory: {monitor.peak_memory_mb:.2f} MB ==="
-    )
+    print(f"\n=== Build/test completed. Peak memory: {monitor.peak_memory_mb:.2f} MB ===")

@@ -404,6 +404,8 @@ class HmMossTranscribeDiarize:
         fused[pad_mask] = audio_embeds.astype(fused.dtype)
         if fused.shape[0] >= self.context_max_length:
             raise RuntimeError("prompt leaves no room in the decoder KV cache")
+        else:
+            print(f"Prompt length: {fused.shape[0]}, Context max length: {self.context_max_length}")
 
         logger.info("Running Llm...")
         next_id, valid_length = self._run_prefill(fused)

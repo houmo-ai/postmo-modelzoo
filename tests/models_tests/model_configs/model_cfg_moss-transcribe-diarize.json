@@ -18,8 +18,8 @@
     "perf_metrics": {
         "xh2": {
             "x86_64": {
-                "decode": 88.94,
-                "end2end": 33.84
+                "decode": 29.65,
+                "end2end": 20.05
             }
         }
     },

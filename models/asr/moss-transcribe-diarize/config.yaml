@@ -10,7 +10,6 @@ model_configs:
       ncore: 2
       ndevice: 1
       context_length: "128k"
-      flash_attention: [2, 0]
       max_audio_length: 3000
       quant_type: "w8a8_sefp"
       workflow_config: "workflows/xh2a/llm_models/moss_transcribe_diarize/0_9b/moss_transcribe_diarize.yaml"
