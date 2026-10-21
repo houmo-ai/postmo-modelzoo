@@ -2,7 +2,7 @@
 # Copyright (c) 2026 HOUMO AI
 #
 # File: eval_libero.py
-# Description: Paired full-flow and warm-start evaluation on LIBERO suites.
+# Description: Paired full-flow, warm-start and RTC evaluation on LIBERO suites.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,9 +18,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Evaluate PI0.5 full-flow and warm-start with paired LIBERO episodes.
+"""Evaluate full-flow, warm-start and RTC with paired LIBERO episodes.
 
-Every case is identified by suite, task and initial-state index. Both modes use
+Every case is identified by suite, task and initial-state index. All modes use
 the same case and seed. Results are appended after every mode run so a long
 evaluation can resume without repeating completed episodes.
 """
@@ -39,16 +39,16 @@ from pathlib import Path
 
 import numpy as np
 
-from demo_sim import (
+from libero_utils import (
     ActionCache,
-    MODEL_ROOT,
-    _camera_image,
-    _create_environment,
-    _policy_state,
-    _resolve_model_dir,
+    camera_image,
+    create_environment,
+    load_benchmark,
+    policy_state,
 )
-from libero_setup import configure_libero
+from pi05_common import MODEL_ROOT, resolve_model_dir
 from pi05_runtime import PI05Runtime
+from rtc_rollout import run_rtc_rollout, validate_rtc_config
 
 LIBERO_SUITES = (
     "libero_spatial",
@@ -57,8 +57,8 @@ LIBERO_SUITES = (
     "libero_10",
     "libero_90",
 )
-MODES = ("full", "warm")
-REPORT_SCHEMA_VERSION = 2
+MODES = ("full", "warm", "rtc")
+REPORT_SCHEMA_VERSION = 4
 LIBERO_INITIAL_STATES_PER_TASK = 50
 TASK_SEED_STRIDE = 1_000
 SUITE_SEED_STRIDE = 1_000_000
@@ -122,7 +122,7 @@ class EvaluationProgress:
 
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Paired PI0.5 full-flow and warm-start LIBERO evaluation."
+        description="Paired PI0.5 full-flow, warm-start and RTC LIBERO evaluation."
     )
     model_source = parser.add_mutually_exclusive_group()
     model_source.add_argument(
@@ -176,11 +176,36 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="actions executed per policy call; checkpoint default when omitted",
     )
     parser.add_argument("--seed", type=int, default=1000)
+    parser.add_argument(
+        "--mode",
+        nargs="+",
+        choices=MODES,
+        default=list(MODES),
+        help="evaluation modes to run (default: full warm rtc)",
+    )
     parser.add_argument("--warm-start-alpha", type=float, default=0.5)
     parser.add_argument("--warm-start-refine-steps", type=int, default=1)
     parser.add_argument(
+        "--rtc-execution-horizon",
+        type=int,
+        default=10,
+        help="action steps between RTC inference starts (default: 10)",
+    )
+    parser.add_argument(
+        "--rtc-inference-delay",
+        type=int,
+        default=4,
+        help="initial RTC inference-delay estimate in action steps (default: 4)",
+    )
+    parser.add_argument(
+        "--rtc-max-guidance-weight",
+        type=float,
+        default=10.0,
+        help="upper bound of RTC correction strength (default: 10)",
+    )
+    parser.add_argument(
         "--mode-order",
-        choices=("alternating", "full-first", "warm-first"),
+        choices=("alternating", "full-first", "warm-first", "rtc-first"),
         default="alternating",
         help="paired execution order; alternating reduces order bias",
     )
@@ -229,6 +254,16 @@ def parse_args(argv=None) -> argparse.Namespace:
         parser.error("--warm-start-alpha must be in [0, 1)")
     if args.warm_start_refine_steps < 1:
         parser.error("--warm-start-refine-steps must be positive")
+    if args.rtc_execution_horizon < 1:
+        parser.error("--rtc-execution-horizon must be positive")
+    if args.rtc_inference_delay < 0:
+        parser.error("--rtc-inference-delay must be non-negative")
+    if args.rtc_inference_delay > args.rtc_execution_horizon:
+        parser.error("--rtc-inference-delay must not exceed --rtc-execution-horizon")
+    if args.rtc_max_guidance_weight <= 0:
+        parser.error("--rtc-max-guidance-weight must be positive")
+    if len(set(args.mode)) != len(args.mode):
+        parser.error("--mode must not contain duplicates")
     if args.task_ids is not None and any(task_id < 0 for task_id in args.task_ids):
         parser.error("--task-ids must be non-negative")
     if len(set(args.suites)) != len(args.suites):
@@ -238,7 +273,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     if "all" in args.suites and len(args.suites) != 1:
         parser.error("--suites all cannot be combined with explicit suite names")
 
-    args.model = _resolve_model_dir(args.model, args.config)
+    args.model = resolve_model_dir(args.model, args.config)
     if args.libero_assets is None:
         args.libero_assets = args.model / "libero_assets"
     return args
@@ -277,22 +312,8 @@ def _expanded_suites(args: argparse.Namespace) -> list[str]:
     return list(LIBERO_SUITES if args.suites == ["all"] else args.suites)
 
 
-def _configure_benchmark(args: argparse.Namespace):
-    os.environ["MUJOCO_GL"] = args.mujoco_gl
-    if args.mujoco_gl in {"egl", "osmesa"}:
-        os.environ["PYOPENGL_PLATFORM"] = args.mujoco_gl
-    cache_root = MODEL_ROOT / "output" / ".cache"
-    cache_root.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("NUMBA_CACHE_DIR", str(cache_root / "numba"))
-    os.environ.setdefault("MPLCONFIGDIR", str(cache_root / "matplotlib"))
-    configure_libero(args.libero_assets, cache_root)
-    from libero.libero import benchmark
-
-    return benchmark
-
-
 def _evaluation_cases(args: argparse.Namespace) -> list[dict[str, int | str]]:
-    benchmark = _configure_benchmark(args)
+    benchmark = load_benchmark(args.libero_assets, args.mujoco_gl)
     cases: list[dict[str, int | str]] = []
     for suite_name in _expanded_suites(args):
         suite_index = LIBERO_SUITES.index(suite_name)
@@ -326,12 +347,15 @@ def _evaluation_cases(args: argparse.Namespace) -> list[dict[str, int | str]]:
     return cases
 
 
-def _mode_order(args: argparse.Namespace, case_index: int) -> tuple[str, str]:
-    if args.mode_order == "full-first":
-        return MODES
-    if args.mode_order == "warm-first":
-        return tuple(reversed(MODES))
-    return MODES if case_index % 2 == 0 else tuple(reversed(MODES))
+def _mode_order(args: argparse.Namespace, case_index: int) -> tuple[str, ...]:
+    modes = tuple(args.mode)
+    if args.mode_order == "alternating":
+        offset = case_index % len(modes)
+        return modes[offset:] + modes[:offset]
+    first = args.mode_order.removesuffix("-first")
+    if first not in modes:
+        return modes
+    return (first, *(mode for mode in modes if mode != first))
 
 
 def _hmm_metrics(summary: Mapping[str, Mapping]) -> tuple[dict, dict]:
@@ -413,11 +437,10 @@ def _episode_metric_summary(calls: list[dict]) -> dict:
     return {key: _stats(call[key] for call in calls) for key in keys}
 
 
-def _run_episode(
+def _run_rtc_episode(
     runtime: PI05Runtime,
     args: argparse.Namespace,
     case: Mapping[str, int | str],
-    mode: str,
 ) -> dict:
     environment_args = argparse.Namespace(
         suite=case["suite"],
@@ -427,7 +450,97 @@ def _run_episode(
         mujoco_gl=args.mujoco_gl,
         libero_assets=args.libero_assets,
     )
-    environment = _create_environment(environment_args)
+    environment = create_environment(environment_args)
+    rollout_started = time.perf_counter()
+    try:
+        observation, _ = environment.reset(seed=int(case["seed"]))
+        task_description = environment.task_description
+        max_steps = args.max_steps or int(environment._max_episode_steps)
+        result = run_rtc_rollout(
+            runtime=runtime,
+            environment=environment,
+            observation=observation,
+            task=task_description,
+            max_steps=max_steps,
+            seed=int(case["seed"]),
+            execution_horizon=args.rtc_execution_horizon,
+            inference_delay=args.rtc_inference_delay,
+            max_guidance_weight=args.rtc_max_guidance_weight,
+        )
+        rollout_wall_ms = (time.perf_counter() - rollout_started) * 1000
+    finally:
+        environment.close()
+
+    calls = []
+    for call in result["calls"]:
+        metrics = _call_metrics(
+            call["performance"],
+            call["wall_ms"],
+            call["observation_prepare_ms"],
+            call["hmm_summary"],
+            runtime.num_inference_steps,
+        )
+        metrics.update(
+            {
+                "request_step": call["request_step"],
+                "estimated_delay": call["estimated_delay"],
+                "real_delay": call["real_delay"],
+                "merged": call["merged"],
+                "stale": call["stale"],
+            }
+        )
+        calls.append(metrics)
+
+    return {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "suite": case["suite"],
+        "task_id": case["task_id"],
+        "task_description": task_description,
+        "episode_index": case["episode_index"],
+        "seed": case["seed"],
+        "mode": "rtc",
+        "success": result["success"],
+        "simulation_steps": result["simulation_steps"],
+        "policy_calls": len(calls),
+        "denoise_steps": len(calls) * runtime.num_inference_steps,
+        "warm_start_calls": 0,
+        "action_steps": args.rtc_execution_horizon,
+        "rollout_wall_ms": round(rollout_wall_ms, 3),
+        "environment_step_ms": round(result["environment_step_ms"], 3),
+        "metrics": _episode_metric_summary(calls),
+        "rtc": {
+            "requests": result["requests"],
+            "merges": result["merges"],
+            "stale": result["stale"],
+            "overruns": result["overruns"],
+            "stall_polls": result["stall_polls"],
+            "stall_wall_ms": round(result["stall_wall_ms"], 3),
+            "estimated_delay": _stats(result["estimated_delays"]),
+            "real_delay": _stats(result["real_delays"]),
+            "delay_error": _stats(result["delay_errors"]),
+        },
+        "calls": calls,
+    }
+
+
+def _run_episode(
+    runtime: PI05Runtime,
+    args: argparse.Namespace,
+    case: Mapping[str, int | str],
+    mode: str,
+) -> dict:
+    if mode == "rtc":
+        return _run_rtc_episode(runtime, args, case)
+
+    environment_args = argparse.Namespace(
+        suite=case["suite"],
+        task_id=case["task_id"],
+        episode_index=case["episode_index"],
+        max_steps=args.max_steps,
+        mujoco_gl=args.mujoco_gl,
+        libero_assets=args.libero_assets,
+    )
+    environment = create_environment(environment_args)
     cache = ActionCache(runtime.horizon, runtime.max_action_dim)
     action_steps = args.action_steps or int(
         runtime.policy_config.get("n_action_steps", runtime.horizon)
@@ -472,9 +585,9 @@ def _run_episode(
                     warm_start_calls += 1
 
             observation_started = time.perf_counter()
-            image = _camera_image(observation, "image")
-            image2 = _camera_image(observation, "image2")
-            state = _policy_state(observation)
+            image = camera_image(observation, "image")
+            image2 = camera_image(observation, "image2")
+            state = policy_state(observation)
             observation_prepare_ms = (time.perf_counter() - observation_started) * 1000
 
             runtime.hmm_performance.reset()
@@ -560,9 +673,7 @@ def _pending_runs(
     args: argparse.Namespace,
     cases: list[dict[str, int | str]],
     completed: set[tuple[str, int, int, str]],
-) -> Iterator[
-    tuple[dict[str, int | str], str, tuple[str, int, int, str]]
-]:
+) -> Iterator[tuple[dict[str, int | str], str, tuple[str, int, int, str]]]:
     """Yield incomplete mode runs in the configured paired execution order."""
     for case_index, case in enumerate(cases):
         for mode in _mode_order(args, case_index):
@@ -602,13 +713,18 @@ def _config_snapshot(args: argparse.Namespace, cases: list[dict]) -> dict:
         "episodes_per_task": args.episodes_per_task,
         "episode_start": args.episode_start,
         "case_count": len(cases),
-        "mode_runs": len(cases) * len(MODES),
+        "modes": list(args.mode),
+        "mode_runs": len(cases) * len(args.mode),
         "max_steps": args.max_steps,
         "action_steps": args.action_steps,
         "seed": args.seed,
         "warm_start_alpha": args.warm_start_alpha,
         "warm_start_t_start": 1.0 - args.warm_start_alpha,
         "warm_start_refine_steps": args.warm_start_refine_steps,
+        "rtc_execution_horizon": args.rtc_execution_horizon,
+        "rtc_inference_delay": args.rtc_inference_delay,
+        "rtc_max_guidance_weight": args.rtc_max_guidance_weight,
+        "rtc_guidance": "identity-vjp",
         "mode_order": args.mode_order,
         "libero_assets": str(args.libero_assets.expanduser().resolve()),
         "mujoco_gl": args.mujoco_gl,
@@ -688,6 +804,26 @@ def _aggregate(rows: list[dict]) -> dict:
         key: _stats(sum(call[key] for call in row["calls"]) for row in rows)
         for key in metric_keys
     }
+    rtc_rows = [row for row in rows if row["mode"] == "rtc"]
+    rtc_calls = [
+        call for row in rtc_rows for call in row["calls"] if call["request_step"] > 0
+    ]
+    if rtc_rows:
+        result["rtc"] = {
+            "requests": _stats(row["rtc"]["requests"] for row in rtc_rows),
+            "merges": _stats(row["rtc"]["merges"] for row in rtc_rows),
+            "stale_total": sum(row["rtc"]["stale"] for row in rtc_rows),
+            "overrun_total": sum(row["rtc"]["overruns"] for row in rtc_rows),
+            "episodes_with_overrun": sum(
+                row["rtc"]["overruns"] > 0 for row in rtc_rows
+            ),
+            "stall_wall_ms": _stats(row["rtc"]["stall_wall_ms"] for row in rtc_rows),
+            "estimated_delay": _stats(call["estimated_delay"] for call in rtc_calls),
+            "real_delay": _stats(call["real_delay"] for call in rtc_calls),
+            "delay_error": _stats(
+                call["real_delay"] - call["estimated_delay"] for call in rtc_calls
+            ),
+        }
     return result
 
 
@@ -719,109 +855,122 @@ def _component_summary(rows: list[dict]) -> dict:
     return totals
 
 
-def _paired_summary(rows: list[dict]) -> dict:
-    grouped: dict[tuple[str, int, int], dict[str, dict]] = {}
-    for row in rows:
-        key = (row["suite"], row["task_id"], row["episode_index"])
-        grouped.setdefault(key, {})[row["mode"]] = row
-    pairs = [values for values in grouped.values() if set(values) == set(MODES)]
+def _mode_comparison(pairs: list[dict], candidate: str) -> dict:
     both_success = [
-        pair for pair in pairs if pair["full"]["success"] and pair["warm"]["success"]
+        pair for pair in pairs if pair["full"]["success"] and pair[candidate]["success"]
     ]
+    full_successes = sum(pair["full"]["success"] for pair in pairs)
+    candidate_successes = sum(pair[candidate]["success"] for pair in pairs)
+    full_rate = full_successes / len(pairs) if pairs else 0.0
+    candidate_rate = candidate_successes / len(pairs) if pairs else 0.0
     full_e2e = [
         call["policy_e2e_ms"] for pair in pairs for call in pair["full"]["calls"]
     ]
-    warm_e2e = [
-        call["policy_e2e_ms"] for pair in pairs for call in pair["warm"]["calls"]
+    candidate_e2e = [
+        call["policy_e2e_ms"] for pair in pairs for call in pair[candidate]["calls"]
     ]
-    full_mean = _mean(full_e2e)
-    warm_mean = _mean(warm_e2e)
     full_policy_episode_ms = [
         sum(call["policy_e2e_ms"] for call in pair["full"]["calls"]) for pair in pairs
     ]
-    warm_policy_episode_ms = [
-        sum(call["policy_e2e_ms"] for call in pair["warm"]["calls"]) for pair in pairs
+    candidate_policy_episode_ms = [
+        sum(call["policy_e2e_ms"] for call in pair[candidate]["calls"])
+        for pair in pairs
     ]
-    full_rollout_ms = [float(pair["full"]["rollout_wall_ms"]) for pair in pairs]
-    warm_rollout_ms = [float(pair["warm"]["rollout_wall_ms"]) for pair in pairs]
     full_only = sum(
-        pair["full"]["success"] and not pair["warm"]["success"] for pair in pairs
+        pair["full"]["success"] and not pair[candidate]["success"] for pair in pairs
     )
-    warm_only = sum(
-        pair["warm"]["success"] and not pair["full"]["success"] for pair in pairs
+    candidate_only = sum(
+        pair[candidate]["success"] and not pair["full"]["success"] for pair in pairs
+    )
+    candidate_policy_mean = _mean(candidate_policy_episode_ms)
+    candidate_e2e_mean = _mean(candidate_e2e)
+    candidate_rollout_mean = _mean(
+        float(pair[candidate]["rollout_wall_ms"]) for pair in pairs
     )
     return {
         "pairs": len(pairs),
-        "full_success_rate": round(
-            (
-                sum(pair["full"]["success"] for pair in pairs) / len(pairs)
-                if pairs
-                else 0.0
-            ),
-            6,
-        ),
-        "warm_success_rate": round(
-            (
-                sum(pair["warm"]["success"] for pair in pairs) / len(pairs)
-                if pairs
-                else 0.0
-            ),
-            6,
-        ),
-        "success_rate_delta": round(
-            (
-                (
-                    sum(pair["warm"]["success"] for pair in pairs)
-                    - sum(pair["full"]["success"] for pair in pairs)
-                )
-                / len(pairs)
-                if pairs
-                else 0.0
-            ),
-            6,
-        ),
+        "full_success_rate": round(full_rate, 6),
+        "candidate_success_rate": round(candidate_rate, 6),
+        "success_rate_delta_candidate_minus_full": round(candidate_rate - full_rate, 6),
+        "success_rate_drop_full_minus_candidate": round(full_rate - candidate_rate, 6),
         "same_outcome_count": sum(
-            pair["full"]["success"] == pair["warm"]["success"] for pair in pairs
+            pair["full"]["success"] == pair[candidate]["success"] for pair in pairs
         ),
         "both_success_count": len(both_success),
         "full_only_success_count": full_only,
-        "warm_only_success_count": warm_only,
-        "neither_success_count": len(pairs) - len(both_success) - full_only - warm_only,
-        "step_delta_warm_minus_full": _stats(
-            pair["warm"]["simulation_steps"] - pair["full"]["simulation_steps"]
+        "candidate_only_success_count": candidate_only,
+        "neither_success_count": len(pairs)
+        - len(both_success)
+        - full_only
+        - candidate_only,
+        "step_delta_candidate_minus_full": _stats(
+            pair[candidate]["simulation_steps"] - pair["full"]["simulation_steps"]
             for pair in pairs
         ),
-        "successful_step_delta_warm_minus_full": _stats(
-            pair["warm"]["simulation_steps"] - pair["full"]["simulation_steps"]
+        "successful_step_delta_candidate_minus_full": _stats(
+            pair[candidate]["simulation_steps"] - pair["full"]["simulation_steps"]
             for pair in both_success
         ),
         "policy_call_e2e_speedup": (
-            round(full_mean / warm_mean, 4) if warm_mean > 0 else 0.0
+            round(_mean(full_e2e) / candidate_e2e_mean, 4)
+            if candidate_e2e_mean > 0
+            else 0.0
         ),
         "policy_compute_per_episode_speedup": (
-            round(_mean(full_policy_episode_ms) / _mean(warm_policy_episode_ms), 4)
-            if _mean(warm_policy_episode_ms) > 0
+            round(_mean(full_policy_episode_ms) / candidate_policy_mean, 4)
+            if candidate_policy_mean > 0
             else 0.0
         ),
         "rollout_wall_speedup": (
-            round(_mean(full_rollout_ms) / _mean(warm_rollout_ms), 4)
-            if _mean(warm_rollout_ms) > 0
+            round(
+                _mean(float(pair["full"]["rollout_wall_ms"]) for pair in pairs)
+                / candidate_rollout_mean,
+                4,
+            )
+            if candidate_rollout_mean > 0
             else 0.0
         ),
     }
 
 
+def _paired_summary(rows: list[dict], modes: tuple[str, ...]) -> dict:
+    grouped: dict[tuple[str, int, int], dict[str, dict]] = {}
+    for row in rows:
+        key = (row["suite"], row["task_id"], row["episode_index"])
+        grouped.setdefault(key, {})[row["mode"]] = row
+    result = {
+        "complete_mode_sets": sum(
+            set(values) == set(modes) for values in grouped.values()
+        )
+    }
+    for candidate in ("warm", "rtc"):
+        if "full" not in modes or candidate not in modes:
+            continue
+        result[f"{candidate}_vs_full"] = _mode_comparison(
+            [
+                values
+                for values in grouped.values()
+                if {"full", candidate} <= set(values)
+            ],
+            candidate,
+        )
+    return result
+
+
 def _build_summary(config: dict, rows: list[dict], model_load_ms: float) -> dict:
+    modes = tuple(config["modes"])
     by_mode = {
-        mode: _aggregate([row for row in rows if row["mode"] == mode]) for mode in MODES
+        mode: _aggregate([row for row in rows if row["mode"] == mode]) for mode in modes
     }
     by_suite = {}
     for suite in config["suites"]:
         suite_rows = [row for row in rows if row["suite"] == suite]
         by_suite[suite] = {
-            "full": _aggregate([row for row in suite_rows if row["mode"] == "full"]),
-            "warm": _aggregate([row for row in suite_rows if row["mode"] == "warm"]),
-            "paired": _paired_summary(suite_rows),
+            **{
+                mode: _aggregate([row for row in suite_rows if row["mode"] == mode])
+                for mode in modes
+            },
+            "paired": _paired_summary(suite_rows, modes),
         }
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
@@ -831,10 +980,10 @@ def _build_summary(config: dict, rows: list[dict], model_load_ms: float) -> dict
         "complete": len(rows) == config["mode_runs"],
         "overall": {
             **by_mode,
-            "paired": _paired_summary(rows),
+            "paired": _paired_summary(rows, modes),
             "hmm_components": {
                 mode: _component_summary([row for row in rows if row["mode"] == mode])
-                for mode in MODES
+                for mode in modes
             },
         },
         "by_suite": by_suite,
@@ -865,6 +1014,14 @@ def _write_episode_csv(path: Path, rows: list[dict]) -> None:
         "hmm_io_mean_ms",
         "preprocess_mean_ms",
         "postprocess_mean_ms",
+        "rtc_requests",
+        "rtc_merges",
+        "rtc_stale",
+        "rtc_overruns",
+        "rtc_stall_wall_ms",
+        "rtc_real_delay_mean",
+        "rtc_real_delay_p95",
+        "rtc_delay_error_mean",
     )
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -886,52 +1043,87 @@ def _write_episode_csv(path: Path, rows: list[dict]) -> None:
                     "hmm_io_mean_ms": metrics["hmm_io_ms"]["mean"],
                     "preprocess_mean_ms": metrics["preprocess_ms"]["mean"],
                     "postprocess_mean_ms": metrics["postprocess_ms"]["mean"],
+                    "rtc_requests": row.get("rtc", {}).get("requests", ""),
+                    "rtc_merges": row.get("rtc", {}).get("merges", ""),
+                    "rtc_stale": row.get("rtc", {}).get("stale", ""),
+                    "rtc_overruns": row.get("rtc", {}).get("overruns", ""),
+                    "rtc_stall_wall_ms": row.get("rtc", {}).get("stall_wall_ms", ""),
+                    "rtc_real_delay_mean": row.get("rtc", {})
+                    .get("real_delay", {})
+                    .get("mean", ""),
+                    "rtc_real_delay_p95": row.get("rtc", {})
+                    .get("real_delay", {})
+                    .get("p95", ""),
+                    "rtc_delay_error_mean": row.get("rtc", {})
+                    .get("delay_error", {})
+                    .get("mean", ""),
                 }
             )
 
 
-def _write_paired_csv(path: Path, rows: list[dict]) -> None:
+def _write_paired_csv(
+    path: Path,
+    rows: list[dict],
+    modes: tuple[str, ...],
+) -> None:
     grouped: dict[tuple[str, int, int], dict[str, dict]] = {}
     for row in rows:
         key = (row["suite"], row["task_id"], row["episode_index"])
         grouped.setdefault(key, {})[row["mode"]] = row
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(
-            (
-                "suite",
-                "task_id",
-                "episode_index",
-                "full_success",
-                "warm_success",
-                "full_steps",
-                "warm_steps",
-                "step_delta",
-                "full_policy_e2e_mean_ms",
-                "warm_policy_e2e_mean_ms",
-                "speedup",
-            )
-        )
-        for key, pair in sorted(grouped.items()):
-            if set(pair) != set(MODES):
-                continue
-            full = pair["full"]
-            warm = pair["warm"]
-            full_ms = float(full["metrics"]["policy_e2e_ms"]["mean"])
-            warm_ms = float(warm["metrics"]["policy_e2e_ms"]["mean"])
-            writer.writerow(
+        fields = ["suite", "task_id", "episode_index"]
+        for mode in modes:
+            fields.extend(
                 (
-                    *key,
-                    int(full["success"]),
-                    int(warm["success"]),
-                    full["simulation_steps"],
-                    warm["simulation_steps"],
-                    warm["simulation_steps"] - full["simulation_steps"],
-                    full_ms,
-                    warm_ms,
-                    round(full_ms / warm_ms, 4) if warm_ms > 0 else 0.0,
+                    f"{mode}_success",
+                    f"{mode}_steps",
+                    f"{mode}_policy_e2e_mean_ms",
                 )
             )
+        for mode in modes:
+            if mode != "full" and "full" in modes:
+                fields.extend((f"{mode}_step_delta", f"{mode}_speedup"))
+        if "rtc" in modes:
+            fields.extend(("rtc_real_delay_mean", "rtc_overruns"))
+        writer.writerow(fields)
+        for key, pair in sorted(grouped.items()):
+            if not set(modes) <= set(pair):
+                continue
+            values = [*key]
+            mode_ms = {}
+            for mode in modes:
+                row = pair[mode]
+                mode_ms[mode] = float(row["metrics"]["policy_e2e_ms"]["mean"])
+                values.extend(
+                    (
+                        int(row["success"]),
+                        row["simulation_steps"],
+                        mode_ms[mode],
+                    )
+                )
+            for mode in modes:
+                if mode == "full" or "full" not in modes:
+                    continue
+                values.extend(
+                    (
+                        pair[mode]["simulation_steps"]
+                        - pair["full"]["simulation_steps"],
+                        (
+                            round(mode_ms["full"] / mode_ms[mode], 4)
+                            if mode_ms[mode] > 0
+                            else 0.0
+                        ),
+                    )
+                )
+            if "rtc" in modes:
+                values.extend(
+                    (
+                        pair["rtc"]["rtc"]["real_delay"]["mean"],
+                        pair["rtc"]["rtc"]["overruns"],
+                    )
+                )
+            writer.writerow(values)
 
 
 def _markdown_table(headers: tuple[str, ...], rows: list[tuple]) -> list[str]:
@@ -943,8 +1135,9 @@ def _markdown_table(headers: tuple[str, ...], rows: list[tuple]) -> list[str]:
 
 
 def _write_markdown(path: Path, config: dict, summary: dict) -> None:
+    modes = tuple(config["modes"])
     lines = [
-        "# PI0.5 LIBERO Full-flow vs Warm-start",
+        "# PI0.5 LIBERO Evaluation",
         "",
         f"- Completed: {summary['completed_mode_runs']}/{summary['expected_mode_runs']} mode runs",
         f"- Model load: {summary['model_load_ms']:.3f} ms",
@@ -953,12 +1146,17 @@ def _write_markdown(path: Path, config: dict, summary: dict) -> None:
         f"- Warm-start: alpha={config['warm_start_alpha']}, "
         f"t_start={config['warm_start_t_start']}, "
         f"refine_steps={config['warm_start_refine_steps']}",
-        "",
-        "## Overall",
-        "",
     ]
+    if "rtc" in modes:
+        lines.append(
+            f"- RTC: execution_horizon={config['rtc_execution_horizon']}, "
+            f"initial_delay={config['rtc_inference_delay']}, "
+            f"max_guidance_weight={config['rtc_max_guidance_weight']}, "
+            f"guidance={config['rtc_guidance']}"
+        )
+    lines.extend(("", "## Overall", ""))
     overall_rows = []
-    for mode in MODES:
+    for mode in modes:
         values = summary["overall"][mode]
         call_metrics = values["policy_call_metrics"]
         overall_rows.append(
@@ -1000,7 +1198,7 @@ def _write_markdown(path: Path, config: dict, summary: dict) -> None:
     )
     lines.extend(("", "## Policy stage timing", ""))
     stage_rows = []
-    for mode in MODES:
+    for mode in modes:
         calls = summary["overall"][mode]["policy_call_metrics"]
         stage_rows.append(
             (
@@ -1035,28 +1233,32 @@ def _write_markdown(path: Path, config: dict, summary: dict) -> None:
             "",
             "## Paired comparison",
             "",
-            f"- Complete pairs: {paired['pairs']}",
-            f"- Success-rate delta (warm - full): {paired['success_rate_delta'] * 100:.2f} pp",
-            f"- Policy-call E2E speedup (full / warm): "
-            f"{paired['policy_call_e2e_speedup']:.4f}x",
-            f"- Policy compute per episode speedup: "
-            f"{paired['policy_compute_per_episode_speedup']:.4f}x",
-            f"- Rollout wall-time speedup: {paired['rollout_wall_speedup']:.4f}x",
-            f"- Outcome counts (both/full-only/warm-only/neither): "
-            f"{paired['both_success_count']}/{paired['full_only_success_count']}/"
-            f"{paired['warm_only_success_count']}/{paired['neither_success_count']}",
-            f"- Mean simulation-step delta (warm - full): "
-            f"{paired['step_delta_warm_minus_full']['mean']:.3f}",
-            f"- Mean step delta when both succeed: "
-            f"{paired['successful_step_delta_warm_minus_full']['mean']:.3f}",
-            "",
-            "## By suite",
-            "",
+            f"- Complete selected-mode sets: {paired['complete_mode_sets']}",
         )
     )
+    for candidate, label in (("warm", "warm"), ("rtc", "RTC")):
+        comparison = paired.get(f"{candidate}_vs_full")
+        if comparison is None:
+            continue
+        lines.extend(
+            (
+                f"- Success-rate delta ({label} - full): "
+                f"{comparison['success_rate_delta_candidate_minus_full'] * 100:.2f} pp",
+                f"- Policy-call E2E speedup (full / {label}): "
+                f"{comparison['policy_call_e2e_speedup']:.4f}x",
+                f"- {label} outcome counts (both/full-only/{label}-only/neither): "
+                f"{comparison['both_success_count']}/"
+                f"{comparison['full_only_success_count']}/"
+                f"{comparison['candidate_only_success_count']}/"
+                f"{comparison['neither_success_count']}",
+                f"- Mean simulation-step delta ({label} - full): "
+                f"{comparison['step_delta_candidate_minus_full']['mean']:.3f}",
+            )
+        )
+    lines.extend(("", "## By suite", ""))
     suite_rows = []
     for suite, values in summary["by_suite"].items():
-        for mode in MODES:
+        for mode in modes:
             mode_values = values[mode]
             calls = mode_values["policy_call_metrics"]
             suite_rows.append(
@@ -1086,9 +1288,60 @@ def _write_markdown(path: Path, config: dict, summary: dict) -> None:
             suite_rows,
         )
     )
+    if "full" in modes and "rtc" in modes:
+        lines.extend(("", "## RTC success drop by suite", ""))
+        drop_rows = []
+        for suite, values in summary["by_suite"].items():
+            comparison = values["paired"]["rtc_vs_full"]
+            drop_rows.append(
+                (
+                    suite,
+                    comparison["pairs"],
+                    f"{comparison['full_success_rate'] * 100:.2f}%",
+                    f"{comparison['candidate_success_rate'] * 100:.2f}%",
+                    f"{comparison['success_rate_drop_full_minus_candidate'] * 100:.2f}",
+                    comparison["full_only_success_count"],
+                    comparison["candidate_only_success_count"],
+                )
+            )
+        lines.extend(
+            _markdown_table(
+                (
+                    "Suite",
+                    "Pairs",
+                    "Full success",
+                    "RTC success",
+                    "Drop pp",
+                    "Full only",
+                    "RTC only",
+                ),
+                drop_rows,
+            )
+        )
+    rtc_metrics = summary["overall"].get("rtc", {}).get("rtc")
+    if rtc_metrics is not None:
+        lines.extend(
+            (
+                "",
+                "## RTC scheduling",
+                "",
+                f"- Real delay: mean={rtc_metrics['real_delay']['mean']:.3f}, "
+                f"p95={rtc_metrics['real_delay']['p95']:.3f}, "
+                f"max={rtc_metrics['real_delay']['max']:.3f} action steps",
+                f"- Delay error (real - estimated): "
+                f"mean={rtc_metrics['delay_error']['mean']:.3f}, "
+                f"p95={rtc_metrics['delay_error']['p95']:.3f} action steps",
+                f"- Timing overruns: {rtc_metrics['overrun_total']} across "
+                f"{rtc_metrics['episodes_with_overrun']} episodes",
+                f"- Stale chunks: {rtc_metrics['stale_total']}",
+                f"- Stall wall time per episode: "
+                f"mean={rtc_metrics['stall_wall_ms']['mean']:.3f} ms, "
+                f"p95={rtc_metrics['stall_wall_ms']['p95']:.3f} ms",
+            )
+        )
     lines.extend(("", "## HMM components", ""))
     component_rows = []
-    for mode in MODES:
+    for mode in modes:
         for component, values in summary["overall"]["hmm_components"][mode].items():
             component_rows.append(
                 (
@@ -1120,11 +1373,13 @@ def _write_markdown(path: Path, config: dict, summary: dict) -> None:
             "",
             "## Metric boundaries",
             "",
-            "- Policy E2E is the wall time of one `PI05Runtime.predict()` call.",
+            "- Policy E2E is the wall time of one `predict()` or `predict_rtc()` call.",
             "- HMM IO is `set_input` plus output read/copy time; HMM inference is `run + sync`.",
             "- Pre/post are host-side preprocessing and action denormalization.",
             "- Rollout wall time includes reset, policy calls and simulator steps, but excludes environment construction.",
             "- Simulation steps count actions consumed by LIBERO; denoise steps count model refinement iterations.",
+            "- RTC delay is counted in actions executed while inference is in flight, not milliseconds.",
+            "- RTC guidance is an identity-VJP approximation, not the exact paper VJP.",
             "",
         )
     )
@@ -1151,7 +1406,7 @@ def _write_reports(
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     _write_episode_csv(output_dir / "episodes.csv", rows)
-    _write_paired_csv(output_dir / "paired.csv", rows)
+    _write_paired_csv(output_dir / "paired.csv", rows, tuple(config["modes"]))
     _write_markdown(output_dir / "report.md", config, summary)
     return summary
 
@@ -1164,9 +1419,13 @@ def run_evaluation(args: argparse.Namespace) -> dict:
 
     model_load_started = time.perf_counter()
     runtime = PI05Runtime(args.model, args.device)
+    if "rtc" in args.mode:
+        validate_rtc_config(
+            runtime, args.rtc_execution_horizon, args.rtc_inference_delay
+        )
     model_load_ms = (time.perf_counter() - model_load_started) * 1000
     output_dir = rows_path.parent
-    total_runs = len(cases) * len(MODES)
+    total_runs = len(cases) * len(args.mode)
     print(f"Evaluation cases : {len(cases)}")
     print(f"Mode runs        : {total_runs}")
     print(f"Already complete : {len(completed)}")

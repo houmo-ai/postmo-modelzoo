@@ -313,7 +313,7 @@ def _apply_normalization(
 
 
 class PI05Runtime:
-    """Minimal single-chip runtime for the six compiled PI0.5 components."""
+    """Single-chip PI0.5 runtime with standard and RTC action prediction."""
 
     def __init__(self, model_dir: Path, device: int) -> None:
         import tcim_lite as tcim
@@ -473,6 +473,134 @@ class PI05Runtime:
         callers may provide a normalized ``initial_actions`` tensor and refine
         it from ``t_start`` to zero using fewer Euler steps.
         """
+        actions, _, metadata, performance = self._predict(
+            task=task,
+            image=image,
+            image2=image2,
+            state=state,
+            seed=seed,
+            initial_actions=initial_actions,
+            t_start=t_start,
+            inference_steps=inference_steps,
+            previous_actions=None,
+            inference_delay=0,
+            execution_horizon=0,
+            max_guidance_weight=0.0,
+        )
+        return actions, metadata, performance
+
+    def predict_rtc(
+        self,
+        *,
+        task: str,
+        image: Path | np.ndarray,
+        image2: Path | np.ndarray,
+        state: list[float],
+        seed: int,
+        previous_actions: np.ndarray | None,
+        inference_delay: int,
+        execution_horizon: int,
+        max_guidance_weight: float = 10.0,
+    ) -> tuple[np.ndarray, np.ndarray, dict, dict[str, float]]:
+        """Predict one chunk with optional identity-VJP RTC guidance.
+
+        ``previous_actions`` contains the normalized, padded actions that were
+        still pending when this request started.  ``None`` is the cold-start
+        path and performs the same full-flow denoising as :meth:`predict`.
+
+        The compiled HMMs expose forward inference only, so the correction uses
+        the output error directly instead of the exact ``J^T @ error`` VJP.
+        The returned normalized chunk is the canonical value for the next RTC
+        request; the robot-space chunk is ready for environment execution.
+        """
+        if inference_delay < 0:
+            raise ValueError("inference_delay must be non-negative")
+        if execution_horizon < 1 or execution_horizon > self.horizon:
+            raise ValueError(f"execution_horizon must be in [1, {self.horizon}]")
+        if inference_delay > execution_horizon:
+            raise ValueError("inference_delay must not exceed execution_horizon")
+        if max_guidance_weight <= 0:
+            raise ValueError("max_guidance_weight must be positive")
+        return self._predict(
+            task=task,
+            image=image,
+            image2=image2,
+            state=state,
+            seed=seed,
+            initial_actions=None,
+            t_start=1.0,
+            inference_steps=None,
+            previous_actions=previous_actions,
+            inference_delay=inference_delay,
+            execution_horizon=execution_horizon,
+            max_guidance_weight=max_guidance_weight,
+        )
+
+    @staticmethod
+    def _rtc_prefix_weights(delay: int, horizon: int, total: int) -> np.ndarray:
+        start = min(max(delay, 0), horizon)
+        weights = np.zeros(total, dtype=np.float32)
+        weights[:start] = 1.0
+        span = horizon - start
+        if span > 0:
+            weights[start:horizon] = np.linspace(
+                1.0,
+                0.0,
+                span + 2,
+                dtype=np.float32,
+            )[1:-1]
+        return weights
+
+    def _rtc_target(
+        self,
+        previous_actions: np.ndarray | None,
+        inference_delay: int,
+        execution_horizon: int,
+    ) -> tuple[np.ndarray | None, np.ndarray]:
+        weights = np.zeros(self.horizon, dtype=np.float32)
+        if previous_actions is None:
+            return None, weights
+        previous = np.asarray(previous_actions, dtype=np.float32)
+        if previous.ndim != 3 or previous.shape[0] != 1:
+            raise ValueError(
+                "previous_actions must have shape "
+                f"[1, remaining_steps, {self.max_action_dim}], got {previous.shape}"
+            )
+        if previous.shape[2] != self.max_action_dim:
+            raise ValueError(
+                "previous_actions must have shape "
+                f"[1, remaining_steps, {self.max_action_dim}], got {previous.shape}"
+            )
+        target = np.zeros(
+            (1, self.horizon, self.max_action_dim),
+            dtype=np.float32,
+        )
+        used = min(previous.shape[1], self.horizon)
+        if used > 0:
+            target[:, :used] = previous[:, :used]
+            weights = self._rtc_prefix_weights(
+                inference_delay,
+                min(execution_horizon, used),
+                self.horizon,
+            )
+        return target, weights
+
+    def _predict(
+        self,
+        *,
+        task: str,
+        image: Path | np.ndarray,
+        image2: Path | np.ndarray,
+        state: list[float],
+        seed: int,
+        initial_actions: np.ndarray | None,
+        t_start: float,
+        inference_steps: int | None,
+        previous_actions: np.ndarray | None,
+        inference_delay: int,
+        execution_horizon: int,
+        max_guidance_weight: float,
+    ) -> tuple[np.ndarray, np.ndarray, dict, dict[str, float]]:
         steps = self.num_inference_steps if inference_steps is None else inference_steps
         if steps < 1:
             raise ValueError("inference_steps must be positive")
@@ -559,6 +687,11 @@ class PI05Runtime:
                     f"got {current.shape}"
                 )
             current = current.copy()
+        rtc_target, rtc_weights = self._rtc_target(
+            previous_actions,
+            inference_delay,
+            execution_horizon,
+        )
         time_dimension = int(self.time_mlp.get_input_info("time_emb").shape[-1])
         times = np.linspace(t_start, 0.0, steps + 1, dtype=np.float64)
         denoise_start = time.perf_counter()
@@ -601,6 +734,15 @@ class PI05Runtime:
                 {"action_out": hidden},
                 self.hmm_performance,
             ).astype(np.float32)
+            if rtc_target is not None:
+                time_value = float(times[step])
+                tau = 1.0 - time_value
+                predicted = current - time_value * velocity
+                correction = (rtc_target - predicted) * rtc_weights[None, :, None]
+                scale = ((1.0 - tau) / max(tau, 1e-6)) * (
+                    ((1.0 - tau) ** 2 + tau**2) / max((1.0 - tau) ** 2, 1e-6)
+                )
+                velocity = velocity - min(max_guidance_weight, scale) * correction
             current += float(times[step + 1] - times[step]) * velocity
         denoise_ms = (time.perf_counter() - denoise_start) * 1000
 
@@ -622,6 +764,17 @@ class PI05Runtime:
             "num_inference_steps": steps,
             "t_start": t_start,
         }
+        if execution_horizon:
+            metadata["rtc"] = {
+                "guidance": "identity_vjp" if rtc_target is not None else "none",
+                "inference_delay": inference_delay,
+                "execution_horizon": execution_horizon,
+                "previous_action_steps": (
+                    0
+                    if previous_actions is None
+                    else int(np.asarray(previous_actions).shape[1])
+                ),
+            }
         performance = {
             "preprocess_ms": preprocess_ms,
             "visual_ms": visual_ms,
@@ -631,4 +784,4 @@ class PI05Runtime:
             "postprocess_ms": postprocess_ms,
             "inference_ms": inference_ms,
         }
-        return actions.numpy(), metadata, performance
+        return actions.numpy(), current.copy(), metadata, performance

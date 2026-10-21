@@ -172,8 +172,9 @@ PI0.5 policy 只使用主体 Gemma 的 prefill 图建立共享 KV Cache，并在
 调用 Expert decode 图。因此配置通过 `enable_build: false` 跳过 `gemma_decode` 和
 `expert_prefill`；它们仍保留在完整 HMONNX package 中，但不生成 HMM。
 
-`pi05_runtime.py` 封装上述 6 个 HMM 的公共运行时，`demo.py` 是不依赖仿真器的基础
-policy 推理入口。
+`pi05_runtime.py` 封装上述 6 个 HMM 的公共运行时，`pi05_common.py` 统一解析编译产物
+目录，`libero_utils.py` 提供 LIBERO observation、环境和视频适配。`demo.py` 是不依赖
+仿真器的基础 policy 推理入口。各 demo 只依赖这些公共模块，不互相 import。
 主体 Gemma prefill 与 Expert decode 共享同名 KV Cache 设备内存，其余组件当前通过 CPU
 中转输出，后续可继续绑定组件间设备内存以减少搬运。
 
@@ -283,6 +284,38 @@ warm-start 时，应保持 suite、task、episode index、seed、`action-steps` 
 `max-steps` 一致。warm-start 默认视频名带 `warm_start_` 前缀，避免覆盖 full-flow
 视频。
 
+### 单芯异步 RTC Demo
+
+`demo_sim_rtc.py` 是编译 HMM 的单芯异步 RTC 入口。第一次推理时没有可执行动作，因此冷
+启动会等待；第一条 chunk 到达后，控制循环持续消费旧动作，后台线程使用同一颗 XH2
+生成下一条 chunk。结果返回时按请求期间实际执行的步数跳过新 chunk 的过期前缀：
+
+```bash
+python demo_sim_rtc.py \
+    --model output/xh2 \
+    --device 0 \
+    --suite libero_object \
+    --task-id 0 \
+    --execution-horizon 10 \
+    --inference-delay 4
+```
+
+`--execution-horizon` 是相邻两次推理启动之间的控制步数，`--inference-delay` 只作为
+首次稳态推理的延迟估计。之后使用最近 10 次实际延迟的最大值做保守估计。需要满足
+`inference_delay <= execution_horizon <= action_horizon - inference_delay`；本模型的
+`action_horizon` 是 50。若推理慢于旧 chunk 可覆盖的时间，脚本会报告 stall 或 stale，
+不会重复执行已经过期的动作。
+
+当前 HMM 图只有前向接口，不能计算原始 RTC 在每次 Flow Matching 迭代中需要的 VJP。
+因此 `PI05Runtime.predict_rtc()` 的 prefix guidance 使用 identity-VJP 近似，并返回
+可执行的 7 维动作和用于下一轮约束的完整 normalized action chunk。`demo_sim_rtc.py`
+只负责异步调度、观测时刻、动作游标和过期前缀处理。这些调度行为是真实的，但
+guidance 数值不等价于论文 RTC。
+
+`demo_sim_rtc.py`、`demo_sim.py` 和 `eval_libero.py` 都通过 `libero_utils.py` 复用仿真
+适配，不依赖其他 demo 入口。RTC 仿真需要额外的 LIBERO、MuJoCo 和视频环境，因此
+暂不接入 `test.sh` 的基础 HMM smoke test。
+
 仿真使用 `lerobot==0.6.0` 和 `hf-libero==0.1.4`，LIBERO benchmark、SciPy 和
 视频编码库作为直接依赖列在 `requirements-sim.txt` 中。BDDL 与初始状态由 `hf-libero`
 包提供，场景和物体 assets
@@ -293,8 +326,9 @@ warm-start 时，应保持 suite、task、episode index、seed、`action-steps` 
 
 ## LIBERO 全集对比评测
 
-`eval_libero.py` 对相同的 suite、task、初始状态和 seed 分别运行 full-flow 与
-warm-start，默认交替两种模式的先后顺序，减少设备温度和执行顺序带来的偏差。评测不
+`eval_libero.py` 使用 `--mode` 选择 `full`、`warm`、`rtc` 中的一种或多种模式，默认
+运行全部三种。选择多种模式时，对相同的 suite、task、初始状态和 seed 配对运行，并
+轮换模式的先后顺序，减少设备温度和执行顺序带来的偏差。评测不
 编码视频，避免视频处理污染性能数据。终端进度条显示当前 case、完成比例、累计耗时和
 预计剩余时间；断点续跑时完成比例从已有记录继续。
 
@@ -307,8 +341,25 @@ python eval_libero.py \
     --suites libero_object \
     --task-ids 0 \
     --episodes-per-task 1 \
+    --mode full \
     --action-steps 10 \
     --output-dir output/eval_smoke
+```
+
+只对比 full-flow 与 warm-start：
+
+```bash
+python eval_libero.py \
+    --model output/xh2 \
+    --device 0 \
+    --suites libero_object \
+    --task-ids 0 \
+    --episodes-per-task 10 \
+    --mode full warm \
+    --action-steps 10 \
+    --warm-start-alpha 0.5 \
+    --warm-start-refine-steps 1 \
+    --output-dir output/eval_full_warm
 ```
 
 覆盖五个已注册 suite 的全部 task、每个 task 的 50 个初始状态：
@@ -319,32 +370,43 @@ python eval_libero.py \
     --device 0 \
     --suites all \
     --episodes-per-task 50 \
+    --mode full warm rtc \
     --action-steps 10 \
     --warm-start-alpha 0.5 \
     --warm-start-refine-steps 1 \
+    --rtc-execution-horizon 10 \
+    --rtc-inference-delay 4 \
+    --rtc-max-guidance-weight 10 \
     --output-dir output/eval_all
 ```
 
-这是 130 个 task、6500 个配对 case，共 13000 次 episode，耗时很长。每完成一种模式
+这是 130 个 task、6500 个配对 case，共 19500 次 episode，耗时很长。每完成一种模式
 就会向 `results.jsonl` 落盘；中断后使用完全相同的参数并追加 `--resume` 继续。若要
 主动替换已有结果，显式使用 `--overwrite`。LIBERO 每个 task 提供 50 个标准初始状态，
 因此 `--episode-start + --episodes-per-task` 不能超过 50。每个 case 的 seed 由固定 suite
 序号、task ID 和实际 episode index 决定，调整 suite 选择或切分 episode 窗口不会改变
-同一 case 的 seed。
+同一 case 的 seed。断点续跑时 `--mode` 的内容和顺序也必须与原评测一致；旧版评测目录
+不包含模式配置，应使用新的 `--output-dir`。
 
 输出目录包含：
 
-- `config.json`：模型、suite、episode、warm-start 和仿真配置；
+- `config.json`：模型、suite、episode、warm-start、RTC 和仿真配置；
 - `results.jsonl`：逐 suite/task/episode/mode 原始数据和逐 policy call 性能；
 - `summary.json`：总体、分 suite、配对差值和逐 HMM 组件汇总；
 - `episodes.csv`：逐模式 episode 数据；
-- `paired.csv`：相同 case 的 full/warm 横向对比；
+- `paired.csv`：相同 case 的 full/warm/RTC 横向对比；
 - `report.md`：可直接阅读的 Markdown 报告。
 
 性能统计同时包含 policy 端到端、rollout 端到端、host 预处理/后处理、HMM input、
 `run + sync`、output、IO 合计和逐组件耗时。步数同时区分 LIBERO 实际消费的
 simulation steps、policy calls 和模型累计 denoise steps。成功步数还会单独统计，并
-报告 warm-start 相对 full-flow 的成功率差、步数差和 policy 端到端加速比。
+报告 warm-start 和 RTC 相对 full-flow 的成功率差、步数差和 policy 端到端比值。其中
+`RTC success-rate drop (full - RTC)` 直接表示 RTC 成功率掉点，单位是百分点；同时报告
+full-only、RTC-only 成功数量，避免只看聚合成功率掩盖逐 case 的结果翻转。RTC 部分还
+统计实际 delay、估计误差、超出 execution horizon 的次数、stale chunk 和等待时间。
+评测遇到实际 delay 超出 execution horizon 时会继续 rollout 并计入 overrun，而不是中止
+整个批量任务，因此这部分调度退化会反映在最终成功率中。delay 的单位始终是动作步，
+不是毫秒。当前评测与 RTC demo 一样使用 identity-VJP 近似。
 
 ## 一键流程
 
