@@ -46,6 +46,7 @@ from .hmm_naming import HMMNameSpec, generate_hmm_archive_name
 
 JFROG_RELEASE_MODELS_URL = "http://artifactory.houmo.ai/artifactory/Dadao/models"
 DOWNLOAD_RECEIPT_NAME = ".postmo-download-artifact.json"
+PACKAGE_CHUNK_SIZE = 4 * 1024 * 1024
 
 
 class ModelPublishError(RuntimeError):
@@ -302,9 +303,12 @@ def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
                 relative = path.relative_to(spec.hmm_dir).as_posix().rstrip("/") + "/"
                 archive.write(path, relative)
             for path in files:
-                archive.write(path, path.relative_to(spec.hmm_dir).as_posix())
-                if progress is not None:
-                    progress.update(path.stat().st_size)
+                _write_zip_file(
+                    archive,
+                    path,
+                    path.relative_to(spec.hmm_dir).as_posix(),
+                    progress,
+                )
         os.replace(str(partial), str(destination))
     except Exception:
         if partial.exists():
@@ -314,6 +318,25 @@ def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
         if progress is not None:
             progress.close()
     return destination
+
+
+def _write_zip_file(
+    archive: zipfile.ZipFile,
+    source_path: Path,
+    archive_name: str,
+    progress: Any,
+) -> None:
+    """Write one file in chunks so large-file progress remains responsive."""
+    info = zipfile.ZipInfo.from_file(source_path, archive_name)
+    info.compress_type = archive.compression
+    info._compresslevel = archive.compresslevel
+    with source_path.open("rb") as source, archive.open(
+        info, "w", force_zip64=True
+    ) as destination:
+        for chunk in iter(lambda: source.read(PACKAGE_CHUNK_SIZE), b""):
+            destination.write(chunk)
+            if progress is not None:
+                progress.update(len(chunk))
 
 
 def publish_hmm_archive(
