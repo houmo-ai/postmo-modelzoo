@@ -132,6 +132,11 @@ def get_args() -> argparse.Namespace:
         default=None,
         help="quantization type",
     )
+    parser.add_argument(
+        "--dspark",
+        action="store_true",
+        help="download the DSpark speculative decoding package",
+    )
     return parser.parse_args()
 
 
@@ -156,6 +161,15 @@ def main() -> None:
             f"Unsupported model combination '{model_name}-{model_size}'. "
             f"Supported models: {', '.join(supported)}"
         )
+
+    if args.dspark:
+        dspark = model_config.get("dspark")
+        if not dspark:
+            raise ValueError(f"{model_name}-{model_size} has no dspark config in {args.config_path}")
+        # DSpark ships its own package with the same graph names; its keys override the
+        # base entry, and the base hmm_url must not leak into the DSpark download.
+        base = {key: value for key, value in model_config.items() if key != "hmm_url"}
+        model_config = {**base, **dspark}
 
     context_length = first_not_none(
         args.context_length, model_config.get("context_length", "256k")

@@ -14,6 +14,7 @@ SKIP_DOWNLOAD="false"
 MODEL_NAME="minicpm-v-4.7"
 MODEL_SIZE="35b-a3b"
 NDEVICE=1
+DSPARK="false"
 
 show_help() {
     cat <<'HELP'
@@ -24,13 +25,23 @@ Usage: test.sh [options]
   --ndevice               Device count: 1. Prebuilt packages are single-device.
   --system_prompt, --system-prompt
                           System prompt passed to demo.py.
+  --dspark                Download the DSpark package (35b-a3b-dspark, 128k) and run demo.py --dspark.
   --skip_download         Run Demo using existing local model resources.
   -h, --help              Show this help message.
 HELP
     exit 0
 }
 
-parse_args "$@"
+# --dspark is model specific; strip it before the shared parser rejects it.
+COMMON_ARGS=()
+for arg in "$@"; do
+    if [[ "$arg" == "--dspark" ]]; then
+        DSPARK="true"
+    else
+        COMMON_ARGS+=("$arg")
+    fi
+done
+parse_args "${COMMON_ARGS[@]}"
 
 if [[ "$STEP" != "demo" ]]; then
     echo "MiniCPM-V 4.7 currently supports get_model + demo only; use -s demo." >&2
@@ -42,6 +53,10 @@ if [[ "$NDEVICE" != "1" ]]; then
 fi
 if [[ "$MODEL_NAME" != "minicpm-v-4.7" || ! "$MODEL_SIZE" =~ ^(1b|35b-a3b)$ ]]; then
     echo "Supported models: minicpm-v-4.7 with size 1b or 35b-a3b." >&2
+    exit 1
+fi
+if [[ "$DSPARK" == "true" && "$MODEL_SIZE" != "35b-a3b" ]]; then
+    echo "--dspark only supports minicpm-v-4.7 35b-a3b." >&2
     exit 1
 fi
 
@@ -63,6 +78,9 @@ if should_run_step "demo"; then
             --model_name "${MODEL_NAME}"
             --model_size "${MODEL_SIZE}"
         )
+        if [[ "$DSPARK" == "true" ]]; then
+            GET_MODEL_ARGS+=(--dspark)
+        fi
         python3 get_model.py "${GET_MODEL_ARGS[@]}"
     fi
     echo "Execute Python demo (${MODEL_NAME}-${MODEL_SIZE})."
@@ -73,6 +91,9 @@ if should_run_step "demo"; then
         --question "介绍下存算一体的技术优势。"
         --max-new-tokens 50
     )
+    if [[ "$DSPARK" == "true" ]]; then
+        DEMO_ARGS+=(--dspark)
+    fi
     if [[ ${#SYSTEM_PROMPT_ARGS[@]} -gt 0 ]]; then
         DEMO_ARGS+=(--system-prompt "${SYSTEM_PROMPT_ARGS[1]}")
     fi

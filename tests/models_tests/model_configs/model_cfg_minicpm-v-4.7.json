@@ -4,7 +4,7 @@
     "model_type": "llm",
     "dependencies": {
         "ndevice": [1],
-        "dev_mem": ["48g"]
+        "dev_mem": ["24g"]
     },
     "support_platform": ["x86_64", "aarch64"],
     "support_backend": ["xh2"],
@@ -32,6 +32,6 @@
             "max-new-tokens": ["32", "32"]
         }
     },
-    "test_sh_params": [["--model_size", "1b"], ["--model_size", "35b-a3b"]],
+    "test_sh_params": [["--model_size", "1b"], ["--model_size", "35b-a3b"], ["--dspark"]],
     "enable_demo_test": true
 }
