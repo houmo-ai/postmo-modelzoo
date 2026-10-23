@@ -167,7 +167,7 @@ python3 build.py --model_dir "$MODEL_DIR" \
   --context_length 8192 --prefill_length 256 --j 24 --stage build
 ```
 
-编译需要 x86_64 Linux 后摩工具链。`--flash_attention` 默认 `2 2`，分别对应 LLM 和 ViT，取值均为 `0/1/2`。`--j` 默认 CPU 逻辑核数的 70%。默认跳过输出目录中已有的非空 HMM；添加 `--overwrite` 强制重新编译。多设备 LLM 按 `.hmms` 检查，单设备和视觉模型按 `.hmm` 检查。
+编译需要 x86_64 Linux 后摩工具链。`--flash_attention` 默认 `2 0`，分别对应 LLM 和 ViT，取值均为 `0/1/2`；context_length 小于 2048 时 LLM 自动改为 `0`。`--j` 默认 CPU 逻辑核数的 70%。默认跳过输出目录中已有的非空 HMM；添加 `--overwrite` 强制重新编译。多设备 LLM 按 `.hmms` 检查，单设备和视觉模型按 `.hmm` 检查。
 
 默认输出到 `output/xh2`，可用 `--output_dir` 修改。默认输出名称分别为：
 
@@ -183,6 +183,20 @@ python3 build.py --model_dir "$MODEL_DIR" \
 - `minicpm-v-4.7-35b-a3b_visual_16x_m96.hmm`
 - `minicpm-v-4.7-35b-a3b_visual_16x_m176.hmm`
 - `minicpm-v-4.7-35b-a3b_visual_16x_m384.hmm`
+
+导出目录的 `export_meta_info.json` 中 `llm.spec_decode.mode` 为 `dflash` 时（DSpark 导出），会在 Prefill、Decode 之后额外编译三个草稿模型：
+
+- `minicpm-v-4.7-35b-a3b_dflash_draft_context.hmm`
+- `minicpm-v-4.7-35b-a3b_dflash_draft_context_decode.hmm`
+- `minicpm-v-4.7-35b-a3b_dflash_draft_decode.hmm`
+
+草稿导出时关闭了 FlashAttention，三个草稿图固定按 `flash_attn=0` 编译。`--draft_context_length` 指定两个草稿 context 图的 KV 长度，默认与 `--context_length` 相同；草稿 decode 图使用导出时固定的 KV 窗口，不受该参数影响。DSpark 的目标 Prefill、Decode 与普通模式同名，需编译到不同的 `--output_dir`。
+
+```bash
+MODEL_DIR="quant_dspark_model/minicpm_v_4_7_35b_a3b_w4a8_head_w5_dspark_unfused_draft"
+python3 build.py --model_dir "$MODEL_DIR" --output_dir output_dspark \
+  --context_length 8192 --prefill_length 256 --j 24 --stage build
+```
 
 `--stage test` 使用已有 HMM 执行 golden 对比，`--stage all` 先编译再对比。当前导出目录没有 golden `.npy` 时不能使用这两个测试流程。编译脚本不复制 embedding 和 HF 配置，配套资源保留在原导出目录。
 

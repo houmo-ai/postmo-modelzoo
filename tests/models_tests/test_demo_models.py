@@ -235,7 +235,7 @@ def test_vlm_minicpm_v_4dot6_demo(setup_logging) -> None:
 
 @pytest.mark.minicpm_v_4dot7
 @pytest.mark.ndevice_1
-@pytest.mark.dev_mem_48g
+@pytest.mark.dev_mem_24g
 @pytest.mark.demo
 def test_vlm_minicpm_v_4dot7_demo(setup_logging) -> None:
     """test_vlm_minicpm_v_4dot7_demo"""

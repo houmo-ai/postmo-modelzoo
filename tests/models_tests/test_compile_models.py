@@ -321,6 +321,19 @@ def test_vlm_minicpm_v_4dot6_compile(setup_logging) -> None:
     _compile_func("minicpm-v-4.6", setup_logging)
 
 
+@pytest.mark.minicpm_v_4dot7
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_vlm_minicpm_v_4dot7_compile",
+    depends_on=["test_quant_models.py::test_vlm_minicpm_v_4dot7_quant"],
+)
+def test_vlm_minicpm_v_4dot7_compile(setup_logging) -> None:
+    """test_vlm_minicpm_v_4dot7_compile"""
+    _compile_func("minicpm-v-4.7", setup_logging)
+
+
 @pytest.mark.minicpmo
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

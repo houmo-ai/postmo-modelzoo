@@ -257,7 +257,7 @@ def test_vlm_minicpm_v_4dot6_get_model(setup_logging) -> None:
 
 @pytest.mark.minicpm_v_4dot7
 @pytest.mark.ndevice_1
-@pytest.mark.dev_mem_48g
+@pytest.mark.dev_mem_24g
 @pytest.mark.get_model
 @pytest.mark.dependency(name="test_get_models.py::test_vlm_minicpm_v_4dot7_get_model")
 def test_vlm_minicpm_v_4dot7_get_model(setup_logging) -> None:
