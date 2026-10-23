@@ -781,6 +781,11 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
         self.hidden_size = int(hidden_shape[-1])
         self.context_chunk = int(self._input_shape(self.draft_context, "target_hidden")[1])
         self.draft_cache_length = int(self._input_shape(self.draft_decode, "attn_mask")[-1])
+        # Sliding window: on overflow the draft cache is rebuilt from the newest
+        # draft_window_keep target hidden states, so draft positions stay local.
+        self.draft_window_keep = self.draft_cache_length // 2
+        self._draft_hidden = np.zeros((self.draft_cache_length, self.hidden_size), dtype=np.float16)
+        self._draft_past = 0
         self._bind_draft_caches()
 
     def _bind_target_caches(self) -> None:
@@ -905,9 +910,39 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
         self._commit_draft_caches()
         self.timings["draft_context"] = self.timings.get("draft_context", 0.0) + time.perf_counter() - started
 
+    def _reset_draft_cache(self) -> None:
+        for name, buffers in self._draft_cache_buffers.items():
+            for tensor in buffers:
+                tensor.buffer().memset(0)
+            self._draft_cache_active[name] = 0
+        self._rebind_draft_caches()
+        self._draft_past = 0
+
+    def _append_draft_context(self, model, hidden: np.ndarray) -> None:
+        hidden = np.asarray(hidden, dtype=np.float16).reshape(-1, self.hidden_size)
+        valid = hidden.shape[0]
+        if self._draft_past + valid + self.draft_block <= self.draft_cache_length:
+            self._feed_draft_context(model, hidden, self._draft_past, valid)
+            self._draft_hidden[self._draft_past : self._draft_past + valid] = hidden
+            self._draft_past += valid
+            return
+        # The draft KV is indexed by absolute slot, so slide by re-encoding the
+        # newest hidden states from slot 0. RoPE is relative, so shifting every
+        # position by the same offset keeps the attention pattern.
+        tail = np.concatenate([self._draft_hidden[: self._draft_past], hidden])[-self.draft_window_keep :]
+        started = time.perf_counter()
+        self._reset_draft_cache()
+        for start in range(0, tail.shape[0], self.context_chunk):
+            chunk = tail[start : start + self.context_chunk]
+            self._feed_draft_context(self.draft_context, chunk, start, chunk.shape[0])
+        self._draft_hidden[: tail.shape[0]] = tail
+        self._draft_past = tail.shape[0]
+        self.timings["draft_slide"] = self.timings.get("draft_slide", 0.0) + time.perf_counter() - started
+        self.timings["draft_slides"] = self.timings.get("draft_slides", 0) + 1
+
     def _draft_mask(self, past: int) -> np.ndarray:
         # The decode graph reads an absolute KV index, so only positions that
-        # hold context are visible. The 8192 window is a capacity, not a packed prefix.
+        # hold context are visible. _append_draft_context keeps past + block in the window.
         mask = np.full((1, self.draft_cache_length), ATTN_FILL, dtype=np.float16)
         visible = min(self.draft_cache_length, past + self.draft_block)
         mask[:, :visible] = np.float16(0)
@@ -971,7 +1006,6 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
         logits = None
         current = 0
         prefill_ms = 0.0
-        draft_past = 0
         for start in range(0, input_length, self.prefill_length):
             end = min(start + self.prefill_length, input_length)
             current = end - start
@@ -1001,8 +1035,7 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
             prefill_ms += time.perf_counter() - started
             logits = self.prefill.get_output("logits").numpy()
             hidden = self.prefill.get_output("target_hidden").numpy()[:, :current]
-            self._feed_draft_context(self.draft_context, hidden, draft_past, current)
-            draft_past += current
+            self._append_draft_context(self.draft_context, hidden)
         self.timings["prefill"] = prefill_ms
         self.timings["prefill_infer"] = prefill_ms
         self.timings["input_tokens"] = input_length
@@ -1045,12 +1078,10 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
         for buffers in self._local_state_buffers.values():
             for tensor in buffers:
                 tensor.buffer().memset(0)
-        for name, buffers in self._draft_cache_buffers.items():
-            for tensor in buffers:
-                tensor.buffer().memset(0)
-            self._draft_cache_active[name] = 0
-        self._rebind_draft_caches()
+        self._reset_draft_cache()
         self.timings["draft_context"] = 0.0
+        self.timings["draft_slide"] = 0.0
+        self.timings["draft_slides"] = 0
         self.timings["draft"] = 0.0
         self.timings["verify"] = 0.0
         input_ids, embeds, vision_units, position_ids, rope_deltas = self._preprocess(
@@ -1090,7 +1121,7 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
             yield from emit()
             if len(generated) >= max_new_tokens:
                 break
-            draft = self._propose(token, context)
+            draft = self._propose(token, self._draft_past)
             predicted, hidden = self._verify(token, draft, context, context + rope_delta)
             accepted = 0
             for guess, truth in zip(draft, predicted):
@@ -1113,7 +1144,7 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
             # whose correction is the next anchor. Truncating output must not rewind that state.
             committed_steps = accepted + 1
             self._commit_verify_states(committed_steps)
-            self._feed_draft_context(self.draft_context_decode, hidden[:, :committed_steps], context, committed_steps)
+            self._append_draft_context(self.draft_context_decode, hidden[:, :committed_steps])
             context += committed_steps
             generated.extend(emitted_draft)
             yield from emit()
@@ -1141,6 +1172,9 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
         output_tokens = max(int(self.timings.get("output_tokens", 0)) - 1, 0)
         speed = output_tokens / decode_s if decode_s else 0.0
         print(f"{'draft context':<16} {self.timings.get('draft_context', 0.0) * 1000:10.3f} ms")
+        print(
+            f"{'draft slide':<16} {self.timings.get('draft_slide', 0.0) * 1000:10.3f} ms ({self.timings.get('draft_slides', 0)} times)"
+        )
         print(f"{'draft':<16} {self.timings.get('draft', 0.0) * 1000:10.3f} ms")
         print(f"{'verify':<16} {self.timings.get('verify', 0.0) * 1000:10.3f} ms")
         print(
