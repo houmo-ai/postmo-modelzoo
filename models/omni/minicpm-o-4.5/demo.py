@@ -22,6 +22,7 @@
 
 import argparse
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -81,6 +82,7 @@ SYSTEM_PROMPTS = {
         "music": "你是一个音频助手。请分析音乐的风格、节奏和情感，不要编造听不到的内容。",
         "asr": "你是一个语音识别助手。请将语音准确转换为纯文本，不要添加解释。",
         "translate": "你是一个语音翻译助手。请将英文语音准确翻译成中文。",
+        "llm": "你是一个智能助手。请准确、有条理地回答用户的问题。",
     },
     "en": {
         "omni": "You are a multimodal assistant. Answer accurately and concisely using the image and audio.",
@@ -89,6 +91,7 @@ SYSTEM_PROMPTS = {
         "music": "You are an audio assistant. Analyze the music without inventing details that cannot be heard.",
         "asr": "You are a speech recognition assistant. Convert the speech to plain text without extra explanation.",
         "translate": "You are a speech translation assistant. Translate the English speech into Chinese accurately.",
+        "llm": "You are a helpful assistant. Answer the user's question accurately and clearly.",
     },
 }
 
@@ -96,6 +99,12 @@ TTS_TEXT_EOS_TOKEN_ID = 151692
 TTS_TOP_P = 0.85
 TTS_TOP_K = 25
 TTS_MIN_NEW_TOKENS = 50
+# Audio codes per TTS text token, an upper estimate (Chinese speech measures
+# about 10: ~1.5 characters per token, ~3.8 characters per second, 25 codes/s).
+# A text whose estimated codes do not fit one TTS pass is split into segments.
+TTS_CODES_PER_TEXT_TOKEN = 12
+TTS_SENTENCE_PUNCTUATION = frozenset("。！？!?…")
+TTS_PAUSE_PUNCTUATION = TTS_SENTENCE_PUNCTUATION | frozenset("，、；：,;:")
 TOKEN2WAV_OVERLAP_TOKENS = 25
 
 
@@ -213,7 +222,7 @@ def get_args() -> argparse.Namespace:
                    help="output dir for generated text and audio")
     p.add_argument("--example_idx", dest="example_idx", type=int, default=0,
                    choices=list(EXAMPLES_MODE),
-                   help="example mode: 0(omni), 1(conv), 2(vlm), 3(music), 4(asr), 5(translate)")
+                   help="example mode: 0(omni), 1(conv), 2(vlm), 3(music), 4(asr), 5(translate), 6(llm)")
     p.add_argument("--data_dir", dest="data_dir", type=str, default=str(DEFAULT_SAMPLE_DIR),
                    help="local sample_data directory for the built-in examples")
     p.add_argument("--image", dest="image", type=str, default=None,
@@ -234,7 +243,8 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--max_new_tokens", dest="max_new_tokens", type=int, default=2048,
                    help="llm text decode cap")
     p.add_argument("--tts_max_new_tokens", dest="tts_max_new_tokens", type=int,
-                   default=2048, help="tts audio code decode cap")
+                   default=2048, help="tts audio code decode cap per TTS pass; a longer text is "
+                                      "split into segments at punctuation, each its own pass")
     p.add_argument("--tts_do_sample", action=argparse.BooleanOptionalAction,
                    dest="tts_do_sample", default=True,
                    help="sample audio codes (HF default); --no-tts_do_sample for greedy")
@@ -657,6 +667,66 @@ class MiniCPMO45HmmPipeline(MiniCPMO45HmmBase):
         eos = [i for i, token in enumerate(full_sequence) if token == self.tts_eos_token_id]
         return (bos[-1] if bos else -1), (eos[-1] if eos else None)
 
+    def _ends_with(self, token_id: int, punctuation: frozenset) -> bool:
+        text = self.tokenizer.decode([token_id]).rstrip()
+        return bool(text) and text[-1] in punctuation
+
+    def split_tts_span(
+        self,
+        full_sequence: Sequence[int],
+        hidden_states: torch.Tensor,
+        tts_bound: Tuple[int, Optional[int]],
+    ) -> List[Tuple[int, Optional[int]]]:
+        """Split a TTS span too long for one pass into segments at punctuation.
+
+        One pass holds the condition and every code in the TTS cache, and stops
+        at ``--tts_max_new_tokens``; a longer text loses its tail unspoken. Such
+        a span is cut into about equal segments, preferably after a sentence end,
+        else after a pause punctuation, and each segment is spoken as a complete
+        official TTS input (text, text_eos, audio_bos) until its EOS. The voice
+        comes from the shared Token2Wav prompt, and a fresh TTS start falls on a
+        pause of the text. A span that fits is returned unchanged.
+        """
+        start, end = tts_bound
+        if start < 0:
+            return [tts_bound]
+        stop = min(len(full_sequence) if end is None else end, int(hidden_states.shape[1]))
+        budget = min(
+            (self.tts_context_length - 2) // (TTS_CODES_PER_TEXT_TOKEN + 1),
+            self.args.tts_max_new_tokens // TTS_CODES_PER_TEXT_TOKEN,
+        )
+        total = stop - start
+        if budget <= 0 or total <= budget:
+            return [tts_bound]
+        target = math.ceil(total / math.ceil(total / budget))
+        segments: List[Tuple[int, Optional[int]]] = []
+        begin = start
+        while stop - begin > budget:
+            limit = begin + budget
+            cut = None
+            for punctuation in (TTS_SENTENCE_PUNCTUATION, TTS_PAUSE_PUNCTUATION):
+                cuts = [
+                    index + 1
+                    for index in range(begin + target // 2, limit)
+                    if self._ends_with(full_sequence[index], punctuation)
+                ]
+                if cuts:
+                    cut = min(cuts, key=lambda value: abs(value - begin - target))
+                    break
+            if cut is None:
+                # No punctuation: cut at the budget, outside a byte-fragment character.
+                cut = limit
+                while cut > begin + 1 and "\ufffd" in self.tokenizer.decode([full_sequence[cut - 1]]):
+                    cut -= 1
+            segments.append((begin, cut))
+            begin = cut
+        segments.append((begin, stop))
+        logger.info(
+            f"TTS text of {total} tokens exceeds {budget} tokens per pass; "
+            f"split into {len(segments)} segments at punctuation"
+        )
+        return segments
+
     def build_tts_inputs(
         self,
         full_sequence: Sequence[int],
@@ -996,12 +1066,15 @@ class MiniCPMO45HmmPipeline(MiniCPMO45HmmBase):
         prompt_tokens, speaker_embedding, prompt_mel = self.prepare_voice_prompt(ref_audio_path)
 
         tts_bound = self._tts_bound(full_sequence)
-        inputs_embeds, semantic, semantic_mask = self.build_tts_inputs(
-            full_sequence, hidden_states, tts_bound
-        )
-        codes = self.generate_audio_codes(
-            inputs_embeds, semantic, semantic_mask, self.args.tts_max_new_tokens
-        )
+        segments = self.split_tts_span(full_sequence, hidden_states, tts_bound)
+        codes: List[int] = []
+        for segment in segments:
+            inputs_embeds, semantic, semantic_mask = self.build_tts_inputs(
+                full_sequence, hidden_states, segment
+            )
+            codes.extend(
+                self.generate_audio_codes(inputs_embeds, semantic, semantic_mask, self.args.tts_max_new_tokens)
+            )
         if not codes:
             raise RuntimeError("TTS produced no audio codes")
         tts_time = time.time() - started
@@ -1021,6 +1094,7 @@ class MiniCPMO45HmmPipeline(MiniCPMO45HmmBase):
         return {
             "audio_path": output_audio_path,
             "speech_token_count": len(codes),
+            "tts_segments": len(segments),
             "tts_span": [int(tts_bound[0]), (None if tts_bound[1] is None else int(tts_bound[1]))],
             "mel_frames": int(waveform.shape[-1]) // TOKEN2WAV_HOP_LENGTH,
             "sample_rate": TOKEN2WAV_SAMPLE_RATE,
@@ -1130,6 +1204,9 @@ def main() -> None:
         audio_path = data_dir / "asr_en.wav"
         question = first_not_none(args.question, "请听这段英文语音，并将其内容翻译成中文。")
         user_turns = [[load_wav(audio_path), question]]
+    elif mode == "llm":
+        question = first_not_none(args.question, "请介绍一下存算一体技术。")
+        user_turns = [[question]]
     else:
         raise ValueError(f"Unsupported example mode: {mode}")
 

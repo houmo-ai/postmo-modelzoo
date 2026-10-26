@@ -52,6 +52,7 @@ EXAMPLES_MODE = {
     3: "music",     # music audio + text -> text + speech
     4: "asr",       # speech audio -> text (+ speech)
     5: "translate", # English speech audio -> Chinese text (+ speech)
+    6: "llm",       # text -> text (+ speech)
 }
 
 # Audio pooling: the encoder emits one token per ``audio_pool_step`` CNN frames.

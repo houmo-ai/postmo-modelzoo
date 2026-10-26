@@ -106,11 +106,39 @@ DUPLEX_REPETITION_WINDOW = 512
 TTS_UNIT_CODES = 25
 # Extra empty-condition chunks allowed after <|turn_eos|> to finish unspoken text.
 TTS_MAX_DRAIN_CHUNKS = 8
+# Drain cap: codes one spoken character may take (slow speech, ~3.6 characters
+# per second at 25 codes per second, so real speech is never cut) plus a margin.
+# Past it the empty drain condition holds no text and the TTS babbles.
+TTS_DRAIN_CODES_PER_CHAR = 7.0
+TTS_DRAIN_MARGIN_CODES = 6
+# Fade-out at the end of a turn whose drain was cut by the cap.
+TTS_DRAIN_FADE_MS = 50
+# Inside the drained tail, a silence at least this long that is followed by more
+# sound ends the turn: the speech is over and the TTS babbles on the empty
+# condition (a short "嗯" after the last sentence). Clause pauses are shorter.
+TTS_DRAIN_GAP_MS = 400
+# Silence kept after the speech when the tail is cut at such a gap.
+TTS_DRAIN_KEEP_MS = 150
+# Chunks (condition + spoken codes) replayed into a TTS cache restarted mid-turn.
+# The TTS lags the text, so the last chunks hold words not yet spoken.
+TTS_RESTART_HISTORY_CHUNKS = 2
+# Once the TTS cache is this close to full (share of its capacity), the restart
+# waits for a pause punctuation: the unit's text after the last one is held for
+# the next unit, which starts on a restarted cache. A cache filling up without
+# any punctuation still restarts when full.
+TTS_PAUSE_RESTART_WINDOW = 0.25
+TTS_PAUSE_PUNCTUATION = frozenset("，。！？；：、,.!?;:…")
+# LLM tokens kept free for one more unit beyond its decode slots, frame and
+# question: <unit>, the 1 s audio tokens and </unit>.
+UNIT_TOKEN_RESERVE = 64
 
 # Streaming Token2Wav (official ``Token2wav.stream``).
 TOKEN2WAV_CHUNK_CODES = 25
 STREAM_SILENCE_TOKEN = 4218
 STREAM_PREFIX_SILENCE_TOKENS = 3
+# First audible latency: a 10 ms moving RMS of the played output above this.
+AUDIBLE_RMS_WINDOW_MS = 10
+AUDIBLE_RMS_THRESHOLD = 0.02
 STREAM_RECENT_MEL_FRAMES = 100
 # ``CausalConditionalCFM.rand_noise`` covers 600 s of 50 Hz mel frames.
 STREAM_FLOW_NOISE_FRAMES = 50 * 600
@@ -197,6 +225,14 @@ class DuplexUnitResult:
     stage_counts: Dict[str, int] = field(default_factory=dict)
     # Wall time of the whole unit, from receiving its audio to its waveform.
     wall: float = 0.0
+    # Seconds from the unit start to: its audio encoded ("audio_done"), its
+    # first spoken text token sampled ("first_text"), its first non-empty
+    # Token2Wav waveform ("first_audio") and its whole waveform returned, i.e.
+    # ready to play ("audio_ready"). Absent events are not recorded.
+    marks: Dict[str, float] = field(default_factory=dict)
+    # The waveform holds only silence codes (the padded first chunk of a turn,
+    # see ``unit_waveform``); it is not part of the turn's speech.
+    silence_only: bool = False
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -234,7 +270,7 @@ def get_args() -> argparse.Namespace:
                    help="output dir for generated text and audio")
     p.add_argument("--example_idx", dest="example_idx", type=int, default=0,
                    choices=list(EXAMPLES_MODE),
-                   help="example mode: 0(omni), 1(conv), 2(vlm), 3(music), 4(asr), 5(translate)")
+                   help="example mode: 0(omni), 1(conv), 2(vlm), 3(music), 4(asr), 5(translate), 6(llm)")
     p.add_argument("--data_dir", dest="data_dir", type=str, default=str(DEFAULT_SAMPLE_DIR),
                    help="local sample_data directory for the built-in examples")
     p.add_argument("--image", dest="image", type=str, default=None,
@@ -261,7 +297,8 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--max_silence_units", type=int, default=30,
                    help="silence units fed after each user segment while waiting for the reply to start")
     p.add_argument("--max_reply_units", type=int, default=120,
-                   help="cap on the units of one reply (the turn normally ends with <|turn_eos|>)")
+                   help="cap on the units of one reply (the turn normally ends with <|turn_eos|>); "
+                        "0 lets the reply run until <|turn_eos|> or the LLM context is full")
     p.add_argument("--decode_mode", type=str, default="sampling", choices=["sampling", "greedy"],
                    help="duplex text decoding mode (official default: sampling)")
     p.add_argument("--listen_while_user_speaks", action="store_true",
@@ -269,6 +306,12 @@ def get_args() -> argparse.Namespace:
                         "asr/translate always do")
     p.add_argument("--seed", dest="seed", type=int, default=0,
                    help="seed for text/code sampling and Token2Wav noise")
+    p.add_argument("--audible_rms", type=float, default=AUDIBLE_RMS_THRESHOLD,
+                   help=f"RMS threshold ({AUDIBLE_RMS_WINDOW_MS} ms window, full scale 1.0) of the first "
+                        "audible output for the First Audible Latency")
+    p.add_argument("--threads", type=int, default=4,
+                   help="torch host threads; sampling and HiFT host ops gain nothing from more, and "
+                        "one thread per core stalls when other processes load the CPU")
     args = p.parse_args()
     # fmt: on
 
@@ -298,6 +341,8 @@ def get_args() -> argparse.Namespace:
         args.ref_audio = None
     if args.max_new_speak_tokens_per_chunk < 2:
         raise ValueError("--max_new_speak_tokens_per_chunk must be at least 2")
+    if args.max_reply_units < 0:
+        raise ValueError("--max_reply_units must be >= 0 (0: unlimited)")
     return args
 
 
@@ -429,6 +474,8 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         self.session_counts: Dict[str, int] = {}
         self._stage_times: Dict[str, float] = {}
         self._stage_counts: Dict[str, int] = {}
+        self._unit_marks: Dict[str, float] = {}
+        self._unit_started = time.perf_counter()
         ids = self.tokenizer.convert_tokens_to_ids
         self.unit_token_id = ids("<unit>")
         self.unit_end_token_id = ids("</unit>")
@@ -450,6 +497,7 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         self.code_generator = torch.Generator(device="cpu").manual_seed(int(args.seed))
 
         self.llm_length = 0
+        self.unit_end_pending = False
         self.audio_cache_length = 0
         started = time.perf_counter()
         self._reset_decoder_cache("prefill")
@@ -468,6 +516,11 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             self._stage_times[stage] = self._stage_times.get(stage, 0.0) + time.perf_counter() - started
             if count:
                 self._stage_counts[stage] = self._stage_counts.get(stage, 0) + count
+
+    def _mark(self, event: str) -> None:
+        """Record the first time ``event`` happens in the current unit."""
+        if event not in self._unit_marks:
+            self._unit_marks[event] = time.perf_counter() - self._unit_started
 
     # ───────────────────────────── engine metadata ────────────────────────── #
     def _init_engine_meta(self) -> None:
@@ -740,6 +793,7 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         Do not call this between units of a continuous duplex conversation.
         """
         self.llm_length = 0
+        self.unit_end_pending = False
 
     def prepare(self, system_prompt: str, ref_embeds: Optional[torch.Tensor]) -> None:
         """Start a duplex session (``MiniCPMODuplex.prepare``).
@@ -806,9 +860,13 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         """
         with self._timed("audio_encoder"):
             audio_embeds = self.feed_audio(audio_waveform)
+        self._mark("audio_done")
         if audio_embeds is None:
             return None
-        pieces = [self._embed_ids([self.unit_token_id])]
+        # The previous unit's deferred ``</unit>`` (see ``streaming_generate``).
+        ids = [self.unit_end_token_id, self.unit_token_id] if self.unit_end_pending else [self.unit_token_id]
+        self.unit_end_pending = False
+        pieces = [self._embed_ids(ids)]
         if frame_embeds is not None:
             pieces.append(frame_embeds)
         pieces.append(audio_embeds.unsqueeze(0))
@@ -892,6 +950,9 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
                     token = self.tts_bos_token_id
             self.last_unit_tokens.append(token)
             is_listen = token == self.listen_token_id
+            # Step 0 is the speak/listen decision; later tokens are spoken text.
+            if step != 0 and token not in self.chunk_terminator_ids and token != self.turn_eos_token_id:
+                self._mark("first_text")
             if token in self.chunk_terminator_ids:
                 logits, _ = self.llm_feed_token(token)
                 break
@@ -902,15 +963,55 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
                 self.current_turn_ended = True
             if step != 0:
                 results.append((token, hidden))
-        self.llm_append(self._embed_ids([self.unit_end_token_id]))
+        # Official ``streaming_generate`` prefills ``</unit>`` here and discards
+        # its logits. It joins the next unit's prefill instead: the KV holds
+        # the same tokens at the same positions, and one prefill call per unit
+        # leaves the first-audio path.
+        self.unit_end_pending = True
         return is_listen, end_of_turn, results
 
     # ───────────────────────────── streaming TTS ──────────────────────────── #
     def _reset_tts(self) -> None:
         self._reset_decoder_cache("tts_prefill")
         self.tts_length = 0
+        # Whether the last code chunk ended at EOS (see ``_generate_code_chunk``).
+        self.tts_chunk_ended = False
         # Spoken tokens of a character whose UTF-8 bytes continue in the next unit.
         self.tts_pending: List[Tuple[int, torch.Tensor]] = []
+        # (embeds, semantic, mask) of the last chunks in the cache: condition
+        # followed by the codes fed back, as the cache holds them.
+        self.tts_history: List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
+        # Restart the cache before the next chunk (set at a pause punctuation).
+        self.tts_restart_pending = False
+
+    def _restart_tts_cache(self, reserve: int) -> None:
+        """Restart the TTS cache mid-turn, keeping the turn's last chunks.
+
+        The TTS speaks behind the text: a chunk's last words are often voiced by
+        the codes of the next chunk, from the condition still in the cache.
+        Dropping the cache would drop those words, so the last chunks are
+        prefilled again, their codes as inputs (what decode fed back), and the
+        next chunk continues right after them. Pending byte fragments and held
+        text stay.
+        """
+        history = self.tts_history[-TTS_RESTART_HISTORY_CHUNKS:]
+        while history and sum(int(item[0].shape[1]) for item in history) + reserve > self.tts_context_length:
+            history = history[1:]
+        pending = self.tts_pending
+        self._reset_tts()
+        self.tts_pending = pending
+        for embeds, semantic, mask in history:
+            self._tts_prefill(embeds, semantic, mask)
+            self.tts_history.append((embeds, semantic, mask))
+        logger.info(f"TTS cache {self.tts_context_length} full; resetting")
+
+    def _pause_cut(self, spoken: Sequence[Tuple[int, torch.Tensor]]) -> Optional[int]:
+        """Index right after the last token of ``spoken`` ending in a pause punctuation."""
+        for index in range(len(spoken) - 1, -1, -1):
+            text = self.tokenizer.decode([spoken[index][0]]).rstrip()
+            if text and text[-1] in TTS_PAUSE_PUNCTUATION:
+                return index + 1
+        return None
 
     def _tts_prefill(
         self, inputs_embeds: torch.Tensor, semantic: torch.Tensor, semantic_mask: torch.Tensor
@@ -977,20 +1078,40 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         ``audio_bos``. Up to 26 codes are sampled and the last one is dropped, so a
         mid-turn unit always yields 25 codes (1 s). The first unit of a turn and
         the turn's last unit may stop early at EOS; the first also forces flush.
+
+        Near a full TTS cache the restart is aligned to a pause punctuation: the
+        text after the unit's last one is held, this unit speaks up to the
+        punctuation (its 25 codes also let the TTS catch up), and the next unit
+        restarts the cache, so the restart pause falls where the text pauses.
         """
         turn_start = not self.tts_turn_open
         self.tts_turn_open = not end_of_turn
         max_codes = TTS_UNIT_CODES + 1
         if turn_start:
             self._reset_tts()
+            # Spoken characters fed to the TTS and codes it spoke in this turn.
+            self.turn_tts_chars = 0
+            self.turn_tts_codes = 0
+            self.tts_drain_capped = False
+            self.tts_drained_codes = 0
+        elif self.tts_restart_pending:
+            self._restart_tts_cache(0)
         # Byte-fragment characters are merged first (see merge_tts_byte_tokens);
         # a character split across units is held until its last byte arrives,
         # and flushed as it is when the turn ends.
         spoken = self.tts_pending + list(results)
+        held: List[Tuple[int, torch.Tensor]] = []
+        window = int(self.tts_context_length * TTS_PAUSE_RESTART_WINDOW)
+        if not end_of_turn and self.tts_length + window > self.tts_context_length:
+            cut = self._pause_cut(spoken)
+            if cut is not None:
+                spoken, held = spoken[:cut], spoken[cut:]
+                self.tts_restart_pending = True
         merged_ids, positions, consumed = merge_tts_byte_tokens(
             self.tokenizer, [token for token, _ in spoken], hold_incomplete_tail=not end_of_turn
         )
-        self.tts_pending = spoken[consumed:]
+        self.tts_pending = spoken[consumed:] + held
+        self.turn_tts_chars += self._spoken_chars(merged_ids)
         token_ids = merged_ids + [TTS_AUDIO_BOS_TOKEN_ID]
         inputs_embeds = torch.nn.functional.embedding(
             torch.tensor(token_ids, dtype=torch.long), self.tts_text_embedding
@@ -1003,9 +1124,52 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
 
         min_codes = 0 if (end_of_turn or turn_start) else max_codes
         codes = self._generate_code_chunk(inputs_embeds, semantic, semantic_mask, max_codes, min_codes)
-        if end_of_turn:
-            codes.extend(self._drain_turn_codes())
+        self.turn_tts_codes += len(codes)
+        if end_of_turn and not self.tts_chunk_ended:
+            owed = self.turn_tts_chars * TTS_DRAIN_CODES_PER_CHAR - self.turn_tts_codes
+            codes.extend(self._drain_turn_codes(max(0, math.ceil(owed)) + TTS_DRAIN_MARGIN_CODES))
         return codes, turn_start
+
+    def _trim_drained_tail(self, waveform: np.ndarray) -> np.ndarray:
+        """Cut a turn's last waveform at the first long silence inside its drained tail.
+
+        The drained codes are the waveform's tail (one code is
+        ``FLOW_UP_RATE * TOKEN2WAV_HOP_LENGTH`` samples). A silence of
+        ``TTS_DRAIN_GAP_MS`` there followed by more sound means the speech ended
+        and the TTS went on babbling; the tail is cut after the silence starts
+        and faded, so the drain cap only has to bound the worst case.
+        """
+        samples_per_code = FLOW_UP_RATE * TOKEN2WAV_HOP_LENGTH
+        window = TOKEN2WAV_SAMPLE_RATE * 20 // 1000
+        start = max(0, waveform.size - self.tts_drained_codes * samples_per_code - window * 5)
+        tail = waveform[start:].astype(np.float32)
+        frames = tail.size // window
+        if frames < 2:
+            return waveform
+        rms = np.sqrt(np.mean(tail[: frames * window].reshape(frames, window) ** 2, axis=1))
+        need = TTS_DRAIN_GAP_MS * TOKEN2WAV_SAMPLE_RATE // 1000 // window
+        run = 0
+        for index, quiet in enumerate(rms < 0.01):
+            if quiet:
+                run += 1
+                continue
+            if run >= need and index - run > 0:
+                cut = start + (index - run) * window + TTS_DRAIN_KEEP_MS * TOKEN2WAV_SAMPLE_RATE // 1000
+                logger.info(
+                    f"  TTS drain tail cut at a {run * 20} ms silence "
+                    f"({(waveform.size - cut) / TOKEN2WAV_SAMPLE_RATE:.2f}s dropped)"
+                )
+                trimmed = waveform[:cut].copy()
+                fade = min(trimmed.size, TOKEN2WAV_SAMPLE_RATE * TTS_DRAIN_FADE_MS // 1000)
+                trimmed[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+                return trimmed
+            run = 0
+        return waveform
+
+    def _spoken_chars(self, token_ids: Sequence[int]) -> int:
+        """Spoken characters of TTS text tokens (CJK characters, word pieces, punctuation)."""
+        text = self.tokenizer.decode(list(token_ids), skip_special_tokens=True)
+        return sum(1 for ch in text if not ch.isspace())
 
     def _generate_code_chunk(
         self,
@@ -1015,34 +1179,52 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         max_codes: int,
         min_codes: int,
     ) -> List[int]:
-        """Prefill one TTS condition and sample up to ``max_codes`` codes (``generate_chunk``)."""
-        if self.tts_length + int(inputs_embeds.shape[1]) + max_codes > self.tts_context_length:
-            logger.warning(f"TTS cache {self.tts_context_length} full mid-turn; restarting it")
-            self._reset_tts()
+        """Prefill one TTS condition and sample up to ``max_codes`` codes (``generate_chunk``).
+
+        ``tts_chunk_ended`` records whether the TTS ended the chunk early with
+        EOS. An EOS drawn in the last iteration does not count: its code is
+        dropped either way, and the TTS draws EOS there in nearly every chunk
+        (probability ~0.9 mid-turn too), so it only marks the end of the 1 s chunk.
+        """
+        reserve = int(inputs_embeds.shape[1]) + max_codes
+        if self.tts_length + reserve > self.tts_context_length:
+            self._restart_tts_cache(reserve)
         logits = self._tts_prefill(inputs_embeds, semantic, semantic_mask)
         sampled: List[int] = []
         kept = 0
+        self.tts_chunk_ended = False
         for step in range(max_codes):
             if step > 0:
                 logits = self._tts_decode(sampled[step - 1])
             kept = step
             code = self._sample_unit_code(logits, sampled, block_eos=step < min_codes)
             if code == TTS_EOS_CODE:
+                self.tts_chunk_ended = step < max_codes - 1
                 break
             sampled.append(code)
         # ``generate_chunk`` returns ``new_tokens[:, :t]``: every returned code has
         # been fed back, the code sampled in the last iteration is dropped.
-        return sampled[:kept]
+        codes = sampled[:kept]
+        code_embeds = self.tts_code_embedding[torch.tensor(codes, dtype=torch.long)].unsqueeze(0)
+        self.tts_history.append((
+            torch.cat((inputs_embeds, code_embeds.to(inputs_embeds.dtype)), dim=1),
+            torch.nn.functional.pad(semantic, (0, 0, 0, len(codes))),
+            torch.nn.functional.pad(semantic_mask, (0, 0, 0, len(codes))),
+        ))
+        del self.tts_history[:-TTS_RESTART_HISTORY_CHUNKS]
+        return codes
 
-    def _drain_turn_codes(self) -> List[int]:
+    def _drain_turn_codes(self, limit: int) -> List[int]:
         """Let the TTS finish the text of a closing turn.
 
         The LLM can emit its last words and ``<|turn_eos|>`` in one unit, while
         the TTS speaks at most 1 s per unit, so the closing unit may end with text
         not yet spoken; the official duplex loop would drop it with the TTS state.
-        As long as the previous chunk used the whole 1 s budget, run further
-        chunks with an empty condition (``audio_bos`` only, as an official unit
-        without text), and stop once the TTS ends a chunk early with EOS.
+        As long as the previous chunk did not end at EOS, run further chunks
+        with an empty condition (``audio_bos`` only, as an official unit without
+        text), and stop at the TTS's EOS. Once the text is spoken that condition
+        gives the TTS nothing to say and EOS becomes unlikely, so ``limit`` caps
+        the drained codes at the estimated unspoken text plus a margin.
         """
         bos = torch.nn.functional.embedding(
             torch.tensor([TTS_AUDIO_BOS_TOKEN_ID], dtype=torch.long), self.tts_text_embedding
@@ -1050,13 +1232,17 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         semantic = torch.zeros((1, 1, self.tts_semantic_size), dtype=torch.float16)
         mask = torch.zeros((1, 1, 1), dtype=torch.float16)
         drained: List[int] = []
-        last = TTS_UNIT_CODES
         for _ in range(TTS_MAX_DRAIN_CHUNKS):
-            if last < TTS_UNIT_CODES:
+            if len(drained) >= limit:
                 break
-            chunk = self._generate_code_chunk(bos, semantic, mask, TTS_UNIT_CODES + 1, 0)
-            drained.extend(chunk)
-            last = len(chunk)
+            drained.extend(self._generate_code_chunk(bos, semantic, mask, TTS_UNIT_CODES + 1, 0))
+            if self.tts_chunk_ended:
+                break
+        if len(drained) > limit:
+            logger.info(f"  TTS drain capped at {limit} of {len(drained)} codes")
+            drained = drained[:limit]
+            self.tts_drain_capped = True
+        self.tts_drained_codes = len(drained)
         if drained:
             logger.info(f"  TTS drained {len(drained)} codes after <|turn_eos|>")
         return drained
@@ -1363,7 +1549,10 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         with self._timed("token2wav_flow", len(tokens)):
             mel = self.run_stream_flow(tokens, last_chunk)
         with self._timed("token2wav_hift", int(mel.shape[2])):
-            return self.run_stream_hift(mel, last_chunk)
+            waveform = self.run_stream_hift(mel, last_chunk)
+        if waveform.size:
+            self._mark("first_audio")
+        return waveform
 
     def unit_waveform(self, codes: Sequence[int], end_of_turn: bool, force_flush: bool) -> Optional[np.ndarray]:
         """``MiniCPMODuplex._generate_waveform_from_tokens``.
@@ -1372,25 +1561,46 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         Token2Wav chunk; the first unit of a turn flushes whatever is available
         (at least 3+5 codes) so speech starts at once, and the end of the turn
         flushes the rest. A mid-turn waveform shorter than 1 s is left-padded.
+
+        Deviation: when the first unit of a turn yields too few codes for that
+        first chunk (e.g. a one-character unit), the buffer is left-padded with
+        silence codes up to the threshold, so the turn's first waveform comes
+        out in this unit instead of the next one. The padded chunk outputs only
+        silence codes (the real codes stay in the look-ahead), so it is returned
+        as is, without the 1 s left padding, and flagged ``silence_only``: a
+        real-time player finishes it long before the next unit is ready, and the
+        speech onset in the next unit is unchanged.
         """
         chunk = TOKEN2WAV_CHUNK_CODES + self.pre_lookahead
         self.token2wav_buffer.extend(codes)
+        self._waveform_silence_only = False
         waveforms = []
+        emitted: List[int] = []
+        first_chunk = self.pre_lookahead + 5
+        if force_flush and codes and not end_of_turn and len(self.token2wav_buffer) < first_chunk:
+            pad = first_chunk - len(self.token2wav_buffer)
+            self.token2wav_buffer = [STREAM_SILENCE_TOKEN] * pad + self.token2wav_buffer
         if force_flush:
-            while len(self.token2wav_buffer) >= self.pre_lookahead + 5:
+            while len(self.token2wav_buffer) >= first_chunk:
                 count = min(chunk, len(self.token2wav_buffer))
                 waveforms.append(self.token2wav_stream(self.token2wav_buffer[:count], last_chunk=False))
+                emitted.extend(self.token2wav_buffer[: count - self.pre_lookahead])
                 self.token2wav_buffer = self.token2wav_buffer[min(TOKEN2WAV_CHUNK_CODES, count - self.pre_lookahead) :]
         else:
             while len(self.token2wav_buffer) >= chunk:
                 waveforms.append(self.token2wav_stream(self.token2wav_buffer[:chunk], last_chunk=False))
+                emitted.extend(self.token2wav_buffer[:TOKEN2WAV_CHUNK_CODES])
                 self.token2wav_buffer = self.token2wav_buffer[TOKEN2WAV_CHUNK_CODES:]
         if end_of_turn and self.token2wav_buffer:
             waveforms.append(self.token2wav_stream(self.token2wav_buffer, last_chunk=True))
+            emitted.extend(self.token2wav_buffer)
             self.token2wav_buffer = []
         if not waveforms:
             return None
         waveform = np.concatenate([w.reshape(-1) for w in waveforms])
+        if all(code == STREAM_SILENCE_TOKEN for code in emitted):
+            self._waveform_silence_only = True
+            return waveform
         if not end_of_turn and len(waveform) < TOKEN2WAV_SAMPLE_RATE:
             waveform = np.pad(waveform, (TOKEN2WAV_SAMPLE_RATE - len(waveform), 0))
         return waveform
@@ -1406,14 +1616,16 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         """One duplex step: prefill the unit, decode, and synthesize if speaking."""
         unit = self.unit_index
         self.unit_index += 1
-        self._stage_times, self._stage_counts = {}, {}
+        self._stage_times, self._stage_counts, self._unit_marks = {}, {}, {}
         started = time.perf_counter()
+        self._unit_started = started
 
         def finish(is_listen: bool, text_out: str = "", end_of_turn: bool = False, waveform=None,
                    raw: str = "", n_codes: int = 0) -> DuplexUnitResult:
             return DuplexUnitResult(
                 unit, is_listen, text_out, end_of_turn, waveform, raw, n_codes,
                 dict(self._stage_times), dict(self._stage_counts), time.perf_counter() - started,
+                dict(self._unit_marks),
             )
 
         logits = self.streaming_prefill(audio_waveform, frame_embeds, text)
@@ -1432,9 +1644,32 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             codes, force_flush = self.generate_unit_codes(results, end_of_turn)
         self._stage_counts["tts"] = len(codes)
         waveform = self.unit_waveform(codes, end_of_turn, force_flush)
+        if waveform is not None and end_of_turn and self.tts_drained_codes:
+            waveform = self._trim_drained_tail(waveform)
+        if waveform is not None and end_of_turn and self.tts_drain_capped:
+            fade = min(waveform.size, TOKEN2WAV_SAMPLE_RATE * TTS_DRAIN_FADE_MS // 1000)
+            waveform = waveform.copy()
+            waveform[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        if waveform is not None:
+            self._mark("audio_ready")
         if end_of_turn:
             self._reset_token2wav()
-        return finish(False, text_out, end_of_turn, waveform, raw, len(codes))
+        result = finish(False, text_out, end_of_turn, waveform, raw, len(codes))
+        result.silence_only = self._waveform_silence_only
+        return result
+
+    @staticmethod
+    def drop_unspoken_text(result: DuplexUnitResult, reason: str) -> None:
+        """Clear the text of the last unit of a reply stopped before ``<|turn_eos|>``.
+
+        The TTS speaks behind the text and Token2Wav keeps look-ahead codes, so
+        that unit's words were not spoken; dropping them keeps the text output
+        consistent with the audio.
+        """
+        if result.is_listen or not result.text:
+            return
+        logger.info(f"  unit {result.unit:3d}: {reason}; dropped its unspoken text {result.text!r}")
+        result.text = ""
 
     def run_segment(
         self, segment: DuplexSegment, max_silence_units: int, max_reply_units: int
@@ -1445,8 +1680,9 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         with its last unit (the user asks once the sound has been played).
         Afterwards silence units keep the conversation running (the camera frame
         stays on). The model gets ``max_silence_units`` units to start replying;
-        once it speaks, units continue until the turn ends (``<|turn_eos|>``) or
-        the reply exceeds ``max_reply_units``.
+        once it speaks, units continue until the turn ends (``<|turn_eos|>``),
+        the reply exceeds ``max_reply_units`` (0: no cap) or the LLM context
+        cannot hold another unit; a stopped reply drops its last unit's text.
         """
         frame_embeds = None
         if segment.image is not None:
@@ -1458,7 +1694,18 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         results: List[DuplexUnitResult] = []
         reply_start: Optional[int] = None
         step = 0
+        reserve = UNIT_TOKEN_RESERVE + self.args.max_new_speak_tokens_per_chunk
+        reserve += 0 if frame_embeds is None else int(frame_embeds.shape[1])
+        reserve += len(self.tokenizer.encode(segment.question, add_special_tokens=False)) if segment.question else 0
         while True:
+            if self.llm_length + reserve > self.llm_context_length:
+                logger.warning(
+                    f"segment {segment.name!r}: LLM context {self.llm_context_length} full "
+                    f"at {self.llm_length} tokens; stopping"
+                )
+                if results:
+                    self.drop_unspoken_text(results[-1], "LLM context full")
+                break
             if step < speech_units:
                 chunk = segment.audio[step * UNIT_SAMPLES : (step + 1) * UNIT_SAMPLES]
                 chunk = np.pad(chunk, (0, UNIT_SAMPLES - len(chunk))).astype(np.float32)
@@ -1489,8 +1736,13 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             if reply_start is not None:
                 if result.end_of_turn or (result.is_listen and self.current_turn_ended):
                     break
-                if step - reply_start >= max_reply_units:
-                    logger.warning(f"segment {segment.name!r}: reply exceeded {max_reply_units} units; stopping")
+                if max_reply_units and step - reply_start >= max_reply_units:
+                    logger.warning(
+                        f"segment {segment.name!r}: reply reached the --max_reply_units limit "
+                        f"({max_reply_units} units) and was truncated; for the complete reply set "
+                        f"--max_reply_units 0 (no limit) or a value larger than {max_reply_units}"
+                    )
+                    self.drop_unspoken_text(result, f"reply exceeded {max_reply_units} units")
                     break
             elif step - speech_units >= max_silence_units:
                 logger.warning(f"segment {segment.name!r}: no reply within {max_silence_units} silence units")
@@ -1523,7 +1775,8 @@ def collect_turns(results: Sequence[DuplexUnitResult]) -> List[Dict[str, Any]]:
         if current is None:
             current = {"start_unit": result.unit, "text": "", "waveforms": []}
         current["text"] += result.text
-        if result.waveform is not None:
+        # The padded lead-in chunk is only silence ahead of the turn's speech.
+        if result.waveform is not None and not result.silence_only:
             current["waveforms"].append(result.waveform)
         if result.end_of_turn:
             current["end_unit"] = result.unit
@@ -1560,8 +1813,94 @@ SESSION_STAGES = (
 )
 
 
+def first_audible_offset(waveform: np.ndarray, threshold: float) -> Optional[float]:
+    """Seconds into ``waveform`` where its moving RMS first exceeds ``threshold``."""
+    window = max(1, TOKEN2WAV_SAMPLE_RATE * AUDIBLE_RMS_WINDOW_MS // 1000)
+    samples = np.asarray(waveform, dtype=np.float32).reshape(-1)
+    if samples.size < window:
+        return None
+    energy = np.convolve(samples * samples, np.ones(window, dtype=np.float32) / window, mode="valid")
+    loud = np.flatnonzero(energy > threshold * threshold)
+    return None if not loud.size else float(loud[0]) / TOKEN2WAV_SAMPLE_RATE
+
+
+def response_latencies(
+    results: Sequence[DuplexUnitResult],
+    segment_spans: Sequence[Tuple[int, int, int]],
+    audible_rms: float = AUDIBLE_RMS_THRESHOLD,
+) -> List[Dict[str, Any]]:
+    """First text (TTFT), first waveform (TTFA) and first audible latency per user segment.
+
+    Units run back to back here, so their measured walls are replayed on a real
+    time line: unit ``i`` arrives at ``(i + 1)`` s and starts at
+    ``max(arrival, previous unit end)``. The user finishes speaking when the
+    segment's last input unit arrives. Each latency is
+
+        (speech end -> that unit's audio encoded)   # queueing + audio encoder
+      + (audio encoded -> first spoken text token / first Token2Wav waveform)
+
+    so a session that keeps up with real time reports only the last chunk's
+    encoding as the first term, and a lagging one also its audio backlog.
+
+    The First Audible Latency is when the listener hears the reply: a player
+    starts each unit's waveform once it is ready (``audio_ready``) and the
+    previous one has finished, and the latency ends at the first sample whose
+    10 ms RMS exceeds ``audible_rms``. It includes the silence the waveform
+    starts with (left padding, prefix silence codes, TTS onset).
+    ``segment_spans`` holds ``(first result index, result count, speech units)``.
+    """
+    starts, previous_end = [], 0.0
+    for index, result in enumerate(results):
+        start = max((index + 1) * AUDIO_CHUNK_MS / 1000, previous_end)
+        starts.append(start)
+        previous_end = start + result.wall
+    latencies = []
+    for begin, count, speech_units in segment_spans:
+        if count <= 0:
+            continue
+        # A segment stopped early (LLM context full) has fewer units than its audio.
+        last_input = begin + min(max(speech_units - 1, 0), count - 1)
+        speech_end = (last_input + 1) * AUDIO_CHUNK_MS / 1000
+        entry: Dict[str, Any] = {
+            "segment": len(latencies),
+            "last_input_unit": results[last_input].unit,
+            "backlog_s": round(max(starts[last_input] - speech_end, 0.0), 6),
+        }
+        audio_done = starts[last_input] + results[last_input].marks.get("audio_done", results[last_input].wall)
+        entry["speech_end_to_audio_done_s"] = round(audio_done - speech_end, 6)
+        for event in ("first_text", "first_audio"):
+            hit = next((i for i in range(last_input, begin + count) if event in results[i].marks), None)
+            if hit is None:
+                continue
+            at = starts[hit] + results[hit].marks[event]
+            entry[f"{event}_unit"] = results[hit].unit
+            entry[f"audio_done_to_{event}_s"] = round(at - audio_done, 6)
+            entry[f"{event}_latency_s"] = round(at - speech_end, 6)
+        play_end = 0.0
+        for index in range(last_input, begin + count):
+            result = results[index]
+            if result.waveform is None or "audio_ready" not in result.marks:
+                continue
+            play_start = max(starts[index] + result.marks["audio_ready"], play_end)
+            play_end = play_start + result.waveform.size / TOKEN2WAV_SAMPLE_RATE
+            offset = first_audible_offset(result.waveform, audible_rms)
+            if offset is None:
+                continue
+            at = play_start + offset
+            entry["first_audible_unit"] = result.unit
+            entry["first_audible_offset_s"] = round(offset, 6)
+            entry["audio_done_to_first_audible_s"] = round(at - audio_done, 6)
+            entry["first_audible_latency_s"] = round(at - speech_end, 6)
+            break
+        latencies.append(entry)
+    return latencies
+
+
 def format_stream_report(
-    pipeline: "MiniCPMO45HmmDuplexPipeline", results: Sequence[DuplexUnitResult], elapsed: float
+    pipeline: "MiniCPMO45HmmDuplexPipeline",
+    results: Sequence[DuplexUnitResult],
+    elapsed: float,
+    segment_spans: Sequence[Tuple[int, int, int]] = (),
 ) -> Tuple[str, Dict[str, Any]]:
     """Format the session and per-unit timings; returns the text and its JSON form.
 
@@ -1618,6 +1957,34 @@ def format_stream_report(
     lines.append(f"Real time:    {over}/{units} units exceed their 1 s budget | RTF {elapsed / max(units, 1):.3f}")
     if first_audio is not None:
         lines.append(f"First audio:  unit {first_audio.unit}, ready {fmt_ms(first_audio.wall)} after its input")
+    audible_rms = getattr(pipeline.args, "audible_rms", AUDIBLE_RMS_THRESHOLD)
+    latencies = response_latencies(results, segment_spans, audible_rms)
+    if latencies:
+        lines.append("-" * 72)
+        lines.append("Response latency after the user stops speaking (1 s real-time unit replay):")
+    for entry in latencies:
+        lines.append(
+            f"  segment {entry['segment']}: speech end at unit {entry['last_input_unit']} | "
+            f"backlog {fmt_ms(entry['backlog_s'])} | audio done +{fmt_ms(entry['speech_end_to_audio_done_s'])}"
+        )
+        latency_stage_labels = {"first_text": "LLM", "first_audio": "LLM/TTS", "first_audible": "LLM/TTS/play"}
+        for event, label in (
+            ("first_text", "TTFT (text)"),
+            ("first_audio", "TTFA (wave)"),
+            ("first_audible", "First audible"),
+        ):
+            if f"{event}_latency_s" not in entry:
+                lines.append(f"    {label:16s} -")
+                continue
+            extra = ""
+            if event == "first_audible":
+                extra = f" (+{fmt_ms(entry['first_audible_offset_s'])} into its wave, RMS > {audible_rms:g})"
+            lines.append(
+                f"    {label:16s}{fmt_ms(entry[f'{event}_latency_s']):>12s}"
+                f" = audio {fmt_ms(entry['speech_end_to_audio_done_s'])}"
+                f" + {latency_stage_labels[event]} {fmt_ms(entry[f'audio_done_to_{event}_s'])}"
+                f" | unit {entry[f'{event}_unit']}{extra}"
+            )
     lines.append(f"E2E:          {fmt_ms(elapsed)} for {units} s of session (excludes session setup)")
     lines.append("=" * 72)
     report = {
@@ -1632,6 +1999,7 @@ def format_stream_report(
         "units_over_budget": over,
         "processing_s": round(elapsed, 6),
         "rtf": round(elapsed / max(units, 1), 6),
+        "response_latency": latencies,
     }
     return "\n".join(lines), report
 
@@ -1647,6 +2015,7 @@ def main() -> None:
     args = get_args()
     logger.info(f"args: {args}")
     torch.manual_seed(int(args.seed))
+    torch.set_num_threads(args.threads)
     from PIL import Image
 
     mode = EXAMPLES_MODE[args.example_idx]
@@ -1660,7 +2029,7 @@ def main() -> None:
     if mode == "omni":
         image_path = Path(args.image) if args.image else data_dir / "cars.jpg"
         audio_path = Path(args.audio) if args.audio else data_dir / "cough.wav"
-        question = first_not_none(args.question, "结合图像和音频内容，用一句话简述你看到和听到了什么？")
+        question = first_not_none(args.question, "结合图像和音频内容，用一句话简述你看到了什么又听到了什么？")
         segments = [DuplexSegment(load_wav(audio_path), Image.open(image_path).convert("RGB"), question, mode)]
         args.ref_audio_in_prompt = True
     elif mode == "conv":
@@ -1676,7 +2045,7 @@ def main() -> None:
         args.ref_audio_in_prompt = True
     elif mode == "music":
         audio_path = Path(args.audio) if args.audio else data_dir / "music.mp3"
-        question = first_not_none(args.question, "描述这首乐曲的风格、节奏、力度和情感表达，并指出使用的乐器。")
+        question = first_not_none(args.question, "描述这首乐曲的风格、节奏、力度和情感表达，并指出使用的乐器。用尽量长和详细的语言描述。")
         segments = [DuplexSegment(load_wav(audio_path), question=question, name=mode)]
         args.ref_audio_in_prompt = True
     elif mode == "asr":
@@ -1691,6 +2060,13 @@ def main() -> None:
         segments = [DuplexSegment(load_wav(audio_path), question=question, name=mode)]
         task_prompt = TRANSLATE_TASK_PROMPT
         args.listen_while_user_speaks = True
+    elif mode == "llm":
+        # Text only: the question is fed with the first (silent) unit. With no
+        # user audio the model would answer the reference speech in the prompt,
+        # so the voice is kept for Token2Wav only, as in asr/translate.
+        audio_path = None
+        question = first_not_none(args.question, "请介绍一下存算一体技术。")
+        segments = [DuplexSegment(np.zeros(0, dtype=np.float32), question=question, name=mode)]
     else:
         raise ValueError(f"Unsupported example mode: {mode}")
 
@@ -1742,12 +2118,16 @@ def main() -> None:
     started = time.time()
     results: List[DuplexUnitResult] = []
     user_track: List[np.ndarray] = []
+    segment_spans: List[Tuple[int, int, int]] = []
     for segment in segments:
         logger.info(f"=== User segment {segment.name!r}: {len(segment.audio) / UNIT_SAMPLES:.2f}s ===")
         segment_results = pipeline.run_segment(segment, args.max_silence_units, args.max_reply_units)
+        segment_spans.append((len(results), len(segment_results), math.ceil(len(segment.audio) / UNIT_SAMPLES)))
         results.extend(segment_results)
-        audio = np.pad(segment.audio, (0, len(segment_results) * UNIT_SAMPLES - len(segment.audio)))
-        user_track.append(audio[: len(segment_results) * UNIT_SAMPLES])
+        # A segment stopped early (LLM context full) ran fewer units than its audio.
+        samples = len(segment_results) * UNIT_SAMPLES
+        audio = np.pad(segment.audio, (0, max(samples - len(segment.audio), 0)))
+        user_track.append(audio[:samples])
     elapsed = time.time() - started
     total_units = len(results)
 
@@ -1779,7 +2159,7 @@ def main() -> None:
         write_wav(mix_path, torch.from_numpy(np.clip(mix, -1.0, 1.0)), TOKEN2WAV_SAMPLE_RATE)
         print(f"[Result] AI track: {ai_path}\n[Result] user + AI mix: {mix_path}")
 
-    report_text, perf = format_stream_report(pipeline, results, elapsed)
+    report_text, perf = format_stream_report(pipeline, results, elapsed, segment_spans)
     units_log = [
         {
             "unit": r.unit,
@@ -1791,6 +2171,7 @@ def main() -> None:
             "audio_samples": 0 if r.waveform is None else int(len(r.waveform)),
             "wall_s": round(r.wall, 6),
             "stages_s": {key: round(value, 6) for key, value in r.stage_times.items()},
+            "marks_s": {key: round(value, 6) for key, value in r.marks.items()},
         }
         for r in results
     ]

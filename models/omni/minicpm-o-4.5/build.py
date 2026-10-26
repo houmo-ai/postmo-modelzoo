@@ -40,6 +40,14 @@ HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET == "xh2", "Only supported xh2!"
 HOUMO_CORE_NUM = int(os.getenv("HOUMO_CORE_NUM", 2))
 GOLDEN_THRESH = 0.98
+# LLM prefill chunk per export mode when --prefill_length is not given. The
+# full-duplex stream prefills a few tokens per 1 s unit, so a small chunk wastes
+# less padding; config.yaml ``prefill_length`` is the offline value.
+DEFAULT_STREAM_PREFILL_LENGTH = 64
+# TTS KV cache capacity per export mode. Offline speaks the whole reply in one
+# pass (condition + every code); the stream TTS restarts its cache mid-turn,
+# so the smaller capacity is faster per step.
+TTS_CONTEXT_LENGTH = {"offline": 4096, "stream": 2048}
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
 
 
@@ -144,7 +152,7 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--j", dest="j", type=int, default=int(multiprocessing.cpu_count()*0.7), help="build parallel jobs")
     parser.add_argument("--stage", dest="stage", type=str, default="build", choices=["build", "test", "all"], help="build stage")
     parser.add_argument("--output_dir", dest="output_dir", type=str, default=os.path.join("output", HOUMO_TARGET), help="build output dir")
-    parser.add_argument("--prefill_length", dest="prefill_length", type=int, default=None, help="prefill_length")
+    parser.add_argument("--prefill_length", dest="prefill_length", type=int, default=None, help=f"prefill_length (default: {DEFAULT_STREAM_PREFILL_LENGTH} for stream, config.yaml prefill_length or 256 for offline)")
     parser.add_argument("--enable_xh2_stable_output", dest="enable_xh2_stable_output", action="store_true", help="enable xh2 stable output")
     parser.add_argument("--flash_attention", dest="flash_attention", nargs=2, type=int, default=(2, 0), help="FlashAttention modes for LLM and non-LLM; both support 0/1/2")
     # fmt: on
@@ -157,7 +165,10 @@ def get_args() -> argparse.Namespace:
     args.ncore = first_not_none(args.ncore, model_config.get("ncore", HOUMO_CORE_NUM))
     args.batch = first_not_none(args.batch, model_config.get("batch", 1))
     args.ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 0))
-    args.prefill_length = first_not_none(args.prefill_length, model_config.get("prefill_length", 256))
+    if args.prefill_length is None:
+        args.prefill_length = (
+            DEFAULT_STREAM_PREFILL_LENGTH if args.mode == "stream" else model_config.get("prefill_length", 256)
+        )
     if args.context_length is None:
         args.context_length = parse_context_length(model_config.get("context_length", "4k"))
     if args.context_length < 2048:
@@ -314,12 +325,12 @@ if __name__ == "__main__":
                 "tts_prefill": {
                     "is_prefill": True,
                     "llm_opt": True,
-                    "context_length": 4096,
+                    "context_length": TTS_CONTEXT_LENGTH[args.mode],
                     "ndevice": ndevice if ndevice else 1,
                 },
                 "tts_decode": {
                     "llm_opt": True,
-                    "context_length": 4096,
+                    "context_length": TTS_CONTEXT_LENGTH[args.mode],
                     "ndevice": ndevice if ndevice else 1,
                 },
                 "audio_prefill": {
