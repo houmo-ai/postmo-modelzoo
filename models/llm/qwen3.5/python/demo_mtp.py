@@ -68,9 +68,11 @@ class HmQwen35Mtp:
 
         lora_path = None
         if lora:
-            lora_path = self._discover_lora_path(model_name, model_size)
+            lora_path = self._discover_lora_path(model_name, model_size, prefill_path)
             if lora_path is None:
-                logger.warning("LoRA mode requested, but no LoRA input directory was found")
+                raise FileNotFoundError(
+                    f"LoRA mode requested, but no LoRA input directory was found beside {prefill_path}"
+                )
         self.engine = HmQwen35MtpEngine(
             prefill_path,
             prefill_mtp_path,
@@ -88,18 +90,21 @@ class HmQwen35Mtp:
         )
 
     @staticmethod
-    def _discover_lora_path(model_name: str | None, model_size: str | None) -> Path | None:
+    def _discover_lora_path(
+        model_name: str | None, model_size: str | None, prefill_path: str | Path
+    ) -> Path | None:
         if model_name is None or model_size is None:
             return None
         model_prefix = f"{model_name}-{model_size}"
+        model_dir = Path(prefill_path).expanduser().resolve().parent
         candidates = sorted(
-            path for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_*_prefill_lora_input") if path.is_dir()
+            path for path in model_dir.glob(f"{model_prefix}_*_prefill_lora_input") if path.is_dir()
         )
         if not candidates:
             candidates = sorted(
-                path for path in DEFAULT_OUTPUT_DIR.glob(f"**/{model_prefix}_prefill_lora_input") if path.is_dir()
+                path for path in model_dir.glob(f"{model_prefix}_prefill_lora_input") if path.is_dir()
             )
-        logger.info("Found %d LoRA input directories for %s", len(candidates), model_prefix)
+        logger.info("Found %d LoRA input directories for %s under %s", len(candidates), model_prefix, model_dir)
         if not candidates:
             return None
         lora_path = candidates[0].resolve()

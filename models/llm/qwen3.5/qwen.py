@@ -69,6 +69,14 @@ _DTYPE_MAP = {
 }
 
 
+def _is_lora_input(name: str) -> bool:
+    return (
+        name.startswith("lora_input_")
+        or "lora_bundle_piplined_te" in name
+        or "lora_bundle_pipelined_te" in name
+    )
+
+
 @dataclass(frozen=True)
 class HmQwen35TensorSpec:
     name: str
@@ -148,9 +156,10 @@ def parse_qwen35_signature(model_info: str) -> HmQwen35GraphSignature:
     embeddings = _spec(_require(inputs, "input_1", "embeddings"))
     if len(embeddings.shape) != 3:
         raise ValueError(f"embedding input must be rank 3, got {embeddings.shape}")
-    kv_inputs = tuple(name for name in inputs if "model_layers" in name)
-    conv_inputs = tuple(name for name in inputs if "conv_cache" in name)
-    recurrent_inputs = tuple(name for name in inputs if "recurrent_state" in name)
+    state_inputs = tuple(name for name in inputs if not _is_lora_input(name))
+    kv_inputs = tuple(name for name in state_inputs if "model_layers" in name)
+    conv_inputs = tuple(name for name in state_inputs if "conv_cache" in name)
+    recurrent_inputs = tuple(name for name in state_inputs if "recurrent_state" in name)
     conv_outputs = tuple(name for name in outputs if name.startswith("conv_cache_out_"))
     recurrent_outputs = tuple(name for name in outputs if name.startswith("recurrent_state_out_"))
     custom = json.loads(payload.get("info", {}).get("custom_msg") or "{}")
@@ -337,7 +346,7 @@ class HmQwen35Module(PostMoModule):
 
     @staticmethod
     def _is_lora_input(name: str) -> bool:
-        return "lora_bundle_piplined_te" in name or "lora_bundle_pipelined_te" in name
+        return _is_lora_input(name)
 
     def _load_lora(self, lora_path) -> None:
         self.lora_input_names = tuple(
@@ -349,18 +358,30 @@ class HmQwen35Module(PostMoModule):
                 raise RuntimeError(f"Decode model is missing LoRA input {name!r}")
             tensor = self.backend.get_device_input(self.prefill_model, name)
             self.backend.bind_device_input(self.decode_model, name, tensor)
-        if self.lora_input_names:
+        if self.lora_input_names or lora_path is not None:
             self.reset_lora(lora_path)
 
     def reset_lora(self, lora_path: str | Path | None) -> None:
-        self.lora_path = None if lora_path is None else Path(lora_path).expanduser().resolve()
+        resolved_path = None if lora_path is None else Path(lora_path).expanduser().resolve()
+        if resolved_path is not None and not self.lora_input_names:
+            raise ValueError("LoRA adapter was specified but the model exposes no recognized LoRA inputs")
+        values = []
         for name in self.lora_input_names:
             info = self.backend.input_info(self.prefill_model, name)
-            if self.lora_path is None:
+            if resolved_path is None:
                 value = np.zeros(tuple(info.shape), dtype=info.dtype)
             else:
-                value = np.load(self.lora_path / f"{name}.npy")
+                value = np.load(resolved_path / f"{name}.npy", allow_pickle=False)
+                if value.shape != tuple(info.shape) or value.dtype != info.dtype:
+                    raise RuntimeError(
+                        f"LoRA input {name!r} expects {tuple(info.shape)} with dtype {info.dtype}, "
+                        f"got {value.shape} with dtype {value.dtype}"
+                    )
+            values.append((name, value))
+        # Validate the complete adapter before changing any device inputs.
+        for name, value in values:
             self.backend.initialize_host_input(self.prefill_model, name, value)
+        self.lora_path = resolved_path
         self.clear_session()
 
     def run_vision(self, pixel_values: Any, image_grid_thw: Any) -> Any:
@@ -521,6 +542,8 @@ class HmQwen35Module(PostMoModule):
         self.session_state.status = SessionStatus.EXECUTING
         try:
             for name in self.prefill_signature.kv_inputs:
+                if self._is_lora_input(name):
+                    continue
                 cache = self.backend.get_device_input(self.prefill_model, name)
                 self.backend.zero_tensor(cache)
             for buffers in self._local_state_buffers.values():

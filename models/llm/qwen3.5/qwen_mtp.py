@@ -418,7 +418,11 @@ class HmQwen35MtpModule:
 
     @staticmethod
     def _is_lora_input(name: str) -> bool:
-        return "lora_bundle_piplined_te" in name or "lora_bundle_pipelined_te" in name
+        return (
+            name.startswith("lora_input_")
+            or "lora_bundle_piplined_te" in name
+            or "lora_bundle_pipelined_te" in name
+        )
 
     def _load_lora(self, lora_path: str | Path | None) -> None:
         self.lora_input_names = tuple(
@@ -431,20 +435,33 @@ class HmQwen35MtpModule:
         self.reset_lora(lora_path)
 
     def reset_lora(self, lora_path: str | Path | None) -> None:
-        self.lora_path = None if lora_path is None else Path(lora_path).expanduser().resolve()
+        resolved_path = None if lora_path is None else Path(lora_path).expanduser().resolve()
+        if resolved_path is not None and not self.lora_input_names:
+            raise ValueError("LoRA adapter was specified but the model exposes no recognized LoRA inputs")
+        values = []
         for name in self.lora_input_names:
             info = self.backend.input_info(self.prefill_model, name)
-            if self.lora_path is None:
+            if resolved_path is None:
                 value = np.zeros(tuple(info.shape), dtype=info.dtype)
             else:
-                value = np.load(self.lora_path / f"{name}.npy")
+                value = np.load(resolved_path / f"{name}.npy", allow_pickle=False)
                 if value.shape != tuple(info.shape) or value.dtype != info.dtype:
                     raise RuntimeError(
                         f"LoRA input {name!r} expects {tuple(info.shape)} with dtype {info.dtype}, "
                         f"got {value.shape} with dtype {value.dtype}"
                     )
+            verify_info = self.backend.input_info(self.verify_model, name)
+            if value.shape != tuple(verify_info.shape) or value.dtype != verify_info.dtype:
+                raise RuntimeError(
+                    f"Verify LoRA input {name!r} expects {tuple(verify_info.shape)} with dtype {verify_info.dtype}, "
+                    f"got {value.shape} with dtype {value.dtype}"
+                )
+            values.append((name, value))
+        # A missing or invalid later file must not partially switch adapters.
+        for name, value in values:
             self.backend.initialize_host_input(self.prefill_model, name, value)
             self.backend.initialize_host_input(self.verify_model, name, value)
+        self.lora_path = resolved_path
         self.clear_session()
 
     def _describe_graphs(self) -> None:
