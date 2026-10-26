@@ -246,7 +246,7 @@ codec_frames_per_second = target_codec_frames / codec_generation_seconds
 - --warm_up_input   : 配置warm_up的输入数据长度，不指定时默认使用第一组input的值。
 - --warm_up_output  : 设置warm_up阶段decode模型输出的token数量，不指定时默认使用第一组output的值。
 - --LazyMode        : 默认关闭LazyMode，配置后会打开LazyMode，开启LazyMode后，模型加载实际会变长，内存占用会变小。
-- --interval        : 配置DeviceMonitor(温度、IPU频率、功率)、HostMonitor(physical、virtual memory)监控线程的采样间隔时间，单位毫秒(ms)，默认为500ms，范围100-60000。
+- --interval        : 配置DeviceMonitor(温度、IPU频率、功率)、HostMonitor(physical、virtual memory)监控线程的采样间隔时间，单位毫秒(ms)，默认为500ms，范围100-60000。DeviceMonitor在模型初始化阶段按该间隔采样，初始化完成后采样间隔最小为3000ms（即取该值与3000ms的较大值）；HostMonitor始终按该间隔采样。
 - --model_name      : 可选，指定模型名称，用于dump yaml和日志展示。
 - --skip_perf       : 默认执行性能评估，配置后会跳过性能评估。
 - --dump_file       : 默认关闭dump性能数据到yaml文件，配置后会将性能数据保存到yaml文件中。
@@ -261,7 +261,7 @@ codec_frames_per_second = target_codec_frames / codec_generation_seconds
 - --devices          : 指定模型使用的device_id，不指定时优先从`HOUMO_VISIBLE_DEVICES`环境变量读取，如果环境变量未设置则默认为0。DeviceMonitor仅监控最终选中的device。
 - --loop             : 指定循环执行次数，不指定默认为1。
 - --no_warm_up       : 默认执行warm_up，配置后会跳过warm_up流程。
-- --interval         : 配置DeviceMonitor监控线程的采样间隔时间，单位毫秒(ms)，默认为500ms。
+- --interval         : 配置DeviceMonitor和HostMonitor监控线程的采样间隔时间，单位毫秒(ms)，默认为500ms。DeviceMonitor在模型初始化阶段按该间隔采样，初始化完成后采样间隔最小为3000ms；HostMonitor始终按该间隔采样。
 - --model_name       : 可选，指定模型名称，用于日志展示。
 - --dump_file        : 可选，将ASR性能结果保存到yaml文件。
 
@@ -297,7 +297,7 @@ codec_frames_per_second = target_codec_frames / codec_generation_seconds
 - --devices                : 指定单个device_id，不指定时优先从`HOUMO_VISIBLE_DEVICES`读取，环境变量未设置时默认0。TTS不支持多device，DeviceMonitor仅监控最终选中的device。
 - --loop                   : 指定正式性能测试轮数，默认1，范围1-1000000。
 - --no_warm_up             : 每组速率默认执行一次完整TTS warm_up，配置后跳过warm_up。
-- --interval               : 配置DeviceMonitor和HostMonitor采样间隔，单位毫秒(ms)，默认500ms。
+- --interval               : 配置DeviceMonitor和HostMonitor采样间隔，单位毫秒(ms)，默认500ms。DeviceMonitor在模型初始化阶段按该间隔采样，初始化完成后采样间隔最小为3000ms；HostMonitor始终按该间隔采样。
 - --model_name             : 指定日志和性能结果中的模型名称，默认`qwen3-tts`。
 - --output_wav             : 可选，每组保存最后一个成功正式loop的waveform；多组文件名增加case和速率后缀。采样率固定24000 Hz，写盘耗时不计入E2E和RTF。
 - --dump_file              : 可选，将TTS性能结果保存到yaml文件。
@@ -484,7 +484,7 @@ tools/bin/postmo_perf embedding --config tools/postmo_perf/embedding_perf/config
 - 可选 Vision 每请求执行一次完整编译容量，使用固定像素模式、零位置/rotary 索引、0.25 插值权重和零 additive attention mask。输出会取回，但不融合进独立的模拟 Prefill 输入；不传 `visual` 时仅测 Prefill。
 - 每个请求重置 KV/局部状态；显式 conv/recurrent 输出使用独立输入输出缓冲，并在 Run+Sync 成功后交换。没有对应输出的 recurrent 输入遵循编译图的内部更新协议。
 - 每个 Prefill 块获取 hidden/embedding 输出；不执行 tokenizer、真实图片处理、pooling、normalize、检索、视觉缓存或视频调度。
-- `--devices` 优先于 `HOUMO_VISIBLE_DEVICES`，否则默认 0，最终只允许一个设备；`--batch` 只能为 1。`--no_warm_up` 关闭每组预热，`--LazyMode` 开启 Host lazy loading，`--interval` 为 300～60000 ms，默认 500。
+- `--devices` 优先于 `HOUMO_VISIBLE_DEVICES`，否则默认 0，最终只允许一个设备；`--batch` 只能为 1。`--no_warm_up` 关闭每组预热，`--LazyMode` 开启 Host lazy loading，`--interval` 为 300～60000 ms，默认 500；DeviceMonitor在模型初始化完成后采样间隔最小为3000ms，HostMonitor始终按 `--interval` 采样。
 - YAML 路径相对于当前工作目录。flag 可写 true/false 或空值。所有 Stream 必须使用相同 dump_file，禁止在 root 和 Stream 两层同时设置。
 
 计时和结果：

@@ -378,7 +378,7 @@ void DeviceMonitor::start() {
           sampleDevice(dev_id);
         }
 
-        next_time += std::chrono::milliseconds(interval_ms_);
+        next_time += std::chrono::milliseconds(interval_ms_.load());
         std::unique_lock<std::mutex> lock(mtx_);
         cv_.wait_until(lock, next_time, [&]() {
           return !running_.load(std::memory_order_relaxed);
@@ -397,6 +397,10 @@ void DeviceMonitor::stop() {
   if (g_thread_.joinable()) {
     g_thread_.join();
   }
+}
+
+void DeviceMonitor::onInitFinished() {
+  interval_ms_.store(std::max(interval_ms_.load(), kPostInitMinIntervalMs));
 }
 
 void DeviceMonitor::cleanup() { cleanup_resources(); }

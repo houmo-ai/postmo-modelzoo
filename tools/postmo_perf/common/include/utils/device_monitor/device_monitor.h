@@ -67,7 +67,7 @@ struct DeviceStats {
 class DeviceMonitor {
  private:
   std::unordered_map<int, DeviceStats> device_stats_map_;
-  uint32_t interval_ms_;
+  std::atomic<uint32_t> interval_ms_;
   std::atomic<bool> running_{false};
   std::mutex mtx_;
   std::condition_variable cv_;
@@ -81,8 +81,11 @@ class DeviceMonitor {
   void sampleDevice(int dev_id);
 
  public:
+  static constexpr uint32_t kInitIntervalMs = 500;
+  static constexpr uint32_t kPostInitMinIntervalMs = 3000;
+
   explicit DeviceMonitor(const std::vector<int>& device_ids,
-                         uint32_t interval_ms = 1000);
+                         uint32_t interval_ms = kInitIntervalMs);
   ~DeviceMonitor();
   DeviceMonitor(const DeviceMonitor&) = delete;
   DeviceMonitor& operator=(const DeviceMonitor&) = delete;
@@ -92,6 +95,9 @@ class DeviceMonitor {
   void start();
 
   void stop();
+
+  // Called after model initialization: raise interval to at least 3000ms.
+  void onInitFinished();
 
   void cleanup();
 

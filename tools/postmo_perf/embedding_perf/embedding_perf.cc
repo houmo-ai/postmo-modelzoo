@@ -115,6 +115,7 @@ void RunSettings(const Settings& settings, PerfDumper& dumper, bool config) {
 #endif
   Runner runner(settings);
   const auto post_init_stats = monitor.getDeviceStats();
+  monitor.onInitFinished();
   HostMemoryInfo host_memory{}, max_host_memory{};
 #if defined(__linux__)
   host_memory = host.getCurrentMemoryInfo();

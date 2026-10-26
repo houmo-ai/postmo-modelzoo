@@ -454,6 +454,7 @@ static int RunTtsCore(const TtsPerfSettings& parsed_settings,
     const TtsPerfSettings& settings = model.settings();
     const std::unordered_map<int, DeviceStats> post_init_dev_stats =
         device_monitor->getDeviceStats();
+    device_monitor->onInitFinished();
 #if defined(__linux__)
     host_mem_info = host_mem_monitor->getCurrentMemoryInfo();
 #endif
