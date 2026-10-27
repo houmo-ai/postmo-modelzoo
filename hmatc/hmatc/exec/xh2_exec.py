@@ -205,6 +205,8 @@ class Xh2Exec(BaseExec):
                 target_device=DeviceType.XH2a,
                 quant_type=self.quant_type,
                 input_ppc_config=input_ppc_config,
+                nodes=self.quant_cfg.get("nodes", {}) or {},
+                ops=self.quant_cfg.get("ops", {}) or {},
             )
         )
 

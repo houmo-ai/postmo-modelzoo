@@ -126,6 +126,8 @@ class XH2LmRunner(object):
         self.quant_cfg = cfg.get("quant")
         self.build_cfg = cfg.get("build")
         self.build_components_cfg = {}
+        self.lora_build_components = set()
+        self.lora_component_roles = {}
         self._quant_config_validated = False
         self._build_config_validated = False
 
@@ -997,6 +999,11 @@ class XH2LmRunner(object):
 
     def discover_build_components(self):
         self.validate_build_config()
+        # Discovery may fall back to the legacy layout before structured LoRA
+        # metadata is available. Reset the state for every discovery pass so
+        # all build paths can consume it safely.
+        self.lora_build_components = set()
+        self.lora_component_roles = {}
         hmquant_dir = os.path.realpath(self.build_input_dir)
         if not os.path.isdir(hmquant_dir):
             logger.fatal(
@@ -1023,8 +1030,39 @@ class XH2LmRunner(object):
             )
 
         components = {}
+        lora_components = set()
+        lora_component_roles = {}
         build_types = {"prefill", "decode", "hmonnx"}
         supported_types = build_types | {"onnx", "tokenizer", "embedding", "json"}
+        # LoRA adapters are nested as lora -> <adapter> -> components. Only the
+        # adapter's own prefill and decode graphs differ from the base package;
+        # visual, draft, embedding and tokenizer entries repeat the base ones.
+        lora_info = export_info.get("lora")
+        if isinstance(lora_info, dict):
+            for adapter_name, adapter_entries in lora_info.items():
+                if not isinstance(adapter_name, str) or not adapter_name.strip():
+                    logger.fatal("Invalid LoRA adapter name in export_meta_info.json")
+                if not isinstance(adapter_entries, dict):
+                    logger.fatal(
+                        f"Invalid LoRA adapter entry {adapter_name!r}: expected a mapping"
+                    )
+                for graph_name in ("prefill", "decode"):
+                    entry = adapter_entries.get(graph_name)
+                    if entry is None:
+                        logger.fatal(
+                            f"LoRA adapter {adapter_name!r} has no {graph_name!r} graph"
+                        )
+                    component_name = f"{adapter_name}_{graph_name}"
+                    if component_name in components:
+                        logger.fatal(
+                            f"Duplicate build component {component_name!r} from LoRA "
+                            f"adapter {adapter_name!r}"
+                        )
+                    components[component_name] = self.resolve_export_entry(
+                        component_name, entry, hmquant_dir, supported_types, build_types
+                    )
+                    lora_components.add(component_name)
+                    lora_component_roles[component_name] = graph_name
         for component_name, entry in export_info.items():
             if component_name == "lora":
                 continue
@@ -1035,51 +1073,21 @@ class XH2LmRunner(object):
                     f"Invalid export entry {component_name!r}: expected exactly "
                     "path and type"
                 )
-            relative_path = entry["path"]
-            component_type = entry["type"]
-            if component_type not in supported_types:
-                logger.fatal(
-                    f"Invalid export type for {component_name!r}: "
-                    f"{component_type!r}"
-                )
-            if (
-                not isinstance(relative_path, str)
-                or not relative_path
-                or "\\" in relative_path
-                or os.path.isabs(relative_path)
-                or PureWindowsPath(relative_path).drive
-                or any(part in {"", ".", ".."} for part in relative_path.split("/"))
-            ):
-                logger.fatal(
-                    f"Invalid package-relative path for export entry "
-                    f"{component_name!r}: {relative_path!r}"
-                )
-            artifact_path = os.path.join(hmquant_dir, *relative_path.split("/"))
-            resolved_artifact_path = os.path.realpath(artifact_path)
-            try:
-                confined = (
-                    os.path.commonpath((hmquant_dir, resolved_artifact_path))
-                    == hmquant_dir
-                )
-            except ValueError:
-                confined = False
-            if not confined:
-                logger.fatal(
-                    f"Export entry {component_name!r} resolves outside the "
-                    f"artifact directory: {relative_path!r}"
-                )
-            if os.path.islink(artifact_path) or not os.path.isfile(artifact_path):
-                if component_type == "tokenizer" and os.path.isdir(artifact_path):
-                    continue
-                logger.fatal(
-                    f"Export entry {component_name!r} does not reference an "
-                    f"existing regular file: {artifact_path}"
-                )
-            if component_type in build_types:
-                components[component_name] = {
-                    "path": resolved_artifact_path,
-                    "type": component_type,
-                }
+            components[component_name] = self.resolve_export_entry(
+                component_name, entry, hmquant_dir, supported_types, build_types
+            )
+
+        components = {
+            name: component
+            for name, component in components.items()
+            if component is not None
+        }
+        lora_components &= set(components)
+        lora_component_roles = {
+            name: role
+            for name, role in lora_component_roles.items()
+            if name in components
+        }
 
         if not components:
             logger.fatal(
@@ -1093,7 +1101,69 @@ class XH2LmRunner(object):
                 f"Unknown build components: {unknown_components}. "
                 f"Available components: {sorted(components)}"
             )
+        self.lora_build_components = lora_components
+        self.lora_component_roles = lora_component_roles
         return components
+
+    def get_component_build_config(self, component_name):
+        """Return role defaults followed by component-specific overrides."""
+        config = {}
+        role = self.lora_component_roles.get(component_name)
+        if role is not None:
+            config.update(self.build_components_cfg.get(role, {}))
+        config.update(self.build_components_cfg.get(component_name, {}))
+        return config
+
+    @staticmethod
+    def resolve_export_entry(
+        component_name, entry, hmquant_dir, supported_types, build_types
+    ):
+        """Validate one export entry and return its compile info, or None."""
+        if not isinstance(entry, dict) or set(entry) != {"path", "type"}:
+            logger.fatal(
+                f"Invalid export entry {component_name!r}: expected exactly path and type"
+            )
+        relative_path = entry["path"]
+        component_type = entry["type"]
+        if component_type not in supported_types:
+            logger.fatal(
+                f"Invalid export type for {component_name!r}: {component_type!r}"
+            )
+        if (
+            not isinstance(relative_path, str)
+            or not relative_path
+            or "\\" in relative_path
+            or os.path.isabs(relative_path)
+            or PureWindowsPath(relative_path).drive
+            or any(part in {"", ".", ".."} for part in relative_path.split("/"))
+        ):
+            logger.fatal(
+                f"Invalid package-relative path for export entry "
+                f"{component_name!r}: {relative_path!r}"
+            )
+        artifact_path = os.path.join(hmquant_dir, *relative_path.split("/"))
+        resolved_artifact_path = os.path.realpath(artifact_path)
+        try:
+            confined = (
+                os.path.commonpath((hmquant_dir, resolved_artifact_path)) == hmquant_dir
+            )
+        except ValueError:
+            confined = False
+        if not confined:
+            logger.fatal(
+                f"Export entry {component_name!r} resolves outside the "
+                f"artifact directory: {relative_path!r}"
+            )
+        if os.path.islink(artifact_path) or not os.path.isfile(artifact_path):
+            if component_type == "tokenizer" and os.path.isdir(artifact_path):
+                return None
+            logger.fatal(
+                f"Export entry {component_name!r} does not reference an "
+                f"existing regular file: {artifact_path}"
+            )
+        if component_type not in build_types:
+            return None
+        return {"path": resolved_artifact_path, "type": component_type}
 
     def discover_legacy_build_components(self, hmquant_dir):
         components = {}
@@ -1177,7 +1247,7 @@ class XH2LmRunner(object):
                 f"Supported fields: {sorted(BUILD_DEFAULTS)}"
             )
 
-        component_cfg = self.build_components_cfg.get(component_name, {})
+        component_cfg = self.get_component_build_config(component_name)
         unknown_component_fields = sorted(set(component_cfg) - BUILD_COMPONENT_FIELDS)
         if unknown_component_fields:
             logger.fatal(
@@ -1498,7 +1568,7 @@ class XH2LmRunner(object):
         for component_name, component in components.items():
             hmonnx = component["path"]
             declared_type = component["type"]
-            component_cfg = self.build_components_cfg.get(component_name, {})
+            component_cfg = self.get_component_build_config(component_name)
             enable_build = component_cfg.get("enable_build", True)
             if not isinstance(enable_build, bool):
                 logger.fatal(
@@ -1565,6 +1635,10 @@ class XH2LmRunner(object):
                 "target": self.target,
                 **self.get_component_build_kwargs(config, prefill_length),
             }
+            # LoRA graphs keep their weights as replaceable inputs so adapters
+            # can be hot-swapped without recompiling.
+            if component_name in self.lora_build_components:
+                build_calls[component_name]["enable_bundle_lora_param"] = True
             logger.info(
                 f"Build component resolved: name={component_name!r}, "
                 f"type={config['type']!r}, source={hmonnx!r}, "

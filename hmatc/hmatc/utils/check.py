@@ -86,6 +86,12 @@ def check_cfg(cfg):
             "[quant.calib_num] is currently ignored, only 1 calibration image is used"
         )
 
+    # per-op / per-node quant config (optional): {"MatMul": "a16a16", ...}
+    for key in ("ops", "nodes"):
+        val = quant_cfg.get(key)
+        if val is not None and not isinstance(val, dict):
+            logger.fatal(f"[quant.{key}] must be a dict of node/op name -> quant_type")
+
     # mix_search config (optional)
     mix_search_cfg = quant_cfg.get("mix_search")
     if mix_search_cfg is not None:

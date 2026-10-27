@@ -342,6 +342,7 @@ class _SharedModelGroup:
         self.loader = loader
         self.paths = paths
         self.graphs = graphs
+        self.primary = config["primary"]
         self.auto_offload = config["auto_offload"]
         self.cuda_graph = config["cuda_graph"]
         self.fast = config["fast"]
@@ -370,12 +371,15 @@ def _get_shared_hmonnx_types():
             HMONNXInferenceConfig,
             HMONNXInferenceV2,
         )
-        from xhquant.xhonnxruntime.llm_hmonnx_loader import LLMHMONNXLoader
+        from xhquant.xhonnxruntime.llm_hmonnx_loader import (
+            LLMHMONNXLoader,
+            MultiHMONNXLoader,
+        )
     except ModuleNotFoundError as exc:
         if exc.name and exc.name.startswith("xhquant"):
             raise ImportError("shared HMONNX runtime requires XHQuantTool V2") from exc
         raise
-    return LLMHMONNXLoader, HMONNXInferenceConfig, HMONNXInferenceV2
+    return LLMHMONNXLoader, MultiHMONNXLoader, HMONNXInferenceConfig, HMONNXInferenceV2
 
 
 class WeightManager:
@@ -399,36 +403,54 @@ class WeightManager:
         *,
         prefill,
         decode,
+        draft=None,
         auto_offload=False,
         cuda_graph=False,
         fast=False,
         golden=False,
     ):
-        paths = {
-            "prefill": self._model_key(prefill),
-            "decode": self._model_key(decode),
-        }
+        members = {"prefill": prefill, "decode": decode}
+        if draft is not None:
+            members["draft"] = draft
+        paths = {name: self._model_key(path) for name, path in members.items()}
+        if len(set(paths.values())) != len(paths):
+            raise ValueError("model group paths must be unique")
         duplicate = set(paths.values()) & set(self._groups)
         if duplicate:
             names = ", ".join(sorted(duplicate))
             raise ValueError(f"model path is already registered: {names}")
 
-        loader_type, _, _ = _get_shared_hmonnx_types()
-        loader = loader_type(str(prefill), str(decode))
-        input_extra_memory_bytes = _get_cache_input_sizes(loader.prefill_graph)
+        pair_loader, multi_loader, _, _ = _get_shared_hmonnx_types()
+        if draft is None:
+            loader = pair_loader(str(prefill), str(decode))
+            graphs = {
+                paths["prefill"]: loader.prefill_graph,
+                paths["decode"]: loader.decode_graph,
+            }
+            cache_graph = loader.prefill_graph
+        else:
+            loader = multi_loader(
+                {
+                    "prefill": str(prefill),
+                    "decode": str(decode),
+                    "draft": str(draft),
+                }
+            )
+            graphs = {
+                paths[name]: loader.graphs[name] for name in ("prefill", "decode", "draft")
+            }
+            cache_graph = loader.graphs["prefill"]
         group = _SharedModelGroup(
             loader,
             paths,
+            graphs,
             {
-                paths["prefill"]: loader.prefill_graph,
-                paths["decode"]: loader.decode_graph,
-            },
-            {
+                "primary": paths["prefill"],
                 "auto_offload": bool(auto_offload),
                 "cuda_graph": bool(cuda_graph),
                 "fast": bool(fast),
                 "golden": bool(golden),
-                "input_extra_memory_bytes": input_extra_memory_bytes,
+                "input_extra_memory_bytes": _get_cache_input_sizes(cache_graph),
             },
         )
         self._resources.append(loader)
@@ -437,8 +459,10 @@ class WeightManager:
         self.shared = True
         return self
 
-    def unregister_model_group(self, prefill, decode):
-        keys = (self._model_key(prefill), self._model_key(decode))
+    def unregister_model_group(self, prefill, decode, draft=None):
+        keys = [self._model_key(prefill), self._model_key(decode)]
+        if draft is not None:
+            keys.append(self._model_key(draft))
         group = self._groups.get(keys[0])
         for key in keys:
             if self._groups.get(key) is group:
@@ -479,8 +503,12 @@ class WeightManager:
         if group is None:
             return None
 
-        _, config_type, inference_type = _get_shared_hmonnx_types()
-        if key == group.paths["decode"] and group.layer_infos is None:
+        _, _, config_type, inference_type = _get_shared_hmonnx_types()
+        if (
+            group.auto_offload
+            and key != group.primary
+            and group.layer_infos is None
+        ):
             raise RuntimeError("prefill session must be created before decode session")
         config = config_type()
         config.enable_auto_offload = group.auto_offload
@@ -489,14 +517,14 @@ class WeightManager:
         config.enable_golden = group.golden
         config.exec_devices = list(self.device_manager.device_ids)
         config.input_extra_memory_bytes = dict(group.input_extra_memory_bytes)
-        if key == group.paths["decode"]:
+        if group.auto_offload and key != group.primary:
             config.layers = group.layer_infos
         session = inference_type.from_onnx_graph(
             str(model_path),
             group.graphs[key],
             config,
         )
-        if key == group.paths["prefill"]:
+        if key == group.primary:
             get_layer_infos = getattr(session, "get_layer_infos", None)
             if callable(get_layer_infos):
                 group.layer_infos = get_layer_infos()
@@ -897,21 +925,28 @@ def load_model_group(
     decode,
     option=None,
     *,
+    draft=None,
     auto_offload=None,
     cuda_graph=False,
     fast=False,
     golden=False,
     golden_dir=None,
     decode_dummy_tensors=(),
+    draft_dummy_tensors=None,
 ):
-    """Load a prefill/decode pair with one shared HMONNX weight pool.
+    """Load a prefill/decode pair, optionally with a draft, on one weight pool.
 
     The caller must explicitly identify decode inputs whose buffers will be
     bound externally. An empty tuple allocates every decode input normally.
+    A draft uses the same rule when ``draft_dummy_tensors`` is set.
     """
 
     if decode_dummy_tensors is None:
         raise TypeError("decode_dummy_tensors must be explicit; use () for none")
+    if draft is None and draft_dummy_tensors is not None:
+        raise ValueError("draft_dummy_tensors requires a draft model")
+    if draft is not None and draft_dummy_tensors is None:
+        raise TypeError("draft_dummy_tensors must be explicit; use () for none")
     option = option if isinstance(option, Option) else Option(option or 0)
     manager = option.weight_manager
     if manager is None:
@@ -926,6 +961,7 @@ def load_model_group(
     manager.register_model_group(
         prefill=prefill,
         decode=decode,
+        draft=draft,
         auto_offload=auto_offload,
         cuda_graph=cuda_graph,
         fast=fast,
@@ -933,14 +969,24 @@ def load_model_group(
     )
     prefill_option = Option(manager)
     decode_option = Option(manager).set_dummy_tensors(decode_dummy_tensors)
+    draft_option = None
+    if draft is not None:
+        draft_option = Option(manager).set_dummy_tensors(draft_dummy_tensors)
     if golden_dir:
         golden_root = Path(golden_dir)
         prefill_option.set_golden(golden_root / "prefill")
         decode_option.set_golden(golden_root / "decode")
+        if draft_option is not None:
+            draft_option.set_golden(golden_root / "draft")
     try:
         prefill_module = Module.load(prefill, option=prefill_option)
         decode_module = Module.load(decode, option=decode_option)
+        draft_module = (
+            Module.load(draft, option=draft_option) if draft is not None else None
+        )
     except Exception:
-        manager.unregister_model_group(prefill, decode)
+        manager.unregister_model_group(prefill, decode, draft)
         raise
-    return prefill_module, decode_module
+    if draft_module is None:
+        return prefill_module, decode_module
+    return prefill_module, decode_module, draft_module
