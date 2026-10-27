@@ -19,7 +19,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 import os
-import shutil
 import json
 import numpy as np
 import time
@@ -374,12 +373,14 @@ def discover_model_dirs(
 
 
 def discover_lora_model_dirs(model_dir: str) -> ModelDirs:
-    """Resolve the single LoRA adapter currently activated for compilation."""
+    """Resolve one LoRA adapter for golden-data validation.
+
+    Compilation uses one adapter ONNX as the reference graph that carries the
+    LoRA sites. This function only resolves that adapter's prefill/decode
+    directories for golden checks. Runtime inputs are generated afterwards
+    from every adapter ONNX.
+    """
     lora_dirs = find_lora_dirs(model_dir)
-    if len(lora_dirs) > 1:
-        raise RuntimeError(
-            f"Expected one LoRA adapter directory under {os.path.join(model_dir, 'lora')}, found: {lora_dirs}"
-        )
     lora_dir = lora_dirs[0]
     visual_dirs = discover_visual_dirs(model_dir)
     return ModelDirs(
@@ -398,68 +399,60 @@ def discover_visual_dirs(model_dir: str) -> list[str]:
     )
 
 
-def prepare_lora_build_dirs(model_dir: str) -> tuple[list[str], list[tuple[str, str]]]:
-    """Temporarily isolate adapters so the compiler sees exactly one per round."""
-    lora_dirs = find_lora_dirs(model_dir)
-    if len(lora_dirs) <= 1:
-        return lora_dirs, []
-
-    lora_root = os.path.join(model_dir, "lora")
-    backup_dirs = []
-    for lora_dir in lora_dirs:
-        backup_dir = os.path.join(model_dir, os.path.basename(lora_dir))
-        if os.path.exists(backup_dir):
-            raise FileExistsError(f"LoRA backup directory already exists: {backup_dir}")
-        shutil.move(lora_dir, backup_dir)
-        backup_dirs.append((backup_dir, lora_dir))
-
-    os.makedirs(lora_root, exist_ok=True)
-    return [backup_dir for backup_dir, _ in backup_dirs], backup_dirs
+def lora_hmm_name(model_name: str, model_size: str, stage: str) -> str:
+    return f"{model_name}-{model_size}_{stage}"
 
 
-def restore_lora_build_dirs(backup_dirs: list[tuple[str, str]]) -> None:
-    """Restore all temporarily isolated adapters to the original LoRA tree."""
-    for backup_dir, lora_dir in backup_dirs:
-        if os.path.exists(lora_dir):
-            shutil.move(lora_dir, backup_dir)
-    for backup_dir, lora_dir in backup_dirs:
-        if os.path.exists(backup_dir):
-            os.makedirs(os.path.dirname(lora_dir), exist_ok=True)
-            shutil.move(backup_dir, lora_dir)
+def lora_manifest_path(output_dir: str, hmm_name: str) -> str:
+    """Return the ConstantTransform manifest written for one compiled graph."""
+    candidates = [
+        os.path.join(output_dir, f"{hmm_name}_lora_input", "constant_transform.json"),
+        os.path.join(
+            output_dir, "tcim", hmm_name, f"{hmm_name}_lora", "constant_transform.json"
+        ),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    raise FileNotFoundError(
+        "LoRA bundle manifest not found. Looked for: " + ", ".join(candidates)
+    )
 
 
-def rename_lora_input_dirs(
-    output_dir: str, model_name: str, model_size: str, adapter_name: str
+def build_lora_adapter_inputs(
+    lora_dirs: list[str],
+    output_dir: str,
+    model_name: str,
+    model_size: str,
 ) -> None:
-    """Preserve the generated LoRA inputs under adapter-specific names."""
-    adapter_suffix = sanitize_name(adapter_name)
+    """Materialize every adapter's runtime inputs from the compiled bundle manifest.
+
+    The prefill/decode compile uses one adapter ONNX so HMCC can see the LoRA
+    sites. ``tcim.build_lora_bundle_inputs`` then evaluates that manifest
+    against every adapter ONNX, including the one used for compilation.
+    """
+    import tcim
+
     for stage in ["prefill", "decode"]:
-        source_dir = os.path.join(
-            output_dir, f"{model_name}-{model_size}_{stage}_lora_input"
-        )
-        if not os.path.exists(source_dir):
-            continue
-        target_dir = os.path.join(
-            output_dir, f"{model_name}-{model_size}_{adapter_suffix}_{stage}_lora_input"
-        )
-        if os.path.exists(target_dir):
-            shutil.rmtree(target_dir)
-        shutil.move(source_dir, target_dir)
-
-
-def remove_lora_compile_results(
-    output_dir: str, model_name: str, model_size: str
-) -> None:
-    """Remove same-name HMM results so a LoRA round cannot reuse another adapter."""
-    if not os.path.isdir(output_dir):
-        return
-    hmm_names = {
-        f"{model_name}-{model_size}_{stage}" for stage in ["prefill", "decode"]
-    }
-    for file_name in os.listdir(output_dir):
-        result_path = os.path.join(output_dir, file_name)
-        if os.path.isfile(result_path) and os.path.splitext(file_name)[0] in hmm_names:
-            os.remove(result_path)
+        hmm_name = lora_hmm_name(model_name, model_size, stage)
+        config_file = lora_manifest_path(output_dir, hmm_name)
+        with open(config_file, encoding="utf-8") as manifest_file:
+            model_inputs = json.load(manifest_file).get("model_inputs") or []
+        if not model_inputs:
+            raise RuntimeError(
+                f"{config_file} has no LoRA model_inputs. "
+                "The compiled ONNX has no LoRA sites; compile an adapter ONNX "
+                "with --lora, and do not reuse a base-graph HMM."
+            )
+        for lora_dir in lora_dirs:
+            adapter_name = os.path.basename(lora_dir)
+            adapter_onnx = find_hmonnx_file(os.path.join(lora_dir, stage))
+            adapter_output = os.path.join(
+                output_dir,
+                f"{model_name}-{model_size}_{sanitize_name(adapter_name)}_{stage}_lora_input",
+            )
+            print(f"\n===> LoRA inputs: {adapter_name} {stage}")
+            tcim.build_lora_bundle_inputs(config_file, adapter_onnx, adapter_output)
 
 
 def enable_lora_build_params(build_tasks: list[dict]) -> None:
@@ -601,52 +594,32 @@ def execute_build_tasks(
         )
 
 
+def lora_compile_dirs(model_dir: str, lora_dirs: list[str]) -> ModelDirs:
+    """Use one adapter ONNX as the compile graph; it carries the LoRA sites.
+
+    The base prefill/decode ONNX has no LoRA initializers, so compiling it with
+    ``enable_bundle_lora_param`` emits an empty ``model_inputs`` manifest.
+    """
+    reference_dir = lora_dirs[0]
+    print(f"\n===> LoRA compile reference: {reference_dir}")
+    base_dirs = discover_model_dirs(model_dir)
+    return ModelDirs(
+        prefill=os.path.abspath(os.path.join(reference_dir, "prefill")),
+        decode=discover_decode_dir(reference_dir),
+        visual=base_dirs.visual,
+    )
+
+
 def build_lora_adapters(
-    lora_build_dirs: list[str],
-    lora_backup_dirs: list[tuple[str, str]],
-    model_dir: str,
+    lora_dirs: list[str],
     output_dir: str,
     model_name: str,
     model_size: str,
     run_build,
 ) -> ModelDirs:
-    """Compile every LoRA adapter while retaining only the final main HMM files."""
-    if not lora_backup_dirs:
-        remove_lora_compile_results(output_dir, model_name, model_size)
-        model_dirs = run_build()
-        adapter_name = os.path.basename(lora_build_dirs[0])
-        rename_lora_input_dirs(output_dir, model_name, model_size, adapter_name)
-        return model_dirs
-
-    try:
-        return build_backed_up_lora_adapters(
-            lora_build_dirs, model_dir, output_dir, model_name, model_size, run_build
-        )
-    finally:
-        restore_lora_build_dirs(lora_backup_dirs)
-
-
-def build_backed_up_lora_adapters(
-    lora_build_dirs: list[str],
-    model_dir: str,
-    output_dir: str,
-    model_name: str,
-    model_size: str,
-    run_build,
-) -> ModelDirs:
-    """Activate, compile, and deactivate each isolated adapter in turn."""
-    model_dirs = None
-    for lora_build_dir in lora_build_dirs:
-        adapter_name = os.path.basename(lora_build_dir)
-        active_lora_dir = os.path.join(model_dir, "lora", adapter_name)
-        print(f"\n===> LoRA adapter build start: {lora_build_dir}")
-        shutil.move(lora_build_dir, active_lora_dir)
-        try:
-            remove_lora_compile_results(output_dir, model_name, model_size)
-            model_dirs = run_build()
-        finally:
-            rename_lora_input_dirs(output_dir, model_name, model_size, adapter_name)
-            shutil.move(active_lora_dir, lora_build_dir)
+    """Compile one adapter graph, then emit inputs for every LoRA adapter."""
+    model_dirs = run_build()
+    build_lora_adapter_inputs(lora_dirs, output_dir, model_name, model_size)
     return model_dirs
 
 
@@ -803,17 +776,17 @@ def run_build_stage(args: argparse.Namespace) -> ModelDirs | None:
     j = args.j
     llm_flash_attention, vit_flash_attention = args.flash_attention
     model_dirs = None
+    lora_dirs = find_lora_dirs(model_dir) if args.lora else []
     assert (
         get_platform() == "x86_64"
     ), "Only supported for compilation on the x86_64 platform."
 
     def run_build() -> ModelDirs:
-        # LoRA calls this function once per activated adapter. Standard builds
-        # call it once with the model-level prefill and decode directories.
+        # LoRA sites live in the adapter ONNX. Compile that graph once; the
+        # other adapters only need runtime inputs. MTP drafts stay on the base graph.
         current_model_dirs = (
-            discover_lora_model_dirs(model_dir)
+            lora_compile_dirs(model_dir, lora_dirs)
             if args.lora
-            # MTP drafts are compiled once after the main/LoRA graphs.
             else discover_model_dirs(
                 model_dir, include_mtp=False, include_dflash=args.dflash
             )
@@ -849,13 +822,10 @@ def run_build_stage(args: argparse.Namespace) -> ModelDirs | None:
         execute_build_tasks(visual_tasks, output_dir, ncore, j)
 
         if args.lora:
-            # The LoRA helper owns adapter isolation, per-adapter compilation,
-            # input archival, and restoration of the original directory tree.
-            lora_build_dirs, lora_backup_dirs = prepare_lora_build_dirs(model_dir)
+            # Nothing under lora/ is moved. One adapter ONNX is the compile
+            # reference; every adapter ONNX is then turned into bundle inputs.
             model_dirs = build_lora_adapters(
-                lora_build_dirs,
-                lora_backup_dirs,
-                model_dir,
+                lora_dirs,
                 output_dir,
                 model_name,
                 model_size,

@@ -126,7 +126,7 @@ python3 demo.py --it true
 python3 demo.py --it true --history true
 ```
 
-交互模式下，每轮可重新输入问题和图片路径。输入 `stop`、`exit` 或 `quit` 结束运行。
+交互模式下，每轮可重新输入问题和图片路径。图片路径直接回车时忽略 `--image_path` 和默认图片，按无图的纯文本请求处理；只有输入图片路径并回车才进入 VLM。输入 `stop`、`exit` 或 `quit` 结束运行。
 
 ### 3.3 常用参数
 

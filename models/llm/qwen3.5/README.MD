@@ -73,7 +73,7 @@ MTP 流程额外产物命名为：
 - `${model_name}-${model_size}_prefill_mtp.hmm`
 - `${model_name}-${model_size}_decode_mtp.hmm`
 
-LoRA 流程当前仅在 `qwen3.6-35b-a3b` 示例中提供，使用 `--lora` 作为能力开关，不在 `config.yaml` 中新增独立模型名。LoRA 编译会复用标准 prefill/decode 输出名称，并额外导出带 adapter 名的 LoRA input 目录：
+LoRA 流程当前仅在 `qwen3.6-35b-a3b` 示例中提供，使用 `--lora` 作为能力开关，不在 `config.yaml` 中新增独立模型名。LoRA 只编译一份 prefill/decode HMM，并额外导出带 adapter 名的 LoRA input 目录：
 
 - `${model_name}-${model_size}_prefill.hmm`
 - `${model_name}-${model_size}_decode.hmm`
@@ -258,7 +258,25 @@ LoRA 编译：
 python3 build.py --model_name qwen3.6 --model_size 35b-a3b --lora
 ```
 
-LoRA 编译会在 `output/${HOUMO_TARGET}/hmquant/lora/` 下查找 adapter。若存在多个 adapter，脚本会逐个编译并为每个 adapter 保存独立的 LoRA input 目录，避免互相覆盖。其中编译出的对应的hmm模型仅保留一个，因为不同的lora对应的模型结构是一致的。
+LoRA 编译会在 `output/${HOUMO_TARGET}/hmquant/lora/` 下查找全部 adapter，但只编译排序后的第一个 adapter ONNX。不同 adapter 的图结构一致，因此 prefill/decode 各只保留一份 `.hmm`。编译结束后，`build.py` 对每个 adapter ONNX 调用 `tcim.build_lora_bundle_inputs`，生成互不覆盖的 LoRA input 目录。
+
+新增 adapter 时不需要重新编译。保留编译产物里的 `constant_transform.json`，只对新的 hmonnx 重新生成 LoRA input。下面以 `qwen3.6-35b-a3b` 为例，`<adapter_name>` 和 `hmquant_***.onnx` 需换成实际 adapter 目录名和量化 ONNX 文件名：
+
+```bash
+python3 -m tcim.lora_bundle_input_builder \
+  --config output/${HOUMO_TARGET}/tcim/qwen3.6-35b-a3b_prefill/qwen3.6-35b-a3b_prefill_lora/constant_transform.json \
+  --onnx output/${HOUMO_TARGET}/hmquant/lora/<adapter_name>/prefill/hmquant_***.onnx \
+  --output-dir output/${HOUMO_TARGET}/qwen3.6-35b-a3b_<adapter_name>_prefill_lora_input
+
+python3 -m tcim.lora_bundle_input_builder \
+  --config output/${HOUMO_TARGET}/tcim/qwen3.6-35b-a3b_decode/qwen3.6-35b-a3b_decode_lora/constant_transform.json \
+  --onnx output/${HOUMO_TARGET}/hmquant/lora/<adapter_name>/decode/hmquant_***.onnx \
+  --output-dir output/${HOUMO_TARGET}/qwen3.6-35b-a3b_<adapter_name>_decode_lora_input
+```
+
+`constant_transform.json` 由 `tcim.builder.api.build_from_hmonnx` 在 `--lora` 编译时写入 `output/${HOUMO_TARGET}/tcim/<hmm_name>/<hmm_name>_lora/`。prefill 和 decode 各有一份，记录 LoRA site 与 ConstantTransform 程序。如果后续还要接入新的 LoRA adapter，请保留该文件以及同目录下它引用的 `constant_transform.<sha256>.mlir`，这样只需重新生成 LoRA input，不必重新编译。没有新增 adapter 的需求时，可以不保留这两份编译中间文件。
+
+编译器还会在 `output/${HOUMO_TARGET}/` 下写出不带 adapter 名的 `${model_name}-${model_size}_{prefill,decode}_lora_input/`。这是编译参考输入，不是某个 adapter 的最终输入，运行时使用带 adapter 名的目录。
 
 标准输出名称为：
 
@@ -343,6 +361,8 @@ python3 python/demo.py --model_name qwen3.6 --model_size 35b-a3b --lora --it
 - 输入有效 LoRA input 目录：切换到该 LoRA adapter。
 - 输入 `base`：切换到 base 模式，LoRA input 使用 zero 填充。
 - 输入不存在的目录：提示重新输入。
+
+交互模式每轮还会询问图片路径。只有输入图片路径并回车才进入 VLM；直接回车会忽略 `--image_path` 和默认图片，按无图的纯文本请求处理。非交互模式在未传 `--image_path` 时仍使用默认图片，供 CI 直接测试 VLM。
 
 多设备场景下，demo 脚本会自动把 `prefill` / `decode` 默认模型后缀从 `.hmm` 切换为 `.hmms`，`visual` 仍保持 `.hmm`。
 
@@ -432,7 +452,7 @@ bash test.sh -s demo --skip_download --lora --model_name qwen3.6 --model_size 35
 
 - 当前 MTP 支持范围：Qwen3.6 MTP 使用 `128k` context；Qwen3.8 MTP 使用 `128k` context、单芯片。未指定 `--context_length` 时，MTP 默认 `128k`，非 MTP 使用 `config.yaml` 中该模型的 `context_length`（例如 Qwen3.8-27B 为 `128k`，Qwen3.6-35B-A3B 为 `256k`）。显式传入时会以 `128k`/`256k` 形式传给模型下载，并在编译阶段转换为对应的 `131072`/`262144` token 数。
 - `quant`：下载原始模型并调用 `ptq.py` 执行量化导出；启用 `--mtp` 时会把 `--mtp` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_mtp.yaml` workflow；启用 `--lora` 时会把 `--lora` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_lora.yaml` workflow；启用 `--dflash` 时会把 `--dflash` 同步传给 `ptq.py`。
-- `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora` 并逐个编译 LoRA adapter；当 `--dflash` 启用时调用 `build.py --dflash`。
+- `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora`，只编译排序后的第一个 LoRA adapter，其余 adapter 只生成 LoRA input；当 `--dflash` 启用时调用 `build.py --dflash`。
 - `demo`：下载预编译模型后执行 `python/demo.py`；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`；当 `--dflash` 启用时执行 `python/demo_dflash.py`。
 - 非 MTP `demo`：先执行 Python demo，再生成 C++ demo 使用的 embedding 文件并编译 C++ demo；单设备时执行 C++ demo，环境中存在 `postmo_perf` 时继续执行性能测试。
 - LoRA `demo`：跳过 prefix caching、C++ demo 和 `postmo_perf llm`。

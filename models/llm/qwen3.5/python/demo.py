@@ -157,14 +157,30 @@ def _resolve_vision_paths(path_args, model_prefix: str, backend: str) -> dict[in
     return dict(sorted(result.items()))
 
 
-def _discover_lora_path(model_name: str | None, model_size: str | None) -> Path | None:
+def _discover_lora_path(
+    model_name: str | None, model_size: str | None, prefill_path: str | Path
+) -> Path | None:
+    """Select one adapter LoRA input directory beside the compiled prefill HMM.
+
+    The compiler also writes ``<prefix>_prefill_lora_input`` as a reference.
+    Runtime inputs are the adapter-named directories, so the unnamed directory
+    is not a fallback.
+    """
     if model_name is None or model_size is None:
         return None
-    prefix = f"{model_name}-{model_size}"
-    candidates = sorted(DEFAULT_OUTPUT_DIR.glob(f"**/{prefix}_*_prefill_lora_input"))
+    model_prefix = f"{model_name}-{model_size}"
+    model_dir = Path(prefill_path).expanduser().resolve().parent
+    candidates = sorted(
+        path for path in model_dir.glob(f"{model_prefix}_*_prefill_lora_input") if path.is_dir()
+    )
+    logger.info(
+        "Found %d LoRA input directories for %s under %s", len(candidates), model_prefix, model_dir
+    )
     if not candidates:
-        candidates = sorted(DEFAULT_OUTPUT_DIR.glob(f"**/{prefix}_prefill_lora_input"))
-    return candidates[0].resolve() if candidates else None
+        return None
+    lora_path = candidates[0].resolve()
+    logger.info("Selected LoRA input directory: %s", lora_path)
+    return lora_path
 
 
 class HmQwen35:
@@ -402,7 +418,13 @@ def _resolve_args(args: argparse.Namespace) -> argparse.Namespace:
     args.vision_paths = _resolve_vision_paths(args.vision_path, prefix, args.backend)
     if args.lora and not (args.model_name == "qwen3.6" and args.model_size == "35b-a3b"):
         raise ValueError("LoRA mode is only provided for qwen3.6-35b-a3b")
-    args.lora_path = _discover_lora_path(args.model_name, args.model_size) if args.lora else None
+    args.lora_path = None
+    if args.lora:
+        args.lora_path = _discover_lora_path(args.model_name, args.model_size, args.prefill_path)
+        if args.lora_path is None:
+            raise FileNotFoundError(
+                f"LoRA mode requested, but no LoRA input directory was found beside {args.prefill_path}"
+            )
     return args
 
 
@@ -414,13 +436,16 @@ def _read_question():
         return None
 
 
-def _read_images(default_images=None):
+def _read_images():
+    """Read optional image paths. Enter keeps the request text-only."""
     try:
-        value = input("Image paths (comma-separated, Enter to use command-line images): ").strip()
+        value = input("Image paths (comma-separated, Enter for text only): ").strip()
     except (EOFError, KeyboardInterrupt):
         print()
         return None
-    return default_images if not value else [path.strip() for path in value.split(",") if path.strip()]
+    if not value:
+        return None
+    return [path.strip() for path in value.split(",") if path.strip()]
 
 
 def _switch_lora(model: HmQwen35) -> None:
@@ -485,11 +510,7 @@ def main() -> None:
         if question.lower() == "switch lora":
             _switch_lora(model)
             continue
-        images = (
-            _read_images(args.image_path or (DEFAULT_IMAGE_PATHS if supports_vision else None))
-            if supports_vision
-            else None
-        )
+        images = _read_images() if supports_vision else None
         _run_once(model, args, question, images=images, keep_history=keep_history)
         keep_history = bool(args.history)
 
