@@ -481,6 +481,18 @@ reranker_qwen3-reranker:
 #####################################################
 # ====================== llm ====================== #
 #####################################################
+llm_ling-3.0-flash:
+  include:
+    - models/llm/ling-3.0-flash
+  exclude:
+    - models/llm/ling-3.0-flash/README.MD
+  example_case:
+    - llm_ling-3.0-flash_test:
+        test_type: models_tests
+        script: ling_3dot0_flash
+        args: all
+  test:
+    - llm_ling-3.0-flash_test
 llm_qwen3.5:
   include:
     - models/llm/qwen3.5

@@ -1,0 +1,22 @@
+# 未指定config_path时使用的发版模型名。
+default_model_name: ling-3.0-flash
+# 未指定config_path时使用的发版规格。
+default_model_size: 124b-a5.1b
+
+# 下载和发版身份；HMATC及demo不读取本文件。
+model_configs:
+  ling-3.0-flash:
+    124b-a5.1b:
+      model_name: ling-3.0-flash  # 人工维护的发版模型名。
+      model_size: 124b-a5.1b  # 124B总参数、5.1B激活参数的发版规格名。
+      config_path: ./configs/ling-3.0-flash.yml  # 唯一绑定的HMATC配置。
+      modelscope_repo:
+        - repo_id: inclusionAI/Ling-3.0-flash  # 原始模型及其自定义Transformers源码。
+          local_dir: ./models/Ling-3.0-flash  # 与HMATC的model.model_dir一致。
+      # LLM主体发布精度标签；注册方案为W8A8 attention/dense/shared与W4A8 routed experts。
+      quant_type: w4a8
+      context_length: 256k  # 发版上下文长度，与HMATC的262144 token一致。
+      prefill_length: 256  # 发版prefill长度，单位token。
+      ncore: 2  # 每个设备的计算核数。
+      ndevice: 4  # 正式发版使用4芯HMMS。
+      batch: 1  # 正式发版batch。

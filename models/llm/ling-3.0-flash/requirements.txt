@@ -1,0 +1,7 @@
+--extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+modelscope
+PyYAML
+flash-linear-attention
+transformers==5.16.1
+torchao==0.17.0
+py-cpuinfo

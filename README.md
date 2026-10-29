@@ -176,6 +176,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | qwen3-30b-a3b           | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.3.0  |
 | qwen3-next              | llm          | xh2    | ❌️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
 | laguna-s-2.1            | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| ling-3.0-flash          | llm          | xh2    | ✅️   | ✅️    | ❌️  | ✅️   | ❌️  | ✅️      |
 | qwen3.5                 | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen_multibatch         | llm          | xh2    | ❌️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen_pipeline           | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |

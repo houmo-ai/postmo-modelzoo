@@ -205,6 +205,15 @@ def test_llm_laguna_s_2dot1_get_model(setup_logging) -> None:
     _get_model_func("laguna-s-2.1", setup_logging)
 
 
+@pytest.mark.ling_3dot0_flash
+@pytest.mark.ndevice_4
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_llm_ling_3dot0_flash_get_model")
+def test_llm_ling_3dot0_flash_get_model(setup_logging) -> None:
+    """test_llm_ling_3dot0_flash_get_model"""
+    _get_model_func("ling-3.0-flash", setup_logging)
+
+
 @pytest.mark.lprnet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

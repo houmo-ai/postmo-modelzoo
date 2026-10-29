@@ -188,6 +188,14 @@ def test_llm_laguna_s_2dot1_demo(setup_logging) -> None:
     _demo_func("laguna-s-2.1", setup_logging)
 
 
+@pytest.mark.ling_3dot0_flash
+@pytest.mark.ndevice_4
+@pytest.mark.demo
+def test_llm_ling_3dot0_flash_demo(setup_logging) -> None:
+    """test_llm_ling_3dot0_flash_demo"""
+    _demo_func("ling-3.0-flash", setup_logging)
+
+
 @pytest.mark.lprnet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

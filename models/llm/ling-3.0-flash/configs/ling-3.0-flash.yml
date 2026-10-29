@@ -1,0 +1,46 @@
+# HMATC配置协议版本。
+version: 2
+# 目标芯片平台。
+target: xh2
+# 量化、导出和编译产物根目录，相对本配置的调用工作目录解析。
+save_dir: output
+
+model:
+  # xh2modelzoo注册ID；与发版名称相互独立。
+  model_id: ling-3.0-flash
+  # 原始ModelScope模型目录，相对调用HMATC时的当前工作目录解析。
+  model_dir: ./models/Ling-3.0-flash
+
+quant:
+  # 自动采用注册的AutoRound workflow及固定混合精度方案。
+  method: auto
+  # 使用注册workflow的低内存默认值，降低量化峰值资源需求。
+  low_memory: auto
+  # xh2modelzoo注册的固定混合精度：attention/dense/shared为W8A8，routed experts为W4A8。
+  precision:
+    # 权重使用W8/W4混合精度；与注册的default_precision.weight一致。
+    weight: wmix
+    # 激活采用注册的混合精度标识，当前各组件均为A8。
+    activation: amix
+  # HMONNX prefill分块长度，单位token；与编译发布规格一致。
+  prefill_chunk_length: 256
+  # HMONNX最大上下文长度，单位token；256K等于262144。
+  context_length: 262144
+
+build:
+  # 使用第二代Flash Attention编译策略。
+  flash_attention: 2
+  # 每个设备使用2个计算核。
+  ncore: 2
+  # 按正式发布规格编译4芯HMMS。
+  ndevice: 4
+  # LLM decode仅支持batch 1。
+  batch: 1
+  # 与量化导出的prefill长度一致；滑窗图由HMATC自动保留原图长度。
+  prefill_chunk_length: 256
+  # 与量化导出的上下文长度一致。
+  context_length: 262144
+  # 关闭跨组件公共子图提取，保持当前发布编译策略。
+  enable_common_subgraph: false
+  # 每个组件交给编译器的并行任务数；组件之间仍顺序编译。
+  parallel_jobs: 4

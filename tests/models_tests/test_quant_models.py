@@ -230,6 +230,18 @@ def test_llm_laguna_s_2dot1_quant(setup_logging) -> None:
     _quant_func("laguna-s-2.1", setup_logging)
 
 
+@pytest.mark.ling_3dot0_flash
+@pytest.mark.ndevice_4
+@pytest.mark.quant
+@pytest.mark.dependency(
+    name="test_quant_models.py::test_llm_ling_3dot0_flash_quant",
+    depends_on=["test_get_models.py::test_llm_ling_3dot0_flash_get_model"],
+)
+def test_llm_ling_3dot0_flash_quant(setup_logging) -> None:
+    """test_llm_ling_3dot0_flash_quant"""
+    _quant_func("ling-3.0-flash", setup_logging)
+
+
 @pytest.mark.lprnet
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
