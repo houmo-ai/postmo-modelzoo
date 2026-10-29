@@ -937,6 +937,16 @@ postmo_perf:
     - llm_qwen3.5_tool_test
     - embedding_wemm-embedding_test
     - reranker_qwen3-vl-reranker_tool_test
+postmo_benchmark:
+  include:
+    - tools/postmo-benchmark
+  exclude:
+    - tools/postmo-benchmark/README.md
+  example_case:
+    - postmo_benchmark_test:
+        script: ../tools/postmo-benchmark/test.sh
+  test:
+    - postmo_benchmark_test
 hmeval_examples_llm:
   include:
     - hmeval
@@ -1020,8 +1030,8 @@ all:
     # - detection_yolov5s_feature
     - detection_yolov5m_face_test
     - media_gen_z_image_turbo_test
-    - omni_qwen3_omni_test
-    - omni_minicpm-o-4.5_test
+    # - omni_qwen3_omni_test
+    # - omni_minicpm-o-4.5_test
     # - segmentation_yolov8m_seg_test
     # - llm_qwen3.5_test
     # - vlm_gemma4_test

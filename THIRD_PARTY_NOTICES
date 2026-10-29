@@ -1133,6 +1133,135 @@ Users are responsible for complying with the Apache License 2.0 when using,
 redistributing, or modifying this module.
 
 ----------------------------------------------------------------------
+vLLM benchmark suite (vllm bench serve request drivers, dataset samplers,
+and eval scorers)
+----------------------------------------------------------------------
+
+Component Name: vLLM benchmark suite
+Version / Revision: fetched from vllm-project/vllm on 2026-10-23
+Usage Location:
+    tools/postmo-benchmark/postmo_bench/vendor/vllm/
+Usage Type: vendored source
+Distribution: source package
+
+Source:
+https://github.com/vllm-project/vllm
+
+Copyright Statement:
+Copyright contributors to the vLLM project
+
+License:
+Apache-2.0 (Apache License, Version 2.0)
+
+License Text:
+https://github.com/vllm-project/vllm/blob/main/LICENSE
+
+Modifications:
+Each vendored file retains its original SPDX license/copyright header.
+Changes are limited to import redirection into this repository and minimal
+fixes marked `# POSTMO-BENCH:` in-file. Vendored files and their upstream
+paths:
+
+    serve.py                  <- vllm/benchmarks/serve.py
+    endpoint_request_func.py  <- vllm/benchmarks/lib/endpoint_request_func.py
+    ready_checker.py          <- vllm/benchmarks/lib/ready_checker.py
+    utils.py                  <- vllm/benchmarks/lib/utils.py
+    datasets.py               <- vllm/benchmarks/datasets/datasets.py
+    datasets_utils.py         <- vllm/benchmarks/datasets/utils.py
+    evals/gsm8k_eval.py       <- tests/evals/gsm8k/gsm8k_eval.py
+    evals/mrcr_eval.py        <- tests/evals/mrcr/mrcr_eval.py
+
+Compliance Notes:
+Used by the postmo-benchmark tool to drive PostMo engine benchmarking with
+vllm bench serve-compatible metrics and dataset scoring. Upstream ships no
+NOTICE file; Apache-2.0 copyright and license notices must be retained on
+any redistribution.
+
+----------------------------------------------------------------------
+TIGER-AI-Lab MMLU-Pro evaluation prompts and answer extraction
+----------------------------------------------------------------------
+
+Component Name: TIGER-AI-Lab MMLU-Pro evaluation prompt format
+Version / Revision: fetched 2026-10-29
+Usage Location:
+    tools/postmo-benchmark/postmo_bench/mmlu_pro_eval.py
+Usage Type: adapted source portion
+Distribution: source package
+
+Source:
+https://github.com/TIGER-AI-Lab/MMLU-Pro
+
+Copyright Statement:
+Copyright TIGER-AI-Lab
+
+License:
+Apache-2.0 (Apache License, Version 2.0)
+
+License Text:
+https://github.com/TIGER-AI-Lab/MMLU-Pro/blob/main/LICENSE
+
+Modifications:
+Project-owned re-implementation for scorer parity. The file embeds the
+upstream cot_prompt_lib/initial_prompt.txt text verbatim and mirrors the
+prompt construction and answer extraction of evaluate_from_local.py;
+unlike upstream, answers that cannot be extracted count as wrong instead
+of a random guess. Referenced upstream paths:
+    evaluate_from_local.py
+    cot_prompt_lib/initial_prompt.txt
+
+Compliance Notes:
+Apache-2.0; the file carries an SPDX header and a docstring noting the
+mirrored upstream implementation. Upstream ships no NOTICE file.
+
+----------------------------------------------------------------------
+PostMo Engine and Qwen3.5 model implementations (first-party copies)
+----------------------------------------------------------------------
+
+Component Name: PostMo Engine / Qwen3.5 model implementations
+Version / Revision: fetched from HOUMO iModelzoo sources on 2026-10-23
+Usage Location:
+    tools/postmo-benchmark/postmo_bench/vendor/imodelzoo/
+Usage Type: vendored source (first-party code, duplicated so
+            tools/postmo-benchmark runs standalone)
+Distribution: source package
+
+Source:
+HOUMO iModelzoo project sources; the same code also lives in this
+repository under utils/python/postmo_engine, models/llm/qwen3.5, and
+hmatc/hmatc/python/get_hm_devices.py
+
+Copyright Statement:
+Copyright (c) 2026 HOUMO AI
+
+License:
+Apache-2.0 (Apache License, Version 2.0)
+
+License Text:
+https://www.apache.org/licenses/LICENSE-2.0
+
+Modifications:
+Each vendored file retains its original HOUMO AI copyright header. Changes
+are limited to import redirection and minimal fixes marked
+`# POSTMO-BENCH:` in-file. Vendored files and their upstream paths:
+
+    postmo_engine/ (whole package)     <- utils/python/postmo_engine
+    qwen35/qwen.py                     <- models/llm/qwen3.5/qwen.py
+    qwen35/qwen_mtp.py                 <- models/llm/qwen3.5/qwen_mtp.py
+    qwen35/qwen_dflash.py              <- models/llm/qwen3.5/qwen_dflash.py
+    qwen35/qwen_shared.py              <- models/llm/qwen3.5/qwen_shared.py
+    qwen35/qwen35_vision.py            <- models/llm/qwen3.5/qwen35_vision.py
+    qwen35/image_processing_qwen3_5.py <- models/llm/qwen3.5/image_processing_qwen3_5.py
+    qwen35/processing_qwen3_5.py       <- models/llm/qwen3.5/processing_qwen3_5.py
+    qwen35/vision_process_qwen3_5.py   <- models/llm/qwen3.5/vision_process_qwen3_5.py
+    qwen35/config.yaml                 <- models/llm/qwen3.5/config.yaml
+    hmatc/python/get_hm_devices.py     <- hmatc/hmatc/python/get_hm_devices.py
+
+Compliance Notes:
+First-party code under the same copyright holder and license as this
+project; recorded here for provenance tracking, not as a third-party
+obligation.
+
+----------------------------------------------------------------------
 
 2. Datasets
 ----------------------------------------------------------------------
@@ -1373,6 +1502,87 @@ Roboflow page linked above and provide appropriate credit, in
 accordance with the CC BY 4.0 license requirements.
 
 VOC is a trademark or registered trademark of its respective owners.
+
+----------------------------------------------------------------------
+GSM8K (Grade School Math 8K)
+----------------------------------------------------------------------
+
+Copyright Statement:
+Copyright (c) 2021 OpenAI
+
+License:
+MIT License
+
+License Text:
+https://github.com/openai/grade-school-math/blob/master/LICENSE
+Dataset Link:
+https://huggingface.co/datasets/openai/gsm8k
+
+GSM8K is a dataset of grade-school math word problems used by the
+postmo-benchmark tool (tools/postmo-benchmark) for scorer-parity
+accuracy evaluation of PostMo engine outputs.
+
+This project does NOT redistribute the GSM8K dataset or any portion
+thereof. References are limited to benchmark loader/scorer code and
+documentation.
+
+Users must obtain the dataset from its official source (Hugging Face
+openai/gsm8k or the OpenAI grade-school-math repository) and supply it
+to the benchmark via --dataset-path.
+
+----------------------------------------------------------------------
+MMLU-Pro (Massive Multitask Language Understanding - Professional)
+----------------------------------------------------------------------
+
+Copyright Statement:
+Copyright TIGER-AI-Lab
+
+License:
+Apache License, Version 2.0
+
+License Text:
+https://github.com/TIGER-AI-Lab/MMLU-Pro/blob/main/LICENSE
+Dataset Link:
+https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro
+
+MMLU-Pro is a multi-task multiple-choice understanding benchmark
+(12K questions, 10 options) used by the postmo-benchmark tool for
+scorer-parity accuracy evaluation.
+
+This project does NOT redistribute the MMLU-Pro dataset or any portion
+thereof. References are limited to benchmark loader/scorer code and
+documentation.
+
+Users must obtain the dataset from its official Hugging Face source
+(TIGER-Lab/MMLU-Pro, test and validation splits) and supply it to the
+benchmark via --dataset-path.
+
+----------------------------------------------------------------------
+MRCR (Multi-Round Coreference Resolution)
+----------------------------------------------------------------------
+
+Copyright Statement:
+Copyright OpenAI
+
+License:
+MIT License
+
+License Text:
+https://opensource.org/licenses/MIT
+Dataset Link:
+https://huggingface.co/datasets/openai/mrcr
+
+MRCR is a long-context multi-round coreference benchmark ("needle"
+retrieval over long multi-turn conversations) used by the
+postmo-benchmark tool for scorer-parity accuracy evaluation.
+
+This project does NOT redistribute the MRCR dataset or any portion
+thereof. References are limited to benchmark loader/scorer code and
+documentation.
+
+Users must obtain the dataset from its official Hugging Face source
+(openai/mrcr, 2needle/4needle/8needle parquet shards) and supply it to
+the benchmark via --dataset-path.
 
 3. Algorithm (Not including only using pretrained models)
 ----------------------------------------------------------------------

@@ -118,6 +118,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | hm_check       | tools | 硬件环境检测工具       | c++      | xh2    | x64/aarch64 | linux/android       |
 | hmeval         | tools | 大模型精度测试工具     | python   | xh2    | x64/aarch64 | linux               |
 | postmo_perf    | tools | 大语言模型性能测试工具 | c++      | xh2    | x64/aarch64 | linux/android/win11 |
+| postmo-benchmark | tools | PostMo 引擎性能与精度基准工具 | python | xh2 | x64/aarch64 | linux               |
 | tcim_perf      | tools | 模型测试工具           | c++      | xh2    | x64/aarch64 | linux/android       |
 | win_envs       | tools | win 环境设置工具       | python   | xh2    | x64         | win11               |
 

@@ -38,6 +38,9 @@ export HOUMO_DATASETS_PATH=/path/to/datasets
 | COCO 2017 | CC BY 4.0 | https://cocodataset.org/#termsofuse | 内置少量采样，见 3.5 |
 | VOC 2012 | CC BY 4.0 | https://public.roboflow.com/object-detection/pascal-voc-2012 | 不随包，用户自行获取 |
 | CCPD | MIT | https://github.com/detectRecog/CCPD | 不随包，用户自行获取 |
+| GSM8K | MIT | https://github.com/openai/grade-school-math | 不随包，用户自行获取 |
+| MMLU-Pro | Apache 2.0 | https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro | 不随包，用户自行获取 |
+| MRCR | MIT | https://huggingface.co/datasets/openai/mrcr | 不随包，用户自行获取 |
 
 ### 3.2 学术非商用（CC BY-NC / CC BY-NC-SA / CC BY-NC-ND）
 

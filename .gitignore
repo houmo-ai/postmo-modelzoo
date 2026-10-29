@@ -131,3 +131,7 @@ sea-raft
 android
 docs
 .memsearch*
+
+# tools/postmo-benchmark ships sources whose names collide with the
+# temp-file patterns above (e.g. vision.py hits vis*); keep them trackable.
+!tools/postmo-benchmark/**/*.py

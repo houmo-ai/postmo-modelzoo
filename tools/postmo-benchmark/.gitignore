@@ -1,0 +1,7 @@
+# Generated artifacts — never committed
+artifacts/
+results/
+logs/
+.postmo-download/
+__pycache__/
+*.pyc

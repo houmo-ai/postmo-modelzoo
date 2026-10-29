@@ -31,9 +31,7 @@ def parseArgs():
     parser = argparse.ArgumentParser()
     parser.add_argument("--type", help="print type name")
     parser.add_argument("--diff_file", help="diff_file path")
-    parser.add_argument(
-        "--config", help="config path", default="./config/imodelExampleConfig.yaml"
-    )
+    parser.add_argument("--config", help="config path", default="./config/imodelExampleConfig.yaml")
     allArgs = parser.parse_args()
     return allArgs
 
@@ -156,10 +154,7 @@ def getUnitDict(testUnit, yamlData):
             if keyin != "example_case" or valuein == None:
                 continue
             unitDict = {
-                casekey: caseValue
-                for case in valuein
-                for casekey, caseValue in case.items()
-                if casekey == testUnit
+                casekey: caseValue for case in valuein for casekey, caseValue in case.items() if casekey == testUnit
             }
             if len(unitDict) == 0:
                 continue
@@ -212,9 +207,7 @@ def runCase(allUnitDict):
             ]
             logger.info(f"---> test {caseName} start, test cmd: {cmd_list}")
             # pytest --collect-only 返回码非零也继续执行
-            result = run_command(
-                cmd_list, timeout=3600, capture_output=True, check=False
-            )  # timeout: 1h
+            result = run_command(cmd_list, timeout=3600, capture_output=True, check=False)  # timeout: 1h
             addCiMarker(test_type, result.stdout)
             logger.info(f"<--- test {test_type}/{caseName} success")
 
@@ -262,9 +255,7 @@ def setup_environment():
     datasets_dir = os.path.join(HOUMO_EXAMPLES_PATH, "data", "datasets")
     postmo_perf_dir = os.path.join(HOUMO_EXAMPLES_PATH, "tools", "postmo_perf")
     postmo_perf_bin = os.path.join(HOUMO_EXAMPLES_PATH, "tools", "bin", "postmo_perf")
-    hmeval_install = os.path.join(
-        HOUMO_EXAMPLES_PATH, "tools", "hmeval", "scripts", "install.sh"
-    )
+    hmeval_install = os.path.join(HOUMO_EXAMPLES_PATH, "tools", "hmeval", "scripts", "install.sh")
 
     # install hmatc
     run_command(["chmod", "+x", "install.sh"], cwd=hmatc_dir)

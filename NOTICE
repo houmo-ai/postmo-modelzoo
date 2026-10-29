@@ -80,6 +80,8 @@ utf8proc (MIT) - https://github.com/JuliaStrings/utf8proc
 Tokenizer C++ (Apache-2.0) - C++ reimplementation of HuggingFace tokenizers (by Wang Zhaode) https://github.com/wangzhaode/tokenizer.cpp
 Wan2.2 A14B T2V/I2V source subset, adapted for PTQ and HMM inference (Apache-2.0) - https://github.com/Wan-Video/Wan2.2
 Hugging Face diffusers scheduler code (Apache-2.0) - https://github.com/huggingface/diffusers
+vLLM benchmark suite (Apache-2.0) - https://github.com/vllm-project/vllm
+TIGER-AI-Lab MMLU-Pro evaluation prompt format (Apache-2.0) - https://github.com/TIGER-AI-Lab/MMLU-Pro
 # Datasets
 # Except for a small COCO 2017 sample (see below), the following datasets are
 # NOT distributed with this project. They are listed for reference and
@@ -95,6 +97,9 @@ ImageNet 2012 Dataset - https://www.image-net.org/download?
 BDD100K Dataset (CC BY-NC-SA 4.0) - https://bair.berkeley.edu/blog/2018/05/30/bdd/
 nuScenes Dataset (CC BY-NC-SA 4.0) - https://www.nuscenes.org/
 WIDER FACE Dataset (CC BY-NC-ND 4.0) - https://shuoyang1213.me/WIDERFACE/
+GSM8K Dataset (MIT) - https://github.com/openai/grade-school-math
+MMLU-Pro Dataset (Apache-2.0) - https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro
+MRCR Dataset (MIT) - https://huggingface.co/datasets/openai/mrcr
 # Algorithm (Only some)
 Whisper - https://github.com/openai/whisper
 bge-m3&bge-reranker-m3-v2 - https://github.com/FlagOpen/FlagEmbedding
