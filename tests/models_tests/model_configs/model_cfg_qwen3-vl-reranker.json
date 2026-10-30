@@ -1,0 +1,173 @@
+{
+    "obsolete": false,
+    "model_dir": "models/reranker/qwen3-vl-reranker",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [
+            1
+        ],
+        "dev_mem": [
+            "24g"
+        ]
+    },
+    "support_platform": [
+        "x86_64"
+    ],
+    "support_backend": [
+        "xh2"
+    ],
+    "support_core_num": {
+        "xh2": [
+            2
+        ]
+    },
+    "support_flow": {
+        "xh2": [
+            "get_model",
+            "quant",
+            "compile",
+            "demo"
+        ]
+    },
+    "support_hmatc": null,
+    "get_model_params": {
+        "xh2": {
+            "type": [
+                "raw",
+                "hmm"
+            ],
+            "download_dir": [
+                "cached_models",
+                "cached_models"
+            ],
+            "extract_dir": [
+                null,
+                "cached_models/hmm_xh2_32k"
+            ],
+            "source_type": [
+                null,
+                null
+            ],
+            "model_name": [
+                "qwen3-vl-reranker",
+                "qwen3-vl-reranker"
+            ],
+            "model_size": [
+                "2b",
+                "2b"
+            ],
+            "context_length": [
+                null,
+                "32k"
+            ],
+            "batch": [
+                null,
+                null
+            ],
+            "ndevice": [
+                null,
+                null
+            ],
+            "ncore": [
+                null,
+                null
+            ],
+            "prefill_length": [
+                null,
+                null
+            ]
+        }
+    },
+    "quant_params": {
+        "xh2": {
+            "model_name": [
+                "qwen3-vl-reranker"
+            ],
+            "model_size": [
+                "2b"
+            ],
+            "model_dir": [
+                "cached_models/qwen3-vl-reranker-2b"
+            ],
+            "work_dir": [
+                "cached_results/quant_work_2b"
+            ],
+            "output_dir": [
+                "cached_results/hmquant_xh2_32k"
+            ]
+        }
+    },
+    "compile_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_results/hmquant_xh2_32k"
+            ],
+            "model_name": [
+                "qwen3-vl-reranker"
+            ],
+            "model_size": [
+                "2b"
+            ],
+            "batch": [
+                null
+            ],
+            "ncore": [
+                "2"
+            ],
+            "context_length": [
+                "32768"
+            ],
+            "ndevice": [
+                "1"
+            ],
+            "stage": [
+                "build"
+            ],
+            "output_dir": [
+                "cached_results/hmm_xh2_32k"
+            ],
+            "prefill_length": [
+                "256"
+            ],
+            "j": [
+                "24"
+            ]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model_name": [
+                "qwen3-vl-reranker",
+                "qwen3-vl-reranker"
+            ],
+            "model_size": [
+                "2b",
+                "2b"
+            ],
+            "output_dir": [
+                "cached_results/hmm_xh2_32k",
+                "cached_results/hmm_xh2_32k"
+            ],
+            "prefill_path": [
+                "cached_results/hmm_xh2_32k/qwen3-vl-reranker-2b_prefill.hmm",
+                "cached_results/hmm_xh2_32k/qwen3-vl-reranker-2b_prefill.hmm"
+            ],
+            "embedding_path": [
+                "cached_results/hmm_xh2_32k/hmquant/quant_embedding.pt",
+                "cached_results/hmm_xh2_32k/hmquant/quant_embedding.pt"
+            ],
+            "tokenizer_dir": [
+                "cached_results/hmm_xh2_32k/hmquant/hf_config",
+                "cached_results/hmm_xh2_32k/hmquant/hf_config"
+            ],
+            "ndevice": [
+                "1",
+                "1"
+            ],
+            "test-case": [
+                "text",
+                "multimodal"
+            ]
+        }
+    }
+}

@@ -632,6 +632,19 @@ def test_embedding_qwen3_vl_embedding_compile(setup_logging) -> None:
     _compile_func("qwen3-vl-embedding", setup_logging)
 
 
+@pytest.mark.qwen3_vl_reranker
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_reranker_qwen3_vl_reranker_compile",
+    depends_on=["test_quant_models.py::test_reranker_qwen3_vl_reranker_quant"],
+)
+def test_reranker_qwen3_vl_reranker_compile(setup_logging) -> None:
+    """test_reranker_qwen3_vl_reranker_compile"""
+    _compile_func("qwen3-vl-reranker", setup_logging)
+
+
 @pytest.mark.qwen3_vl
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

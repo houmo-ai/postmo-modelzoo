@@ -1,0 +1,16 @@
+default_model_name: "qwen3-vl-reranker"
+default_model_size: "2b"
+
+model_configs:
+  qwen3-vl-reranker:
+    "2b":
+      modelscope_repo: ["qwen/qwen3-vl-reranker-2b"]
+      model_name: "qwen3-vl-reranker"
+      model_size: "2b"
+      ncore: 2
+      quant_type: "w4a16"
+      context_length: "32k"
+      ndevice: 1
+      batch: 1
+      prefill_length: 256
+      workflow_config: "workflows/xh2a/llm_models/qwen3_vl_reranker/2b/qwen3_vl_reranker_2b_xh2a_w4a8_a16_nodes2.yaml"

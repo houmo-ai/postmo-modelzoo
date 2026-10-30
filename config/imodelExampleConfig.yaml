@@ -478,6 +478,19 @@ reranker_qwen3-reranker:
   test:
     - reranker_qwen3-reranker_test
 
+reranker_qwen3-vl-reranker:
+  include:
+    - models/reranker/qwen3-vl-reranker
+  exclude:
+    - models/reranker/qwen3-vl-reranker/README.MD
+  example_case:
+    - reranker_qwen3-vl-reranker_test:
+        test_type: models_tests
+        script: qwen3_vl_reranker
+        args: all
+  test:
+    - reranker_qwen3-vl-reranker_test
+
 #####################################################
 # ====================== llm ====================== #
 #####################################################
