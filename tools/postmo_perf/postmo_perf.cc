@@ -31,12 +31,13 @@ namespace {
 void ShowHelp(const char* program) {
   std::cout << "postmo_perf - unified performance tool entrypoint\n\n"
             << "Usage:\n"
-            << "  " << program << " <llm|asr|tts|embedding> [options...]\n\n"
+            << "  " << program << " <llm|asr|tts|embedding|reranker> [options...]\n\n"
             << "Commands:\n"
             << "  llm    Run LLM/VLM performance tests\n"
             << "  asr    Run ASR performance tests\n"
             << "  tts    Run TTS performance tests\n"
-            << "  embedding  Run simulated embedding performance tests\n\n"
+            << "  embedding  Run simulated embedding performance tests\n"
+            << "  reranker   Run simulated reranker performance tests\n\n"
             << "Examples:\n"
             << "  " << program << " llm --help\n"
             << "  " << program << " asr --help\n"
@@ -51,6 +52,7 @@ PerfEntrypoint ResolveEntrypoint(const std::string& command) {
   if (command == "asr") return RunAsrPerfMain;
   if (command == "tts") return RunTtsPerfMain;
   if (command == "embedding") return RunEmbeddingPerfMain;
+  if (command == "reranker") return RunRerankerPerfMain;
   return nullptr;
 }
 

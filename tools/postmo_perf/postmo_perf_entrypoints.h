@@ -27,5 +27,6 @@ int RunLlmPerfMain(int argc, char* argv[]);
 int RunAsrPerfMain(int argc, char* argv[]);
 int RunTtsPerfMain(int argc, char* argv[]);
 int RunEmbeddingPerfMain(int argc, char* argv[]);
+int RunRerankerPerfMain(int argc, char* argv[]);
 
 #endif  // POSTMO_PERF_ENTRYPOINTS_H_

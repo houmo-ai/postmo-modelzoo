@@ -1,0 +1,18 @@
+# All paths are resolved against the process working directory.
+# Sequential streams; one device, batch 1, seed 42.
+Streams:
+  - ModelName: qwen3-vl-reranker-2b
+    prefill: output/xh2/qwen3-vl-reranker-2b_prefill.hmm
+    embedding: output/xh2/hmquant/quant_embedding.bin
+    input: [255, 256, 257, 513]
+    devices: [0]
+    loop: 3
+    batch: 1
+    no_warm_up: false
+    LazyMode: false
+    interval: 500
+
+# Optional: visual: FILE.hmm executes one fixed-gear Vision per request.
+# Input and state handling are inferred from graph metadata.
+# Without visual, only their Prefill is measured (auxiliary features are zero).
+dump_file: reranker_result.yaml

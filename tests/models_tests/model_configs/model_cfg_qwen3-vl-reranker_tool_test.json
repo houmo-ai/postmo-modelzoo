@@ -1,0 +1,110 @@
+{
+    "obsolete": false,
+    "model_dir": "models/reranker/qwen3-vl-reranker",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [
+            1
+        ],
+        "dev_mem": [
+            "24g"
+        ]
+    },
+    "support_platform": [
+        "x86_64"
+    ],
+    "support_backend": [
+        "xh2"
+    ],
+    "support_core_num": {
+        "xh2": [
+            2
+        ]
+    },
+    "support_flow": {
+        "xh2": [
+            "get_model",
+            "demo"
+        ]
+    },
+    "support_hmatc": null,
+    "get_model_params": {
+        "xh2": {
+            "type": [
+                "hmm"
+            ],
+            "download_dir": [
+                "cached_models"
+            ],
+            "extract_dir": [
+                "cached_models/hmm_xh2_32k"
+            ],
+            "source_type": [
+                null
+            ],
+            "model_name": [
+                "qwen3-vl-reranker"
+            ],
+            "model_size": [
+                "2b"
+            ],
+            "context_length": [
+                "32k"
+            ],
+            "batch": [
+                null
+            ],
+            "ndevice": [
+                null
+            ],
+            "ncore": [
+                null
+            ],
+            "prefill_length": [
+                null
+            ]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model_name": [
+                "qwen3-vl-reranker",
+                "qwen3-vl-reranker"
+            ],
+            "model_size": [
+                "2b",
+                "2b"
+            ],
+            "output_dir": [
+                "cached_results/hmm_xh2_32k",
+                "cached_results/hmm_xh2_32k"
+            ],
+            "prefill_path": [
+                "cached_results/hmm_xh2_32k/qwen3-vl-reranker-2b_prefill.hmm",
+                "cached_results/hmm_xh2_32k/qwen3-vl-reranker-2b_prefill.hmm"
+            ],
+            "embedding_path": [
+                "cached_results/hmm_xh2_32k/hmquant/quant_embedding.pt",
+                "cached_results/hmm_xh2_32k/hmquant/quant_embedding.pt"
+            ],
+            "tokenizer_dir": [
+                "cached_results/hmm_xh2_32k/hmquant/hf_config",
+                "cached_results/hmm_xh2_32k/hmquant/hf_config"
+            ],
+            "ndevice": [
+                "1",
+                "1"
+            ],
+            "test-case": [
+                "text",
+                "multimodal"
+            ]
+        }
+    },
+    "test_sh_params": [
+        [
+            "--tool-ci"
+        ]
+    ],
+    "enable_demo_test": false
+}

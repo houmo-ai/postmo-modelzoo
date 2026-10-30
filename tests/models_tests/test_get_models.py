@@ -504,6 +504,16 @@ def test_reranker_qwen3_vl_reranker_get_model(setup_logging) -> None:
     _get_model_func("qwen3-vl-reranker", setup_logging)
 
 
+@pytest.mark.qwen3_vl_reranker_tool_test
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_reranker_qwen3_vl_reranker_tool_test_get_model")
+def test_reranker_qwen3_vl_reranker_tool_test_get_model(setup_logging) -> None:
+    """test_reranker_qwen3_vl_reranker_tool_test_get_model"""
+    _get_model_func("qwen3-vl-reranker_tool_test", setup_logging)
+
+
 @pytest.mark.qwen3_vl
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

@@ -491,6 +491,20 @@ reranker_qwen3-vl-reranker:
   test:
     - reranker_qwen3-vl-reranker_test
 
+reranker_qwen3-vl-reranker_tool:
+  include:
+    - models/reranker/qwen3-vl-reranker/test.sh
+    - tests/models_tests/model_configs/model_cfg_qwen3-vl-reranker_tool_test.json
+  exclude: null
+  example_case:
+    - reranker_qwen3-vl-reranker_tool_test:
+        test_type: models_tests
+        script: qwen3_vl_reranker_tool_test
+        args: all
+  test:
+    - reranker_qwen3-vl-reranker_tool_test
+
+
 #####################################################
 # ====================== llm ====================== #
 #####################################################
@@ -921,6 +935,7 @@ postmo_perf:
     - tts_qwen3_tts_test
     - llm_qwen3.5_tool_test
     - embedding_wemm-embedding_test
+    - reranker_qwen3-vl-reranker_tool_test
 hmeval_examples_llm:
   include:
     - hmeval

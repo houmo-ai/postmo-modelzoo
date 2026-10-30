@@ -1,0 +1,9 @@
+set(RERANKER_PERF_SOURCES
+  ${CMAKE_CURRENT_LIST_DIR}/src/reranker_settings.cc
+  ${CMAKE_CURRENT_LIST_DIR}/src/reranker_runner.cc
+  ${CMAKE_CURRENT_LIST_DIR}/reranker_perf.cc
+)
+set(RERANKER_PERF_INCLUDE_DIRS
+  ${CMAKE_CURRENT_LIST_DIR}
+  ${CMAKE_CURRENT_LIST_DIR}/include
+)
