@@ -146,6 +146,10 @@ def create_parser() -> argparse.ArgumentParser:
         ),
     )
     publish.add_argument("--overwrite", action="store_true")
+    publish.add_argument(
+        "--upload-timeout", type=float, default=43200,
+        help="upload response timeout in seconds (default: 43200, 12 hours)",
+    )
     mode = publish.add_mutually_exclusive_group()
     mode.add_argument("--pack-only", action="store_true")
     mode.add_argument("--upload-only", action="store_true")
@@ -381,6 +385,7 @@ def _run_publish(args: argparse.Namespace) -> None:
         repository_url=args.repository_url,
         upload_url=args.upload_url,
         overwrite=args.overwrite,
+        upload_timeout=args.upload_timeout,
     )
     if result.already_exists:
         print(

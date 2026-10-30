@@ -193,6 +193,11 @@ postmo-download publish --archive-path /data/packages/my_model.zip \
 每 4MB 更新进度。上传时同步计算 SHA-256/MD5，上传后比较 JFrog metadata；
 远端已有同尺寸文件时先读取本地 ZIP 比较校验和，一致则跳过，不同则需 `--overwrite`。
 
+上传响应超时默认为 12 小时（43200 秒），可用 `--upload-timeout <秒数>` 调整。数据流已完整读取但
+等待响应超时时，工具会最多查询 12 次远端 metadata（间隔 10 秒），确认大小和校验和
+一致后报告成功；无法确认则报错，不会自动重传。可用 `--archive-path` 或
+`--upload-only` 复用已有 ZIP 重试，无需重新打包。
+
 ## 环境变量
 
 普通查询和下载无需预先配置环境变量。

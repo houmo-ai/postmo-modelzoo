@@ -28,6 +28,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -347,9 +348,12 @@ def publish_hmm_archive(
     overwrite: bool = False,
     session: Optional[requests.Session] = None,
     upload_url: str = "",
+    upload_timeout: float = 43200,
 ) -> PublishResult:
     """Upload one package and verify its JFrog metadata."""
     archive = spec.archive_path
+    if upload_timeout <= 0:
+        raise ModelPublishError("--upload-timeout must be positive")
     if not archive.is_file():
         raise ModelPublishError(f"archive does not exist: {archive}")
     user = username or os.getenv("JFROG_USER", "").strip()
@@ -419,13 +423,27 @@ def publish_hmm_archive(
                             "X-Checksum-Md5": md5,
                         }
                     )
-                response = client.put(
-                    resolved_upload_url,
-                    data=upload_stream,
-                    auth=(user, secret),
-                    headers=headers,
-                    timeout=(15, 300),
-                )
+                try:
+                    response = client.put(
+                        resolved_upload_url,
+                        data=upload_stream,
+                        auth=(user, secret),
+                        headers=headers,
+                        timeout=(15, upload_timeout),
+                    )
+                except requests.Timeout as error:
+                    if upload_stream.bytes_read != size:
+                        raise
+                    print(
+                        "Upload response timed out after all bytes were read; "
+                        "checking JFrog metadata before reporting failure...",
+                        flush=True,
+                    )
+                    sha256, md5 = upload_stream.checksums()
+                    _recover_upload_timeout(
+                        client, metadata_url, (user, secret), size, sha256, md5, error
+                    )
+                    return PublishResult(archive, resolved_upload_url, uploaded=True)
                 response.raise_for_status()
                 sha256, md5 = upload_stream.checksums()
             finally:
@@ -448,6 +466,41 @@ def publish_hmm_archive(
     except requests.RequestException as error:
         raise ModelPublishError(f"JFrog upload failed: {error}") from error
     return PublishResult(archive, resolved_upload_url, uploaded=True)
+
+
+def _recover_upload_timeout(
+    client: requests.Session,
+    metadata_url: str,
+    auth: tuple[str, str],
+    size: int,
+    sha256: str,
+    md5: str,
+    original_error: Exception,
+) -> None:
+    """Allow a server finishing a large PUT to confirm the uploaded content."""
+    for attempt in range(12):
+        try:
+            response = client.get(metadata_url, auth=auth, timeout=15)
+            response.raise_for_status()
+            payload = response.json()
+            checksums = payload.get("checksums", {})
+            if int(payload.get("size", 0)) == size and (
+                str(checksums.get("sha256", "")).lower() == sha256
+                or str(checksums.get("md5", "")).lower() == md5
+            ):
+                print("Upload confirmed by remote size and checksum.", flush=True)
+                return
+        except (requests.RequestException, ValueError, TypeError, AttributeError):
+            pass
+        if attempt < 11:
+            print(f"Waiting for JFrog metadata ({attempt + 1}/12)...", flush=True)
+            time.sleep(10)
+    raise ModelPublishError(
+        "upload response timed out and remote size/checksum could not be confirmed; "
+        "the remote artifact may still be processing. Retry with --archive-path "
+        "or --upload-only to check it without repackaging. "
+        f"Original error: {original_error}"
+    ) from original_error
 
 
 def build_publish_url(
@@ -650,9 +703,11 @@ class _ProgressReader:
         self.progress = _progress(total, description)
         self.sha256 = hashlib.sha256()
         self.md5 = hashlib.md5()
+        self.bytes_read = 0
 
     def read(self, size: int = -1) -> bytes:
         chunk = self.stream.read(size)
+        self.bytes_read += len(chunk)
         self.sha256.update(chunk)
         self.md5.update(chunk)
         if self.progress is not None:
