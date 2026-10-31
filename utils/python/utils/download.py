@@ -656,7 +656,7 @@ def hmatc_get_file(
     model_type = model_cfgs["model_type"]
     ignore_patterns = ["*.safetensors"]
     if file_type in ["raw"]:
-        # ignore_patterns = []
+        ignore_patterns = []
         if model_cfgs.get("raw_files", None) is not None:
             extract_dir_new = os.getenv("HOUMO_DATASETS_PATH", ".")
             _download_raw_quant(
@@ -776,12 +776,8 @@ def hmatc_get_file(
             local_dirs = None
 
         cfg_ignore_patterns = model_cfgs["modelscope_repo"].get("ignore_patterns", None)
-        if (
-            cfg_ignore_patterns is not None
-            and isinstance(cfg_ignore_patterns, list)
-            and len(cfg_ignore_patterns) > 0
-        ):
-            ignore_patterns = model_cfgs["modelscope_repo"]["ignore_patterns"]
+        if isinstance(cfg_ignore_patterns, list):
+            ignore_patterns = cfg_ignore_patterns
 
         for idx, repo_id in enumerate(model_cfgs["modelscope_repo"]["repo_ids"]):
             if local_dirs is not None and len(local_dirs[idx]) > 0:
