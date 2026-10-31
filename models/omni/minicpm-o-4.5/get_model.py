@@ -35,6 +35,9 @@ assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 HOUMO_CORE_NUM = int(os.getenv("HOUMO_CORE_NUM", 2))
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
 
+DEFAULT_STREAM_PREFILL_LENGTH = 64
+
+
 def get_args() -> argparse.Namespace:
     """Parse commandline."""
     parser = argparse.ArgumentParser()
@@ -101,7 +104,7 @@ def get_args() -> argparse.Namespace:
         dest="prefill_length",
         type=int,
         default=None,
-        help="prefill length",
+        help="prefill length (default: 64 for stream, config.yaml value or 256 for offline)",
     )
     parser.add_argument(
         "--batch",
@@ -156,7 +159,12 @@ if __name__ == "__main__":
         args.context_length, model_config.get("context_length", "4k")
     )
     prefill_length = first_not_none(
-        args.prefill_length, model_config.get("prefill_length", 256)
+        args.prefill_length,
+        (
+            DEFAULT_STREAM_PREFILL_LENGTH
+            if args.mode == "stream"
+            else model_config.get("prefill_length", 256)
+        ),
     )
     batch = first_not_none(args.batch, model_config.get("batch", 1))
     ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
@@ -175,11 +183,11 @@ if __name__ == "__main__":
             "context_len": context_length,
             "prefill_len": prefill_length,
             "batch": batch,
-            "quant_type": quant_type
+            "quant_type": quant_type,
         },
         "hmm_files": {
             "other_files": ["models/dataset/qwen3omni_sample_data.zip"],
-        }, 
+        },
         "modelscope_repo": {"repo_ids": model_config.get("modelscope_repo", [])},
     }
 
