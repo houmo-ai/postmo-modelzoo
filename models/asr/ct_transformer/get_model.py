@@ -21,33 +21,15 @@
 import os
 import shutil
 import argparse
-import yaml
 
-from hmatc.utils.utils import get_houmo_version, hmatc_get_file
+from utils.common import first_not_none, get_model_configs
+from utils.download import hmatc_get_file
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 
 HOUMO_CORE_NUM = int(os.getenv("HOUMO_CORE_NUM", 2))
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
-
-
-def first_not_none(*args):
-    """Return the first argument that is not None."""
-    for arg in args:
-        if arg is not None:
-            return arg
-    return None
-
-
-def get_model_configs(config_path: str):
-    """Load model configs from yaml file."""
-    with open(config_path, "r") as f:
-        config = yaml.safe_load(f)
-    default_model_size = config.get("default_model_size", "")
-    default_model_name = config.get("default_model_name", "")
-    model_configs = config.get("model_configs", {})
-    return default_model_size, default_model_name, model_configs
 
 
 def get_args() -> argparse.Namespace:
@@ -125,6 +107,13 @@ def get_args() -> argparse.Namespace:
         default=None,
         help="quantization type, e.g. w8a8_sefp",
     )
+    parser.add_argument(
+        "--version",
+        dest="version",
+        type=str,
+        default="v1.4.0",
+        help="model version",
+    )
     args = parser.parse_args()
     return args
 
@@ -146,7 +135,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": args.version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {

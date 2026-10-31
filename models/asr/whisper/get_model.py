@@ -21,13 +21,8 @@
 import os
 import shutil
 import argparse
-from hmatc.utils.utils import (
-    first_not_none,
-    get_file_from_jfrog,
-    get_houmo_version,
-    get_model_configs,
-    hmatc_get_file,
-)
+from utils.common import first_not_none, get_model_configs
+from utils.download import hmatc_get_file
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
@@ -92,6 +87,13 @@ def get_args() -> argparse.Namespace:
         choices=["medium", "large-v3-turbo"],
         help="which size of whisper model to download, default is medium",
     )
+    parser.add_argument(
+        "--version",
+        dest="version",
+        type=str,
+        default="v1.4.0",
+        help="model version",
+    )
     args = parser.parse_args()
     return args
 
@@ -112,7 +114,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": args.version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {
