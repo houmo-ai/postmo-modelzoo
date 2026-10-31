@@ -23,7 +23,8 @@
 import argparse
 import os
 
-from hmatc.utils.utils import first_not_none, get_houmo_version, get_model_configs, hmatc_get_file, get_file_from_jfrog
+from utils.common import first_not_none, get_model_configs
+from utils.download import hmatc_get_file, get_file_from_jfrog
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
@@ -72,8 +73,20 @@ def get_args() -> argparse.Namespace:
         choices=["jfrog", "modelscope"],
         help="download the model from which source",
     )
-    parser.add_argument("--ndevice", dest="ndevice", type=int, default=None, help="device number")
-    parser.add_argument("--ncore", dest="ncore", type=int, default=None, help="number of cores")
+    parser.add_argument(
+        "--ndevice",
+        dest="ndevice",
+        type=int,
+        default=None,
+        help="device number",
+    )
+    parser.add_argument(
+        "--ncore",
+        dest="ncore",
+        type=int,
+        default=None,
+        help="number of cores",
+    )
     parser.add_argument(
         "--model_size",
         dest="model_size",
@@ -88,6 +101,13 @@ def get_args() -> argparse.Namespace:
         default=None,
         help="model name",
     )
+    parser.add_argument(
+        "--version",
+        dest="version",
+        type=str,
+        default="v1.5.0",
+        help="model version",
+    )
     args = parser.parse_args()
     return args
 
@@ -95,7 +115,9 @@ def get_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = get_args()
 
-    default_model_size, default_model_name, model_configs = get_model_configs(args.config_path)
+    default_model_size, default_model_name, model_configs = get_model_configs(
+        args.config_path
+    )
     model_name = first_not_none(args.model_name, default_model_name)
     model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(model_name, {}).get(model_size, {})
@@ -104,7 +126,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": args.version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {
@@ -131,5 +153,9 @@ if __name__ == "__main__":
 
     if args.file_type == "hmm":
         token2wav_path = "models/dataset/hmm_xh2_funaudiochat-vad-token2wav.zip"
-        save_path = get_file_from_jfrog(token2wav_path, args.download_dir, args.extract_dir)
-        print(f"token2wav_path dependencies downloaded to {save_path} and extracted to: {args.extract_dir}")
+        save_path = get_file_from_jfrog(
+            token2wav_path, args.download_dir, args.extract_dir
+        )
+        print(
+            f"token2wav_path dependencies downloaded to {save_path} and extracted to: {args.extract_dir}"
+        )

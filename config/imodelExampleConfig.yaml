@@ -817,6 +817,7 @@ media_gen_z_image_turbo:
     - models/media_gen/z-image
   exclude:
     - models/media_gen/z-image/README.MD
+    - models/media_gen/z-image/get_model.py
   example_case:
     - media_gen_z_image_turbo_test:
         test_type: models_tests
