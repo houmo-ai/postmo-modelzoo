@@ -22,12 +22,8 @@ import os
 import argparse
 import shutil
 from pathlib import Path
-from hmatc.utils.utils import (
-    first_not_none,
-    hmatc_get_file,
-    get_houmo_version,
-    get_model_configs,
-)
+from utils.common import first_not_none, get_model_configs, get_houmo_version
+from utils.download import hmatc_get_file
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
@@ -145,6 +141,13 @@ def get_args() -> argparse.Namespace:
         default=False,
         help="whether to download token-argmax HMM packages (qwen3.8-27b)",
     )
+    parser.add_argument(
+        "--version",
+        dest="version",
+        type=str,
+        default=None,
+        help="model version",
+    )
     args = parser.parse_args()
     return args
 
@@ -194,6 +197,9 @@ if __name__ == "__main__":
     model_name = first_not_none(args.model_name, default_model_name)
     model_size = first_not_none(args.model_size, default_model_size)
     model_config = model_configs.get(model_name, {}).get(model_size, {})
+    version = first_not_none(args.version, model_config.get("version"))
+    if version is None:
+        version = get_houmo_version()
 
     batch = first_not_none(args.batch, model_config.get("batch", 1))
     ndevice = first_not_none(args.ndevice, model_config.get("ndevice", 1))
@@ -207,7 +213,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {
@@ -221,7 +227,9 @@ if __name__ == "__main__":
         },
         "raw_files": {
             "raw_path": "3rdparty/wikitext-2-raw-v1.zip",
-            "other_files": [f"models/dataset/{LORA_DATASET_DIR}.zip"] if args.lora else [],
+            "other_files": (
+                [f"models/dataset/{LORA_DATASET_DIR}.zip"] if args.lora else []
+            ),
         },
         "modelscope_repo": {"repo_ids": model_config.get("modelscope_repo", [])},
     }
