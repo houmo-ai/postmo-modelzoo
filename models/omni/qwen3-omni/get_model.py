@@ -22,12 +22,8 @@
 
 import os
 import argparse
-from hmatc.utils.utils import (
-    first_not_none,
-    get_houmo_version,
-    get_model_configs,
-    hmatc_get_file,
-)
+from utils.common import first_not_none, get_model_configs
+from utils.download import hmatc_get_file
 
 from base_utils import parse_quant_types
 
@@ -37,6 +33,7 @@ assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
 HOUMO_CORE_NUM = int(os.getenv("HOUMO_CORE_NUM", 2))
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
 # Pre-compiled hmm package URL (not part of the frozen config.yaml, passed via args).
+
 
 def get_args() -> argparse.Namespace:
     """Parse commandline."""
@@ -134,6 +131,13 @@ def get_args() -> argparse.Namespace:
         default=None,
         help="quantization type",
     )
+    parser.add_argument(
+        "--version",
+        dest="version",
+        type=str,
+        default="v1.4.0",
+        help="model version",
+    )
     args = parser.parse_args()
     return args
 
@@ -161,7 +165,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": args.version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {
@@ -171,7 +175,7 @@ if __name__ == "__main__":
             "context_len": context_length,
             "prefill_len": prefill_length,
             "batch": batch,
-            "quant_type": quant_type
+            "quant_type": quant_type,
         },
         # wikitext-2 calibration set for the text-LLM PTQ (see ptq.py).
         "raw_files": {"raw_path": "3rdparty/wikitext-2-raw-v1.zip"},

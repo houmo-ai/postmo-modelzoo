@@ -587,6 +587,7 @@ llm_qwen-agentworld:
     - models/llm/qwen-agentworld
   exclude:
     - models/llm/qwen-agentworld/README.MD
+    - models/llm/qwen-agentworld/get_model.py
   example_case:
     - llm_qwen-agentworld_test:
         test_type: models_tests

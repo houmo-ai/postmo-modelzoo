@@ -20,12 +20,8 @@
 
 import os
 import argparse
-from hmatc.utils.utils import (
-    first_not_none,
-    hmatc_get_file,
-    get_houmo_version,
-    get_model_configs,
-)
+from utils.common import first_not_none, get_model_configs
+from utils.download import hmatc_get_file
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
@@ -114,6 +110,13 @@ def get_args() -> argparse.Namespace:
         default=None,
         help="quantization type",
     )
+    parser.add_argument(
+        "--version",
+        dest="version",
+        type=str,
+        default="v1.5.0",
+        help="model version",
+    )
     args = parser.parse_args()
     return args
 
@@ -140,7 +143,7 @@ if __name__ == "__main__":
 
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": args.version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {

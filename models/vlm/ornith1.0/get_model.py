@@ -10,7 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from hmatc.utils.utils import first_not_none, get_houmo_version, hmatc_get_file
+from utils.common import first_not_none
+from utils.download import hmatc_get_file
 
 MODEL_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL_SPECS_PATH = MODEL_ROOT / "model_specs.yml"
@@ -41,6 +42,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--ncore", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--quant_type", default=None)
+    parser.add_argument("--version", default="v1.6.0")
     return parser.parse_args(argv)
 
 
@@ -141,7 +143,7 @@ def main(argv=None) -> None:
     )
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": args.version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {
