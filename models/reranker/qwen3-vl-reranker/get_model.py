@@ -20,12 +20,8 @@
 
 import os
 import argparse
-from hmatc.utils.utils import (
-    first_not_none,
-    hmatc_get_file,
-    get_houmo_version,
-    get_model_configs,
-)
+from utils.common import get_houmo_version, first_not_none, get_model_configs
+from utils.download import hmatc_get_file
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET")
 assert HOUMO_TARGET in ["xh2"], f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
@@ -166,10 +162,16 @@ if __name__ == "__main__":
             "context_len": context_length,
             "prefill_len": prefill_length,
             "batch": batch,
-            "quant_type": first_not_none(args.quant_type, model_config.get("quant_type")),
+            "quant_type": first_not_none(
+                args.quant_type, model_config.get("quant_type")
+            ),
         },
         "modelscope_repo": {
-            "repo_ids": model_config.get("modelscope_repo", []) if args.file_type == "raw" else [],
+            "repo_ids": (
+                model_config.get("modelscope_repo", [])
+                if args.file_type == "raw"
+                else []
+            ),
         },
     }
 

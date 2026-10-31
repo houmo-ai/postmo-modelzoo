@@ -28,7 +28,8 @@ from pathlib import Path
 
 import yaml
 
-from hmatc.utils.utils import first_not_none, get_houmo_version, hmatc_get_file
+from utils.common import first_not_none, get_houmo_version
+from utils.download import hmatc_get_file
 
 MODEL_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL_SPECS_PATH = MODEL_ROOT / "model_specs.yml"
@@ -59,6 +60,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--ncore", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--quant_type", default=None)
+    parser.add_argument("--version", default=None, help="model version")
     parser.add_argument(
         "--force_download",
         "--force-download",
@@ -240,9 +242,12 @@ def _download_hmm(
     context_length = first_not_none(
         args.context_length, spec.get("context_length"), "2k"
     )
+    version = first_not_none(args.version, spec.get("version"))
+    if version is None:
+        version = get_houmo_version()
     model_cfgs = {
         "target": HOUMO_TARGET,
-        "version": get_houmo_version(),
+        "version": version,
         "model_type": "llm",
         "model_name": model_name,
         "model_info": {

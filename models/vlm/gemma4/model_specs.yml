@@ -2,11 +2,13 @@ default_model_name: gemma4
 default_model_size: e2b
 
 # 下载和发版身份只在这里维护；HMATC 的 configs/*.yml 不读取这些字段。
+# 未配置 version 时使用 get_houmo_version()；命令行 --version 优先。
 model_configs:
   gemma4:
     e2b:
       model_name: gemma4
       model_size: e2b
+      version: v1.4.0
       config_path: ./configs/gemma4-e2b.yml
       modelscope_repo:
         - repo_id: google/gemma-4-E2B-it
@@ -21,6 +23,7 @@ model_configs:
     e4b:
       model_name: gemma4
       model_size: e4b
+      version: v1.4.0
       config_path: ./configs/gemma4-e4b.yml
       modelscope_repo:
         - repo_id: google/gemma-4-E4B-it
@@ -35,6 +38,7 @@ model_configs:
     26b-a4b:
       model_name: gemma4
       model_size: 26b-a4b
+      version: v1.4.0
       config_path: ./configs/gemma4-26b-a4b.yml
       modelscope_repo:
         - repo_id: google/gemma-4-26B-A4B-it
@@ -65,6 +69,7 @@ model_configs:
     31b:
       model_name: gemma4
       model_size: 31b
+      version: v1.4.0
       config_path: ./configs/gemma4-31b.yml
       modelscope_repo:
         - repo_id: google/gemma-4-31B-it

@@ -13,7 +13,8 @@ from pathlib import Path
 
 import yaml
 
-from hmatc.utils.utils import first_not_none, get_houmo_version, hmatc_get_file
+from utils.common import get_houmo_version, first_not_none
+from utils.download import hmatc_get_file
 
 MODEL_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL_SPECS_PATH = MODEL_ROOT / "model_specs.yml"
