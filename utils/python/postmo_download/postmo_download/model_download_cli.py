@@ -68,6 +68,7 @@ TABLE_COLUMNS = (
     ("BATCH", "batch"),
     ("DEVICE", "device"),
     ("CORE", "core"),
+    ("SUFFIX", "suffix"),
     ("FILE_SIZE", "total_size"),
 )
 

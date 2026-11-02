@@ -102,6 +102,7 @@ class ModelArtifact:
     revision: str = ""
     manifest_digest: str = ""
     files: List[ArtifactFile] = field(default_factory=list)
+    suffix: str = ""
 
     @classmethod
     def from_dict(cls, value: Dict[str, Any]) -> "ModelArtifact":
@@ -127,6 +128,7 @@ class ModelArtifact:
             revision=str(value.get("revision", "")).strip(),
             manifest_digest=str(value.get("manifest_digest", "")).strip().lower(),
             files=files,
+            suffix=str(value.get("suffix", "")).strip(),
         )
 
     def to_dict(self) -> Dict[str, Any]:

@@ -98,7 +98,7 @@ class ArtifactRegistryClient:
         filtered = [item for item in artifacts if artifact_matches(item, criteria)]
         if not criteria.version and not criteria.all_versions:
             filtered = _latest_version_artifacts(filtered)
-        filtered = sort_artifacts(filtered)
+        filtered = sort_artifacts(_deduplicate_artifacts(filtered))
         revision_value = "\n".join(
             f"{item.artifact_id}:{item.manifest_digest}" for item in filtered
         )
@@ -446,6 +446,11 @@ def parse_hmm_filename(
     if not model_size:
         return None
     fields, lengths = _parse_hmm_tokens(tokens)
+    suffix = "_".join(filter(None, (
+        fields["suffix"], _hmm_version_suffix(filename, version)
+    )))
+    if _excluded_hmm_suffix(suffix):
+        return None
     prefill_len, context_len = _resolve_hmm_lengths(lengths)
 
     return ModelArtifact(
@@ -461,12 +466,26 @@ def parse_hmm_filename(
         batch=fields["batch"],
         device=fields["device"],
         core=fields["core"],
+        suffix=suffix,
     )
+
+
+def _excluded_hmm_suffix(suffix: str) -> bool:
+    return any(marker in suffix.lower() for marker in ("backup", "bak", "lanyue"))
+
+
+def _hmm_version_suffix(filename: str, version: str) -> str:
+    stem = _strip_archive_suffix(filename)
+    match = re.search(
+        r"_v" + re.escape(normalize_version(version)) + r"(?=[_.]|$)",
+        stem, re.IGNORECASE,
+    )
+    return stem[match.end():].strip("._") if match else ""
 
 
 def _strip_hmm_version(stem: str, version: str) -> Optional[str]:
     version_match = re.search(
-        r"_v" + re.escape(normalize_version(version)) + r"(?:_|$)",
+        r"_v" + re.escape(normalize_version(version)) + r"(?=[_.]|$)",
         stem,
         re.IGNORECASE,
     )
@@ -520,6 +539,7 @@ def _parse_hmm_tokens(tokens: Sequence[str]) -> Tuple[Dict[str, Any], List[int]]
         "batch": None,
         "device": None,
         "core": None,
+        "suffix": "",
     }
     lengths: List[Tuple[str, int]] = []
     for token in tokens:
@@ -533,6 +553,8 @@ def _parse_hmm_tokens(tokens: Sequence[str]) -> Tuple[Dict[str, Any], List[int]]
             fields["core"] = int(match.group(1))
         elif re.fullmatch(r"\d+(?:\.\d+)?[km]?", token, re.IGNORECASE):
             lengths.append((token, parse_context_length(token)))
+        else:
+            fields["suffix"] = "_".join(filter(None, (fields["suffix"], token)))
     return fields, [value for _token, value in lengths]
 
 
@@ -589,6 +611,8 @@ def version_matches(actual: str, requested: str) -> bool:
 
 def artifact_matches(artifact: ModelArtifact, criteria: QueryCriteria) -> bool:
     """Defensively enforce query filters after repository filename parsing."""
+    if _excluded_hmm_suffix(artifact.suffix):
+        return False
     string_fields = (
         (artifact.model_name, criteria.model_name),
         (artifact.model_size, criteria.model_size),
@@ -650,6 +674,7 @@ def sort_artifacts(artifacts: Sequence[ModelArtifact]) -> List[ModelArtifact]:
     other fields follow the order shown in the candidate table.
     """
     ordered = list(artifacts)
+    ordered.sort(key=lambda item: (item.suffix.lower(), tuple(f.path for f in item.files)))
     ordered.sort(key=lambda item: item.total_size or -1)
     ordered.sort(key=lambda item: item.core if item.core is not None else -1)
     ordered.sort(key=lambda item: item.device if item.device is not None else -1)
@@ -666,6 +691,32 @@ def sort_artifacts(artifacts: Sequence[ModelArtifact]) -> List[ModelArtifact]:
     ordered.sort(key=lambda item: _model_size_sort_key(item.model_size))
     ordered.sort(key=lambda item: item.model_name.lower())
     return ordered
+
+
+def _deduplicate_artifacts(artifacts: Sequence[ModelArtifact]) -> List[ModelArtifact]:
+    """Keep one preferred filename for identical content within a model/version."""
+    result: List[ModelArtifact] = []
+    seen: set[tuple[Any, ...]] = set()
+    def preference(item: ModelArtifact) -> Tuple[Any, ...]:
+        names = tuple(f.path for f in item.files)
+        return (
+            any(_hmm_version_suffix(name, item.version) for name in names),
+            bool(item.suffix), sum(len(name) for name in names), names,
+        )
+    for item in sorted(artifacts, key=preference):
+        fingerprints = tuple(sorted(
+            (f.size, "md5" if f.md5 else "sha256", f.md5 or f.sha256)
+            for f in item.files
+        ))
+        if not fingerprints or any(not entry[2] for entry in fingerprints):
+            result.append(item)
+            continue
+        key = (item.model_name.lower(), item.model_size.lower(),
+               item.target.lower(), normalize_version(item.version), fingerprints)
+        if key not in seen:
+            seen.add(key)
+            result.append(item)
+    return result
 
 
 def _model_size_sort_key(value: str) -> Tuple[Any, ...]:
@@ -717,6 +768,7 @@ def _complete_artifact(
         revision=digest,
         manifest_digest=digest,
         files=[artifact_file],
+        suffix=parsed.suffix,
     )
 
 
