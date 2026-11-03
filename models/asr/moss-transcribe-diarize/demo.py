@@ -97,12 +97,6 @@ def get_args() -> argparse.Namespace:
         default=os.path.join("output", HOUMO_TARGET, "hmquant", "quant_embedding.pt"),
         help="token embedding weight path",
     )
-    parser.add_argument(
-        "--lm_head_path",
-        type=str,
-        default=os.path.join("output", HOUMO_TARGET, "hmquant", "lm_head.pt"),
-        help="host lm_head weight path",
-    )
     parser.add_argument("--ndevice", type=int, default=None)
     parser.add_argument("--audio", type=str, default=DEFAULT_AUDIO)
     parser.add_argument("--prompt", type=str, default=None)
@@ -152,12 +146,6 @@ def _load_state_tensor(path: str) -> torch.Tensor:
             return state["projection.weight"]
         if "weight" in state:
             return state["weight"]
-        if "lm_head" in state:
-            nested = state["lm_head"]
-            if isinstance(nested, dict) and "weight" in nested:
-                return nested["weight"]
-            if hasattr(nested, "weight"):
-                return nested.weight
         raise KeyError(f"unsupported weight dict keys in {path}: {list(state.keys())[:8]}")
     if hasattr(state, "weight"):
         return state.weight
@@ -217,16 +205,6 @@ class HmMossTranscribeDiarize:
         embed_w = _load_state_tensor(args.embedding_path).float()
         self.embed_tokens = nn.Embedding(*embed_w.shape).eval()
         self.embed_tokens.weight.data.copy_(embed_w)
-
-        lm_path = args.lm_head_path
-        if os.path.isfile(lm_path):
-            logger.info(f"Loading lm_head from: {lm_path}")
-            lm_w = _load_state_tensor(lm_path).float()
-        else:
-            logger.warning(f"{lm_path} not found, using tied embedding as lm_head")
-            lm_w = embed_w
-        self.lm_head = nn.Linear(lm_w.shape[1], lm_w.shape[0], bias=False).eval()
-        self.lm_head.weight.data.copy_(lm_w)
 
         self.encoder_time = 0.0
         self.prefill_time = 0.0
@@ -321,14 +299,13 @@ class HmMossTranscribeDiarize:
             return np.asarray(ids, dtype=np.int64)
         raise RuntimeError("processor missing _expand_audio_token")
 
-    def _project_hidden(self, hidden: np.ndarray) -> int:
-        hidden_t = torch.from_numpy(np.asarray(hidden)).float()
-        if hidden_t.ndim == 3:
-            hidden_t = hidden_t[:, -1, :]
-        elif hidden_t.ndim == 2:
-            hidden_t = hidden_t[-1:]
-        logits = self.lm_head(hidden_t)
-        return int(torch.argmax(logits.to(dtype=torch.float32), dim=-1).reshape(-1)[0].item())
+    @staticmethod
+    def _select_token(logits: np.ndarray) -> int:
+        if logits.ndim == 3:
+            logits = logits[:, -1, :]
+        elif logits.ndim == 2:
+            logits = logits[-1:]
+        return int(np.argmax(logits.astype(np.float32), axis=-1).reshape(-1)[0])
 
     def _run_prefill(self, embeds: np.ndarray) -> Tuple[int, int]:
         seq_len = embeds.shape[0]
@@ -345,8 +322,8 @@ class HmMossTranscribeDiarize:
             self.prefill_sess.run()
             self.prefill_sess.sync()
             self.prefill_time += time.time() - start_time
-            hidden = self.prefill_sess.get_output(self.prefill_sess.get_output_name(0)).numpy()
-            last_id = self._project_hidden(hidden)
+            logits = self.prefill_sess.get_output(self.prefill_sess.get_output_name(0)).numpy()
+            last_id = self._select_token(logits)
         return last_id, seq_len
 
     def _run_decode(self, token_id: int, valid_length: int) -> int:
@@ -359,8 +336,8 @@ class HmMossTranscribeDiarize:
         self.decode_sess.run()
         self.decode_sess.sync()
         self.decode_time += time.time() - start_time
-        hidden = self.decode_sess.get_output(self.decode_sess.get_output_name(0)).numpy()
-        return self._project_hidden(hidden)
+        logits = self.decode_sess.get_output(self.decode_sess.get_output_name(0)).numpy()
+        return self._select_token(logits)
 
     def transcribe(
         self, audio_input, prompt: Optional[str] = None, max_new_tokens: Optional[int] = None

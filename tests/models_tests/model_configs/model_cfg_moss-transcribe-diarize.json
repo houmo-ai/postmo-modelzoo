@@ -3,16 +3,32 @@
     "model_dir": "models/asr/moss-transcribe-diarize",
     "model_type": "llm",
     "dependencies": {
-        "ndevice": [1],
-        "dev_mem": ["24g"]
+        "ndevice": [
+            1
+        ],
+        "dev_mem": [
+            "24g"
+        ]
     },
-    "support_platform": ["x86_64"],
-    "support_backend": ["xh2"],
+    "support_platform": [
+        "x86_64"
+    ],
+    "support_backend": [
+        "xh2"
+    ],
     "support_core_num": {
-        "xh2": [2]
+        "xh2": [
+            2
+        ]
     },
     "support_flow": {
-        "xh2": ["get_model", "quant", "compile", "demo", "perf"]
+        "xh2": [
+            "get_model",
+            "quant",
+            "compile",
+            "demo",
+            "perf"
+        ]
     },
     "support_hmatc": null,
     "perf_metrics": {
@@ -25,38 +41,84 @@
     },
     "get_model_params": {
         "xh2": {
-            "type": ["raw", "hmm"],
-            "download_dir": ["cached_models", "cached_models"],
-            "extract_dir": [null, "cached_models/hmm_xh2"],
-            "source_type": [null, null],
-            "model_name": ["moss-transcribe-diarize", "moss-transcribe-diarize"],
-            "model_size": ["0.9b", "0.9b"]
+            "type": [
+                "raw",
+                "hmm"
+            ],
+            "download_dir": [
+                "cached_models",
+                "cached_models"
+            ],
+            "extract_dir": [
+                null,
+                "cached_models/hmm_xh2"
+            ],
+            "source_type": [
+                null,
+                null
+            ],
+            "model_name": [
+                "moss-transcribe-diarize",
+                "moss-transcribe-diarize"
+            ],
+            "model_size": [
+                "0.9b",
+                "0.9b"
+            ]
         }
     },
     "quant_params": {
         "xh2": {
-            "model": ["cached_models/MOSS-Transcribe-Diarize"],
-            "model_name": ["moss-transcribe-diarize"],
-            "model_size": ["0.9b"],
-            "out-dir": ["cached_results/hmquant_xh2"]
+            "model": [
+                "cached_models/MOSS-Transcribe-Diarize"
+            ],
+            "model_name": [
+                "moss-transcribe-diarize"
+            ],
+            "model_size": [
+                "0.9b"
+            ],
+            "out-dir": [
+                "cached_results/hmquant_xh2"
+            ]
         }
     },
     "compile_params": {
         "xh2": {
-            "model_dir": ["cached_results/hmquant_xh2"],
-            "model_name": ["moss-transcribe-diarize"],
-            "model_size": ["0.9b"],
-            "stage": ["build"],
-            "j": ["24"],
-            "output_dir": ["cached_results/hmm_xh2"],
-            "context_length": ["131072"]
+            "model_dir": [
+                "cached_results/hmquant_xh2"
+            ],
+            "model_name": [
+                "moss-transcribe-diarize"
+            ],
+            "model_size": [
+                "0.9b"
+            ],
+            "stage": [
+                "build"
+            ],
+            "j": [
+                "24"
+            ],
+            "output_dir": [
+                "cached_results/hmm_xh2"
+            ],
+            "context_length": [
+                "131072"
+            ]
         }
     },
     "demo_params": {
         "xh2": {
-            "processor_path": ["cached_models/MOSS-Transcribe-Diarize"],
-            "model_name": ["moss-transcribe-diarize"],
-            "model_size": ["0.9b"],
+            "processor_path": [
+                "cached_models/MOSS-Transcribe-Diarize"
+            ],
+            "model_name": [
+                "moss-transcribe-diarize"
+            ],
+            "model_size": [
+                "0.9b"
+            ],
             "encode_path": [
                 "cached_results/hmm_xh2/moss-transcribe-diarize-0.9b_encode.hmm"
             ],
@@ -69,11 +131,12 @@
             "embedding_path": [
                 "cached_results/hmm_xh2/hmquant/quant_embedding.pt"
             ],
-            "lm_head_path": [
-                "cached_results/hmm_xh2/hmquant/lm_head.pt"
+            "do-argmax": [
+                "true"
             ],
-            "do-argmax": ["true"],
-            "ndevice": [null]
+            "ndevice": [
+                null
+            ]
         }
     },
     "perf_params": "demo"

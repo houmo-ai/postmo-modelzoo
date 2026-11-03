@@ -26,7 +26,7 @@
 - `quant_type=w8a8_sefp`
 - `workflow_config=workflows/xh2a/llm_models/moss_transcribe_diarize/0_9b/moss_transcribe_diarize.yaml`
 
-模型导出 `encode`、`prefill`、`decode` 三张图。encode 为固定 30s Whisper 窗；Host 侧完成 log-mel、音/文融合和 greedy `lm_head`。
+模型导出 `encode`、`prefill`、`decode` 三张图。encode 为固定 30s Whisper 窗；Host 侧完成 log-mel、音/文融合，并对语言模型输出的 logits 进行 greedy 解码。
 
 ### 资源要求
 
@@ -143,7 +143,6 @@ python3 demo.py \
   --decode_path output/xh2/moss-transcribe-diarize-0.9b_decode.hmm \
   --processor_path MOSS-Transcribe-Diarize \
   --embedding_path output/xh2/hmquant/quant_embedding.pt \
-  --lm_head_path output/xh2/hmquant/lm_head.pt \
   --audio ../../../data/audio/audio.mp3
 ```
 
