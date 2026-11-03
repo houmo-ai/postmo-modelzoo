@@ -354,7 +354,14 @@ class MiniCPMO45HmmBase:
 
         # The duplex demo skips the voice-prompt engines when it loads a cached voice.
         if "speaker" in self.engines:
-            self.campplus_seq_len = int(self.input_infos["speaker"]["input"].shape[1])
+            speaker_infos = self.input_infos["speaker"]
+            # Compiled graphs name the campplus fbank input `fbank_features`; older
+            # exports used the generic ONNX name `input`.
+            self.speaker_input_name = next(
+                (name for name in ("fbank_features", "input") if name in speaker_infos),
+                next(iter(speaker_infos)),
+            )
+            self.campplus_seq_len = int(speaker_infos[self.speaker_input_name].shape[1])
             tokenizer_infos = self.input_infos["speech2tokenizer"]
             self.speech_tokenizer_frames = int(tokenizer_infos["feats"].shape[-1])
             self.speech_tokenizer_mels = int(tokenizer_infos["feats"].shape[1])
@@ -523,7 +530,7 @@ class MiniCPMO45HmmBase:
         elif fbank.shape[0] < self.campplus_seq_len:
             fbank = torch.nn.functional.pad(fbank, (0, 0, 0, self.campplus_seq_len - fbank.shape[0]))
         speaker_embedding = torch.from_numpy(
-            self._run_engine("speaker", {"input": fbank.unsqueeze(0)})[0]
+            self._run_engine("speaker", {self.speaker_input_name: fbank.unsqueeze(0)})[0]
         ).reshape(1, -1)
 
         audio_24k = load_audio(ref_audio_path, PROMPT_MEL_SAMPLE_RATE)

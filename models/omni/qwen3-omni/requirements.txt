@@ -1,5 +1,8 @@
 --extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
 transformers==5.1.0
+# transformers 5.1.0 registers hub kernels without revision/version.
+# kernels 0.12.3 accepts that contract; newer releases reject it at import.
+kernels==0.12.3
 compressed-tensors
 qwen_omni_utils
 optimum
