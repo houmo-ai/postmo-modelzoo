@@ -16,6 +16,10 @@
 - 来源: [https://www.modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-35B-A3B](https://www.modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-35B-A3B)
 - 许可: Apache License 2.0 ([https://github.com/OpenBMB/MiniCPM-V/blob/main/LICENSE](https://github.com/OpenBMB/MiniCPM-V/blob/main/LICENSE))
 
+DSpark 只支持 35B-A3B。草稿权重来自 ModelScope，`--type raw --dspark` 下载，不随工程发布。`--model_size 1b --dspark` 会报错。
+
+- [OpenBMB/MiniCPM-V-4.7-35B-A3B-DSpark](https://www.modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-35B-A3B-DSpark)
+
 预训练模型在运行时下载，工程发布**不包含**该模型。
 
 本例只适用于xh2。
@@ -103,6 +107,9 @@ python3 get_model.py --type raw
 
 # 1B
 python3 get_model.py --type raw --model_size 1b
+
+# 目标模型和 DSpark 草稿权重一起下载
+python3 get_model.py --type raw --source_type modelscope --dspark
 ```
 
 如果仅查看演示结果，可选择下载芯片模型：
@@ -148,12 +155,22 @@ docker run -it --gpus all --pid=host -w /hmdd -v $PWD:/hmdd --shm-size 64g harbo
 ```bash
 source env.sh
 cd models/vlm/minicpm-v-4.7
-python3 ptq.py
+CUDA_VISIBLE_DEVICES=0 python3 ptq.py --work-dir work_dirs --output-dir output/xh2/hmquant
 ```
 
-`ptq.py` 默认读取 `config.yaml` 中的 35B-A3B AutoRound W4A8 配置，原始模型目录默认为 ModelScope 仓库名。可用 `--model-size 1b` 切换规格，`--token-capacity` 指定视觉 token 容量。
+必须用 `CUDA_VISIBLE_DEVICES` 只暴露一张卡。W5 head 校准会扫描全部可见 GPU，权重留在 `cuda:0`、激活落到另一张卡，多卡可见时会报 device mismatch。换卡时改这个变量，例如 `CUDA_VISIBLE_DEVICES=1`。
 
-W5 head 配置 `minicpm_v_4_7_moe_xh2a_w4a8_autoround_head_w5.yaml` 的 `quant` 为 `null`，不能从头量化。需要先完成 AutoRound 校准，再用 `--quanted-model-dir` 指向校准目录后导出。
+`ptq.py` 默认读取 `config.yaml` 中的 35B-A3B AutoRound W4A8 配置，原始模型目录默认为 ModelScope 仓库名。量化检查点和原始导出写入 `--work-dir`（默认 `work_dirs`），再按发布命名规则重命名到 `--output-dir`（默认 `output/xh2/hmquant`），成功后删除 `--work-dir`。已有导出目录可用 `--rename-only` 只做重命名，完成后同样删除 `--work-dir`。可用 `--model-size 1b` 切换规格，`--token-capacity` 指定视觉 token 容量。动态 ViT 不写固定 `image_size`；需要时用 `--image-size` 指定。
+
+通路验证用 `--skip-quant`：主干 `iters=0`，head `iters=1`，校准 2 条、长度 64，只检查流程，不代表精度。
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python3 ptq.py --skip-quant
+```
+
+`--dspark` 只支持 35B-A3B，改用 DSpark workflow，草稿权重目录由 `--dspark-model-dir` 指定（仍接受 `--dflash-model-dir`），默认是 `MiniCPM-V-4.7-35B-A3B-DSpark`。导出字段与 `minicpm_v_4_7_workflow.py` 一致：`spec_decode_mode=dspark`、`dspark_config.hf_model`、`num_draft_tokens=3`。未改路径时工作目录是 `work_dirs_dspark`，发布目录同样是 `output/xh2/hmquant`，会覆盖已有的普通导出。
+
+W5 head 配置包含完整的 AutoRound 量化参数；默认从头量化并导出。已有校准结果时，可用 `--quanted-model-dir` 指向该目录，跳过重复量化。
 
 ### 2.4 编译
 
@@ -217,16 +234,16 @@ MiniCPM-V 4.7 使用 python API 进行演示。
 
 ```bash
 # 默认 35B-A3B，纯文本推理
-python3 demo.py --question "介绍下存算一体的技术优势。" --max-new-tokens 50
+python3 demo.py --question "介绍下存算一体的技术优势。" --max-new-tokens 1024
 
 # 默认 16x，自动选择 m24/m49/m96/m176/m384
 python3 demo.py --image-path "${HOUMO_EXAMPLES_PATH}/data/pic/beach.jpeg" \
-  --question "介绍下图片" --max-new-tokens 50
+  --question "介绍下图片" --max-new-tokens 1024
 
 # 4x 档位
 python3 demo.py --downsample-mode 4x \
   --image-path "${HOUMO_EXAMPLES_PATH}/data/pic/beach.jpeg" \
-  --question "介绍下图片" --max-new-tokens 50
+  --question "介绍下图片" --max-new-tokens 1024
 ```
 
 3. DSpark 投机解码需先用 `get_model.py --dspark` 下载 DSpark 包，仅支持 35B-A3B。
@@ -257,7 +274,7 @@ bash test.sh --dspark
 
 ```bash
 Usage: test.sh [options]
-  -s, --step              Step to run: demo (default). Downloads HMM before Demo.
+  -s, --step              Step to run: demo (default), quant, build, or all.
   -name, --model_name     Model name: minicpm-v-4.7.
   -size, --model_size     Model size: 1b or 35b-a3b (default).
   --ndevice               Device count: 1. Prebuilt packages are single-device.
@@ -268,7 +285,7 @@ Usage: test.sh [options]
   -h, --help              Show this help message.
 ```
 
-`test.sh` 只跑纯文本 `demo.py`，不编译 dynamic ViT。`--dspark` 仅支持 35B-A3B；普通包与 DSpark 包共用 `output/xh2`，切换模式时不要加 `--skip_download`。`quant`、`build`、`all` 会报错退出。
+`demo` 只跑纯文本。`quant` 以 `CUDA_VISIBLE_DEVICES=0` 调 `ptq.py` 执行完整量化，`build` 用导出长度 8192 / 256 调 `build.py`。`--dspark` 仅支持 35B-A3B，量化时会一起下载 DSpark 草稿权重，并使用 `ptq.py` 默认的 `--dspark-model-dir`。普通包与 DSpark 包共用 `output/xh2`，切换模式时不要加 `--skip_download`。直接跑量化时同样只暴露一张卡：`CUDA_VISIBLE_DEVICES=0 python3 ptq.py`。
 
 ## 4 参考结果
 

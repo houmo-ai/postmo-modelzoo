@@ -38,6 +38,109 @@ import yaml
 from mrope_minicpmv4_7 import get_rope_index
 
 os.environ.setdefault("TORCHAO_FORCE_SKIP_LOADING_SO_FILES", "1")
+
+_PERF_SCOPES = (
+    "load vision",
+    "load prefill",
+    "load decode",
+    "load draft",
+    "vision",
+    "prefill",
+    "decode",
+    "draft context",
+    "draft slide",
+    "draft",
+    "verify",
+)
+_PERF_KEYS = {label: label.replace(" ", "_") for label in _PERF_SCOPES}
+
+
+def _perf_speed(scope: str, seconds: float, timings: dict) -> str:
+    if seconds <= 0:
+        return "-"
+    if scope == "prefill":
+        count, unit = int(timings.get("input_tokens", 0)), "tokens/s"
+    elif scope == "decode":
+        count, unit = int(timings.get("output_tokens", 0)), "tokens/s"
+    elif scope == "vision":
+        count, unit = int(timings.get("num_images", 0)), "images/s"
+    elif scope == "draft":
+        count, unit = int(timings.get("proposed_tokens", 0)), "proposals/s"
+    elif scope == "verify":
+        count, unit = int(timings.get("verify_tokens", 0)), "positions/s"
+    else:
+        return "-"
+    if count <= 0:
+        return "-"
+    return f"{count / seconds:.2f} {unit}"
+
+
+def _print_perf_report(root: str, timings: dict, extra: list[str] | None = None) -> None:
+    rows = []
+    for label in _PERF_SCOPES:
+        key = _PERF_KEYS[label]
+        if key not in timings:
+            continue
+        total_ms = float(timings.get(key, 0.0)) * 1000
+        rows.append((label, 1, total_ms, _perf_speed(key, total_ms / 1000, timings)))
+    headers = ("Scope", "Count", "Total(ms)", "Avg(ms)", "Min(ms)", "Max(ms)", "Speed")
+    rendered = []
+    for label, count, total_ms, speed in rows:
+        rendered.append(
+            (label, str(count), f"{total_ms:.3f}", f"{total_ms:.3f}", f"{total_ms:.3f}", f"{total_ms:.3f}", speed)
+        )
+    widths = [len(header) for header in headers]
+    for row in rendered:
+        for index, value in enumerate(row):
+            widths[index] = max(widths[index], len(value))
+
+    def line(row) -> str:
+        return "  ".join(
+            (f"{row[0]:<{widths[0]}}",) + tuple(f"{value:>{widths[index]}}" for index, value in enumerate(row[1:], 1))
+        )
+
+    print(f"Performance Summary: {root}")
+    print("\nTiming")
+    print(line(headers))
+    print("  ".join("-" * width for width in widths))
+    for row in rendered:
+        print(line(row))
+    input_tokens = int(timings.get("input_tokens", 0))
+    output_tokens = int(timings.get("output_tokens", 0))
+    decode_s = float(timings.get("decode", 0.0))
+    prefill_s = float(timings.get("prefill", 0.0))
+    e2e_s = prefill_s + decode_s
+    print("\nOverall Performance Metrics")
+    print(f"Input Tokens: {input_tokens}")
+    print(f"Output Tokens: {output_tokens}")
+    if prefill_s:
+        print(f"TTFT (Time To First Token): {prefill_s * 1000:.3f} ms")
+    if e2e_s:
+        print(f"E2E Latency (End-to-End): {e2e_s * 1000:.3f} ms")
+    if e2e_s and output_tokens:
+        print(f"E2E TPS (Throughput): {output_tokens / e2e_s:.2f} tokens/s")
+    if decode_s and output_tokens:
+        print(f"Decode TPS (Decode Throughput): {output_tokens / decode_s:.2f} tokens/s")
+    for item in extra or []:
+        print(item)
+
+
+def _print_dspark_perf(timings: dict) -> None:
+    proposed = int(timings.get("proposed_tokens", 0))
+    accepted = int(timings.get("accepted_draft_tokens", 0))
+    rounds = int(timings.get("rounds", 0))
+    decode_tokens = max(int(timings.get("output_tokens", 0)) - 1, 0)
+    _print_perf_report(
+        "minicpm_v_dspark",
+        timings,
+        extra=[
+            f"Decode Tokens: {decode_tokens}",
+            f"Proposed Tokens: {proposed}",
+            f"DSpark Acceptance Rate: {(accepted / proposed) if proposed else 0.0:.2%}",
+            f"DSpark Accepted Draft Tokens Per Round: {accepted / rounds if rounds else 0.0:.2f} tokens/round",
+            f"DSpark Emitted Tokens Per Round: {decode_tokens / rounds if rounds else 0.0:.2f} tokens/round",
+        ],
+    )
 logging.getLogger("torchao").setLevel(logging.ERROR)
 
 import transformers.utils as transformers_utils
@@ -329,26 +432,7 @@ class HmMiniCPMV47:
         self._unload_visual()
 
     def print_perf(self) -> None:
-        input_tokens = max(int(self.timings.get("input_tokens", 0)), 1)
-        output_tokens = max(int(self.timings.get("output_tokens", 0)), 1)
-
-        def row(name, key):
-            seconds = float(self.timings.get(key, 0.0))
-            millis = seconds * 1000
-            speed = ""
-            if key == "prefill":
-                speed = f"  {input_tokens / seconds:.2f} tps" if seconds else ""
-            elif key == "decode":
-                speed = f"  {output_tokens / seconds:.2f} tps" if seconds else ""
-            print(f"{name:<16} {millis:10.3f} ms{speed}")
-
-        print("\nperf")
-        row("load vision", "load_vision")
-        row("load prefill", "load_prefill")
-        row("load decode", "load_decode")
-        row("vision", "vision")
-        row("prefill", "prefill")
-        row("decode", "decode")
+        _print_perf_report("minicpm_v", self.timings)
 
 
 def _base_args() -> argparse.ArgumentParser:
@@ -621,6 +705,7 @@ class HmMiniCPMV47Dynamic(HmMiniCPMV47):
             self._merge_vision(input_ids, embeds, vision_outputs)
         self.timings["vision"] = vision_ms
         self.timings["vision_infer"] = vision_ms
+        self.timings["num_images"] = len(images)
         yield from self._generate_text(input_ids, embeds, position_ids, rope_deltas, max_new_tokens)
 
     def _generate_text(self, input_ids, embeds, position_ids, rope_deltas, max_new_tokens: int):
@@ -1102,10 +1187,11 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
             self._merge_vision(input_ids, embeds, vision_outputs)
         self.timings["vision"] = vision_ms
         self.timings["vision_infer"] = vision_ms
+        self.timings["num_images"] = len(images)
 
         token = self._prefill_text(input_ids, embeds, position_ids)
         generated = []
-        rounds = proposed = accepted_draft = 0
+        rounds = proposed = accepted_draft = verify_tokens = 0
         context = input_length
         rope_delta = int(rope_deltas[0, 0].item())
 
@@ -1131,6 +1217,7 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
             rounds += 1
             proposed += len(draft)
             accepted_draft += accepted
+            verify_tokens += len(predicted)
             emitted_draft = []
             stop_in_draft = False
             for draft_token in draft[:accepted]:
@@ -1160,28 +1247,11 @@ class HmMiniCPMV47DSpark(HmMiniCPMV47Dynamic):
         self.timings["output_tokens"] = len(generated)
         self.timings["rounds"] = rounds
         self.timings["proposed_tokens"] = proposed
+        self.timings["verify_tokens"] = verify_tokens
         self.timings["accepted_draft_tokens"] = accepted_draft
 
     def print_perf(self) -> None:
-        super().print_perf()
-        proposed = int(self.timings.get("proposed_tokens", 0))
-        accepted = int(self.timings.get("accepted_draft_tokens", 0))
-        rounds = max(int(self.timings.get("rounds", 0)), 1)
-        rate = 100.0 * accepted / proposed if proposed else 0.0
-        decode_s = float(self.timings.get("decode", 0.0))
-        output_tokens = max(int(self.timings.get("output_tokens", 0)) - 1, 0)
-        speed = output_tokens / decode_s if decode_s else 0.0
-        print(f"{'draft context':<16} {self.timings.get('draft_context', 0.0) * 1000:10.3f} ms")
-        print(
-            f"{'draft slide':<16} {self.timings.get('draft_slide', 0.0) * 1000:10.3f} ms ({self.timings.get('draft_slides', 0)} times)"
-        )
-        print(f"{'draft':<16} {self.timings.get('draft', 0.0) * 1000:10.3f} ms")
-        print(f"{'verify':<16} {self.timings.get('verify', 0.0) * 1000:10.3f} ms")
-        print(
-            f"dspark rounds={self.timings.get('rounds', 0)} "
-            f"accepted {accepted}/{proposed} ({rate:.1f}%) "
-            f"emitted/round={output_tokens / rounds:.2f} decode={speed:.2f} tps"
-        )
+        _print_dspark_perf(self.timings)
 
 
 def _resolve_embedding(args: argparse.Namespace, artifact_dir: Path) -> None:
@@ -1217,19 +1287,20 @@ def _resolve_dspark(args: argparse.Namespace) -> dict | None:
         return None
     with Path(args.config_path).open(encoding="utf-8") as stream:
         config = yaml.safe_load(stream)
-    name = args.model_name or config["default_model_name"]
-    size = args.model_size or config["default_model_size"]
-    dspark = config["model_configs"][name][size].get("dspark")
-    if not dspark:
-        raise ValueError(f"{name}-{size} has no dspark config in {args.config_path}")
+    try:
+        dspark = config["model_configs"][args.model_name][args.model_size].get("dspark")
+    except KeyError as error:
+        raise ValueError(f"unsupported model configuration: {args.model_name}-{args.model_size}") from error
+    if args.model_size != "35b-a3b" or not dspark:
+        raise ValueError(f"--dspark only supports {args.model_name}-35b-a3b, got {args.model_name}-{args.model_size}")
     return dspark
 
 
 def main() -> None:
     args = get_args().parse_args()
-    dspark = _resolve_dspark(args)
     explicit_embedding = args.embedding_path is not None
     args = _resolve_args(args)
+    dspark = _resolve_dspark(args)
     artifact_dir = Path(args.model_dir) if args.model_dir else OUTPUT_DIR
     prefix = f"{args.model_name}-{args.model_size}"
     # Text-only runs (the pre-compiled package, test.sh) have no dynamic gears.

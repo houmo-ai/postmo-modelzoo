@@ -135,7 +135,7 @@ def get_args() -> argparse.Namespace:
     parser.add_argument(
         "--dspark",
         action="store_true",
-        help="download the DSpark speculative decoding package",
+        help="with --type raw, download the DSpark draft checkpoint; with --type hmm, the compiled package",
     )
     return parser.parse_args()
 
@@ -164,12 +164,24 @@ def main() -> None:
 
     if args.dspark:
         dspark = model_config.get("dspark")
-        if not dspark:
-            raise ValueError(f"{model_name}-{model_size} has no dspark config in {args.config_path}")
-        # DSpark ships its own package with the same graph names; its keys override the
-        # base entry, and the base hmm_url must not leak into the DSpark download.
-        base = {key: value for key, value in model_config.items() if key != "hmm_url"}
-        model_config = {**base, **dspark}
+        if model_size != "35b-a3b" or not dspark:
+            raise ValueError(f"--dspark only supports {model_name}-35b-a3b, got {model_name}-{model_size}")
+        if args.file_type == "raw":
+            repos = dspark.get("modelscope_repo")
+            if not repos:
+                raise ValueError(f"{model_name}-{model_size} has no dspark modelscope_repo in {args.config_path}")
+            target_repos = model_config.get("modelscope_repo") or []
+            model_config = {**model_config, "modelscope_repo": [*target_repos, *repos]}
+        else:
+            # The compiled package is named from model_size and context_length, so
+            # the DSpark values select its archive. modelscope_repo stays on the
+            # target model: demo.py loads the tokenizer from that repository.
+            model_config = {
+                **model_config,
+                "hmm_url": dspark.get("hmm_url"),
+                "model_size": dspark.get("model_size", model_config.get("model_size")),
+                "context_length": dspark.get("context_length", model_config.get("context_length")),
+            }
 
     context_length = first_not_none(
         args.context_length, model_config.get("context_length", "256k")

@@ -82,13 +82,6 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--ncore", dest="ncore", type=int, default=None, help="core number")
     parser.add_argument("--batch", dest="batch", type=int, default=None, help="batch size")
     parser.add_argument("--context_length", dest="context_length", type=int, default=None, help="context_length")
-    parser.add_argument(
-        "--draft_context_length",
-        dest="draft_context_length",
-        type=int,
-        default=None,
-        help="KV length for the DSpark draft context graphs; defaults to context_length",
-    )
     parser.add_argument("--prefill_length", dest="prefill_length", type=int, default=None, help="prefill_length")
     parser.add_argument("--j", dest="j", type=int, default=int(multiprocessing.cpu_count() * 0.7), help="build parallel jobs")
     parser.add_argument("--stage", dest="stage", type=str, default="build", choices=["build", "test", "all"], help="build stage")
@@ -113,8 +106,6 @@ def get_args() -> argparse.Namespace:
     args.prefill_length = first_not_none(args.prefill_length, model_config.get("prefill_length", 256))
     if args.context_length is None:
         args.context_length = parse_context_length(model_config.get("context_length", "256k"))
-    if args.draft_context_length is None:
-        args.draft_context_length = args.context_length
     if args.context_length < 2048:
         _, vit_flash_attention = args.flash_attention
         args.flash_attention = (0, vit_flash_attention)
@@ -269,7 +260,7 @@ def discover_model_dirs(model_dir: str) -> ModelDirs:
             metadata = json.load(stream)
         llm = metadata["llm"]
         spec = llm.get("spec_decode") or {}
-        if spec and spec.get("mode") != "dflash":
+        if spec and spec.get("mode") not in {"dflash", "dspark"}:
             raise ValueError(f"Unsupported spec_decode mode for this build flow: {spec.get('mode')}")
         dflash_dirs = {}
         if spec:
@@ -297,7 +288,12 @@ def discover_model_dirs(model_dir: str) -> ModelDirs:
 
 
 def _find_model_hmonnx(model_dir: str) -> str:
-    """Visual gear exports place the graph in a hmonnx subdirectory."""
+    """Prefer the release graph name, then a legacy hmonnx subdirectory."""
+    release_graphs = sorted(glob.glob(os.path.join(model_dir, "*_with_act.onnx")))
+    if len(release_graphs) > 1:
+        raise RuntimeError(f"Expected one release ONNX in {model_dir}, found {release_graphs}")
+    if len(release_graphs) == 1:
+        return release_graphs[0]
     nested_dir = os.path.join(model_dir, "hmonnx")
     graph_dir = nested_dir if os.path.isdir(nested_dir) else model_dir
     graph = find_hmonnx_file(graph_dir)
@@ -344,18 +340,16 @@ def create_dflash_build_tasks(
     model_name: str,
     model_size: str,
     ndevice: int,
-    context_length: int,
 ) -> list[dict]:
     """Create the three DFlash draft build tasks (context/context_decode/decode)."""
-    # The draft is exported with flash_attention disabled, so its graphs have no
-    # FlashAttention nodes to map.
+    # Draft graphs keep their exported KV shape. Do not pass context_length:
+    # Xh2Exec would write it into modify_llm and reshape the draft cache.
     return [
         {
             "is_prefill": True,
             "hmonnx": _find_model_hmonnx(model_dirs.dflash_draft_context),
             "hmm_name": f"{model_name}-{model_size}_dflash_draft_context",
             "flash_attn": 0,
-            "context_length": context_length,
             "ndevice": ndevice,
         },
         {
@@ -363,12 +357,9 @@ def create_dflash_build_tasks(
             "hmonnx": _find_model_hmonnx(model_dirs.dflash_draft_context_decode),
             "hmm_name": f"{model_name}-{model_size}_dflash_draft_context_decode",
             "flash_attn": 0,
-            "context_length": context_length,
             "ndevice": ndevice,
         },
         {
-            # Draft decode KV and attn_mask are a fixed window, not the target
-            # context. Passing context_length reshapes attn_mask incorrectly.
             "hmonnx": _find_model_hmonnx(model_dirs.dflash_draft_decode),
             "hmm_name": f"{model_name}-{model_size}_dflash_draft_decode",
             "llm_batch": 1,
@@ -406,10 +397,11 @@ def execute_build_tasks(
     for build_kwargs in build_tasks:
         suffix = ".hmms" if build_kwargs.get("ndevice", 1) > 1 else ".hmm"
         model_path = Path(output_dir) / f'{build_kwargs["hmm_name"]}{suffix}'
+        print(f'\n===> {build_kwargs["hmm_name"]} build start...')
+        print(f'{build_kwargs["hmonnx"]} -> {model_path}')
         if not overwrite and model_path.is_file() and model_path.stat().st_size > 0:
             print(f"Skip existing model: {model_path}")
             continue
-        print(f'\n===> {build_kwargs["hmm_name"]} build start...')
         # This script owns reuse decisions, including explicit --overwrite.
         reuse_compile_results = os.environ.get("REUSE_COMPILE_RESULTS")
         os.environ["REUSE_COMPILE_RESULTS"] = "OFF"
@@ -450,7 +442,6 @@ def run_build_stage(args: argparse.Namespace) -> ModelDirs:
                 args.model_name,
                 args.model_size,
                 args.ndevice,
-                args.draft_context_length,
             )
         )
     execute_build_tasks(visual_tasks, args.output_dir, args.ncore, args.j, args.overwrite)

@@ -24,11 +24,13 @@ model_configs:
       ndevice: 1
       batch: 1
       prefill_length: 256
-      workflow_config: "workflows/xh2a/llm_models/minicpm_v_4_7/35b_a3b/minicpm_v_4_7_moe_xh2a_w4a8_autoround.yaml"
+      workflow_config: "workflows/xh2a/llm_models/minicpm_v_4_7/35b_a3b/minicpm_v_4_7_moe_xh2a_w4a8_autoround_head_w5.yaml"
       dspark:
+        modelscope_repo: ["OpenBMB/MiniCPM-V-4.7-35B-A3B-DSpark"]
         model_size: "35b-a3b-dspark"
         context_length: "128k"
         num_draft_tokens: 3
         verify_length: 4
         block_size: 15
         noise_token_id: 248076
+        workflow_config: "workflows/xh2a/llm_models/minicpm_v_4_7/35b_a3b/minicpm_v_4_7_moe_xh2a_w4a8_autoround_head_w5_dspark.yaml"

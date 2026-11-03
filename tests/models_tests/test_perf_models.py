@@ -125,6 +125,15 @@ def test_ocr_lprnet_perf(setup_logging) -> None:
     _perf_func("lprnet", setup_logging)
 
 
+@pytest.mark.minicpm_v_4dot7
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.perf
+def test_vlm_minicpm_v_4dot7_perf(setup_logging) -> None:
+    """test_vlm_minicpm_v_4dot7_perf"""
+    _perf_func("minicpm-v-4.7", setup_logging)
+
+
 @pytest.mark.mobilenetv2
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
