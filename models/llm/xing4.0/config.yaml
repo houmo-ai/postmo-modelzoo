@@ -1,0 +1,16 @@
+default_model_name: "xing4.0"
+default_model_size: "29b-a4b"
+
+model_configs:
+  xing4.0:
+    "29b-a4b":
+      model_name: "xing4.0"
+      model_size: "29b-a4b"
+      modelscope_repo: ["XingChen-AGI/Xing4.0-29B-A4B"]
+      output_dir: "output/xh2"
+      ncore: 2
+      ndevice: 1
+      context_length: "128k"
+      quant_type: "w4a8"
+      prefill_length: 256
+      workflow_config: "workflows/xh2a/llm_models/xing4_0/29b_a4b/xing4_0_29b_a4b_xh2a_w4a8.yaml"

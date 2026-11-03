@@ -1,0 +1,127 @@
+{
+    "obsolete": false,
+    "model_dir": "models/llm/xing4.0",
+    "model_type": "llm",
+    "dependencies": {
+        "ndevice": [
+            1
+        ],
+        "dev_mem": [
+            "24g"
+        ]
+    },
+    "support_platform": [
+        "x86_64"
+    ],
+    "support_backend": [
+        "xh2"
+    ],
+    "support_core_num": {
+        "xh2": [
+            2
+        ]
+    },
+    "support_flow": {
+        "xh2": [
+            "get_model",
+            "quant",
+            "compile",
+            "demo"
+        ]
+    },
+    "support_hmatc": null,
+    "get_model_params": {
+        "xh2": {
+            "type": [
+                "raw",
+                "hmm"
+            ],
+            "download_dir": [
+                "cached_models",
+                "cached_models"
+            ],
+            "extract_dir": [
+                null,
+                "cached_models/hmm_xh2_29b-a4b_128k_release"
+            ],
+            "context_length": [
+                null,
+                "128k"
+            ],
+            "ndevice": [
+                null,
+                "1"
+            ]
+        }
+    },
+    "quant_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_models/Xing4.0-29B-A4B"
+            ],
+            "work_dir": [
+                "work_dirs/ci_xing4_0_32k"
+            ],
+            "output_dir": [
+                "cached_results/hmquant_xh2_29b-a4b_32k"
+            ],
+            "context_length": [
+                "32k"
+            ],
+            "prefill_length": [
+                "256"
+            ]
+        }
+    },
+    "compile_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_results/hmquant_xh2_29b-a4b_32k"
+            ],
+            "output_dir": [
+                "cached_results/hmm_xh2_29b-a4b_32k"
+            ],
+            "context_length": [
+                "32768"
+            ],
+            "prefill_length": [
+                "256"
+            ],
+            "ndevice": [
+                "1"
+            ],
+            "ncore": [
+                "2"
+            ],
+            "stage": [
+                "build"
+            ]
+        }
+    },
+    "demo_params": {
+        "xh2": {
+            "model_dir": [
+                "cached_models/hmm_xh2_29b-a4b_128k_release"
+            ],
+            "ndevice": [
+                "1"
+            ],
+            "max-new-tokens": [
+                "128"
+            ],
+            "do-argmax": [
+                "true"
+            ]
+        }
+    },
+    "test_sh_params": [
+        [
+            "--step",
+            "demo",
+            "--context_length",
+            "128k",
+            "--model_dir",
+            "cached_models/hmm_xh2_29b-a4b_128k_release"
+        ]
+    ]
+}

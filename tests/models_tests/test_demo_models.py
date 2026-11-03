@@ -628,6 +628,15 @@ def test_asr_whisper_demo(setup_logging) -> None:
     _demo_func("whisper", setup_logging)
 
 
+@pytest.mark.xing4dot0
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.demo
+def test_llm_xing4dot0_demo(setup_logging) -> None:
+    """test_llm_xing4dot0_demo"""
+    _demo_func("xing4.0", setup_logging)
+
+
 @pytest.mark.yolo11m
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

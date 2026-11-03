@@ -182,6 +182,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | qwen_multibatch         | llm          | xh2    | ❌️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen_pipeline           | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | CoPaw-Flash-9B          | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
+| xing4.0                 | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | wan2.2                  | media_gen    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | z-image                 | media_gen    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | glm-ocr                 | ocr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |

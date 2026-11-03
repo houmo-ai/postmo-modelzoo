@@ -537,6 +537,19 @@ llm_ling-3.0-flash:
         args: all
   test:
     - llm_ling-3.0-flash_test
+llm_xing4.0:
+  include:
+    - models/llm/xing4.0
+    - tests/models_tests/model_configs/model_cfg_xing4.0.json
+  exclude:
+    - models/llm/xing4.0/README.MD
+  example_case:
+    - llm_xing4.0_test:
+        test_type: models_tests
+        script: xing4dot0
+        args: all
+  test:
+    - llm_xing4.0_test
 llm_qwen3.5:
   include:
     - models/llm/qwen3.5

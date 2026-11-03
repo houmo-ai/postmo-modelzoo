@@ -64,6 +64,7 @@ wan2dot2
 wemm_embedding
 wenet
 whisper
+xing4dot0
 yolo11m
 yolo12m
 yolo26m

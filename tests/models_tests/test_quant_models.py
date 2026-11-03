@@ -788,6 +788,19 @@ def test_asr_whisper_quant(setup_logging) -> None:
     _quant_func("whisper", setup_logging)
 
 
+@pytest.mark.xing4dot0
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.quant
+@pytest.mark.dependency(
+    name="test_quant_models.py::test_llm_xing4dot0_quant",
+    depends_on=["test_get_models.py::test_llm_xing4dot0_get_model"],
+)
+def test_llm_xing4dot0_quant(setup_logging) -> None:
+    """test_llm_xing4dot0_quant"""
+    _quant_func("xing4.0", setup_logging)
+
+
 @pytest.mark.yolo11m
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
