@@ -428,6 +428,7 @@ class Xh2Exec(BaseExec):
             dump_compiled_mlir=self.dump_compiled_mlir,
             skip_check=True,
             flash_attention=self.flash_attention,
+            codegen_backend=self._codegen_backend(self.cpp_backend),
         )
 
         span = time.time() - t_start
@@ -1436,6 +1437,16 @@ class Xh2Exec(BaseExec):
             logger.error(f"Failed to process hmonnx: {e}")
 
     @staticmethod
+    def _codegen_backend(cpp_backend):
+        """Map the hmatc cpp_backend name onto tcim codegen_backend."""
+        if cpp_backend is None:
+            return None
+        mapping = {"v1": "cpp-v1", "v2": "cpp-v2"}
+        if cpp_backend not in mapping:
+            logger.fatal(f"[build.cpp_backend] must be v1 or v2, got {cpp_backend}")
+        return mapping[cpp_backend]
+
+    @staticmethod
     def build_from_hmonnx(
         hmonnx,
         hmm_name=None,
@@ -1457,6 +1468,7 @@ class Xh2Exec(BaseExec):
         skip_mlir_compile=False,
         subgraph_repeat_hint=None,
         all_logits=False,
+        cpp_backend=None,
         work_dir=None,
         target="xh2",
         **kwargs,
@@ -1569,6 +1581,9 @@ class Xh2Exec(BaseExec):
         parallel_jobs = merged_kwargs.pop(
             "parallel_jobs", psutil.cpu_count(logical=False)
         )
+        codegen_backend = Xh2Exec._codegen_backend(cpp_backend)
+        if codegen_backend is not None:
+            merged_kwargs["codegen_backend"] = codegen_backend
         input_modify_llm = merged_kwargs.get("modify_llm") or {}
         build_modify_llm = build_kwargs.get("modify_llm") or {}
         merged_modify_llm = {**input_modify_llm, **build_modify_llm}

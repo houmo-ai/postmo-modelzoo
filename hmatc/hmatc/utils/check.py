@@ -138,6 +138,10 @@ def check_cfg(cfg):
     if parallel_jobs is not None and parallel_jobs < 1:
         logger.fatal(f"[build.parallel_jobs] must be >= 1, got {parallel_jobs}")
 
+    cpp_backend = build_cfg.get("cpp_backend")
+    if cpp_backend is not None and cpp_backend not in ("v1", "v2"):
+        logger.fatal(f"[build.cpp_backend] must be v1 or v2, got {cpp_backend}")
+
     return True
 
 
