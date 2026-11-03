@@ -1141,6 +1141,11 @@ class XH2LmRunner(object):
                 f"Invalid package-relative path for export entry "
                 f"{component_name!r}: {relative_path!r}"
             )
+        # Runtime resources (including alternative embedding formats) are not
+        # build inputs. Validate their metadata, but leave file checks to the
+        # stage that consumes them.
+        if component_type not in build_types:
+            return None
         artifact_path = os.path.join(hmquant_dir, *relative_path.split("/"))
         resolved_artifact_path = os.path.realpath(artifact_path)
         try:
@@ -1155,14 +1160,10 @@ class XH2LmRunner(object):
                 f"artifact directory: {relative_path!r}"
             )
         if os.path.islink(artifact_path) or not os.path.isfile(artifact_path):
-            if component_type == "tokenizer" and os.path.isdir(artifact_path):
-                return None
             logger.fatal(
                 f"Export entry {component_name!r} does not reference an "
                 f"existing regular file: {artifact_path}"
             )
-        if component_type not in build_types:
-            return None
         return {"path": resolved_artifact_path, "type": component_type}
 
     def discover_legacy_build_components(self, hmquant_dir):

@@ -53,6 +53,15 @@ def test_llm_deepseek_r1_qwen3_8b_perf(setup_logging) -> None:
     _perf_func("deepseek-r1-qwen3-8b", setup_logging)
 
 
+@pytest.mark.deepseek_v4_flash_0731
+@pytest.mark.ndevice_4
+@pytest.mark.dev_mem_48g
+@pytest.mark.perf
+def test_llm_deepseek_v4_flash_0731_perf(setup_logging) -> None:
+    """test_llm_deepseek_v4_flash_0731_perf"""
+    _perf_func("deepseek-v4-flash-0731", setup_logging)
+
+
 @pytest.mark.deepseek
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

@@ -95,6 +95,16 @@ def test_llm_deepseek_r1_qwen3_8b_get_model(setup_logging) -> None:
     _get_model_func("deepseek-r1-qwen3-8b", setup_logging)
 
 
+@pytest.mark.deepseek_v4_flash_0731
+@pytest.mark.ndevice_4
+@pytest.mark.dev_mem_48g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_llm_deepseek_v4_flash_0731_get_model")
+def test_llm_deepseek_v4_flash_0731_get_model(setup_logging) -> None:
+    """test_llm_deepseek_v4_flash_0731_get_model"""
+    _get_model_func("deepseek-v4-flash-0731", setup_logging)
+
+
 @pytest.mark.deepseek
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
@@ -652,6 +662,16 @@ def test_embedding_siglip2_get_model(setup_logging) -> None:
 def test_backbone_vit_get_model(setup_logging) -> None:
     """test_backbone_vit_get_model"""
     _get_model_func("vit", setup_logging)
+
+
+@pytest.mark.wall_oss_0dot5
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_vla_wall_oss_0dot5_get_model")
+def test_vla_wall_oss_0dot5_get_model(setup_logging) -> None:
+    """test_vla_wall_oss_0dot5_get_model"""
+    _get_model_func("wall-oss-0.5", setup_logging)
 
 
 @pytest.mark.wan2dot2

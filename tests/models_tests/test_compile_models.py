@@ -113,6 +113,19 @@ def test_llm_deepseek_r1_qwen3_8b_compile(setup_logging) -> None:
     _compile_func("deepseek-r1-qwen3-8b", setup_logging)
 
 
+@pytest.mark.deepseek_v4_flash_0731
+@pytest.mark.ndevice_4
+@pytest.mark.dev_mem_48g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_llm_deepseek_v4_flash_0731_compile",
+    depends_on=["test_quant_models.py::test_llm_deepseek_v4_flash_0731_quant"],
+)
+def test_llm_deepseek_v4_flash_0731_compile(setup_logging) -> None:
+    """test_llm_deepseek_v4_flash_0731_compile"""
+    _compile_func("deepseek-v4-flash-0731", setup_logging)
+
+
 @pytest.mark.deepseek
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
@@ -786,6 +799,19 @@ def test_embedding_siglip2_compile(setup_logging) -> None:
 def test_backbone_vit_compile(setup_logging) -> None:
     """test_backbone_vit_compile"""
     _compile_func("vit", setup_logging)
+
+
+@pytest.mark.wall_oss_0dot5
+@pytest.mark.ndevice_1
+@pytest.mark.dev_mem_24g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_vla_wall_oss_0dot5_compile",
+    depends_on=["test_quant_models.py::test_vla_wall_oss_0dot5_quant"],
+)
+def test_vla_wall_oss_0dot5_compile(setup_logging) -> None:
+    """test_vla_wall_oss_0dot5_compile"""
+    _compile_func("wall-oss-0.5", setup_logging)
 
 
 @pytest.mark.wan2dot2

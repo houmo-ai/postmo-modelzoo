@@ -1,0 +1,17 @@
+--extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+modelscope
+torch
+triton==3.4.0
+transformers==5.16.1
+numpy==2.2.6
+safetensors==0.8.0
+accelerate==1.13.0
+einops==0.8.2
+PyYAML==6.0.3
+onnx==1.18.0
+onnx-graphsurgeon==0.5.8
+sentencepiece==0.2.1
+onnxscript==0.6.2
+onnxsim==0.6.2
+ninja==1.13.0
+datasets==3.6.0

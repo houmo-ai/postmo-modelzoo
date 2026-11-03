@@ -1,0 +1,46 @@
+# HMATC 统一配置协议版本。
+version: 2
+# XH2 目标平台。
+target: xh2
+# 产物根目录；相对运行命令时的当前工作目录。
+save_dir: output
+
+model:
+  # xh2modelzoo 中注册的模型 ID。
+  model_id: deepseek-v4-flash-0731
+  # ModelScope 原始模型，供量化及导出读取。
+  model_dir: ./models/DeepSeek-V4-Flash-0731
+
+quant:
+  # 自动识别 checkpoint 的量化方法；该模型注册接口仅支持已有 checkpoint。
+  method: auto
+  # 注册 workflow 使用低内存导出。
+  low_memory: auto
+  # 注册的 W8/W4 混合权重及混合激活精度标识。
+  precision:
+    # W8 基座和 W4 routed experts。
+    weight: wmix
+    # 激活采用注册的混合精度标识。
+    activation: amix
+  # 与编译配置保持一致，单位为 token。
+  prefill_chunk_length: 256
+  # 最大上下文，与编译配置保持一致，256K token。
+  context_length: 262144
+
+build:
+  # 使用第二代 Flash Attention。
+  flash_attention: 0
+  # 每芯的计算核数。
+  ncore: 2
+  # 正式产物为四芯 HMMS。
+  ndevice: 4
+  # decode 仅支持 batch 1。
+  batch: 1
+  # 与导出的 prefill 长度一致。
+  prefill_chunk_length: null
+  # 与导出的上下文长度一致。
+  context_length: null
+  # 不提取跨组件公共子图。
+  enable_common_subgraph: false
+  # 每个组件交给编译器的并行任务数；组件之间仍顺序编译。
+  parallel_jobs: 16

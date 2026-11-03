@@ -1,0 +1,70 @@
+{
+    "obsolete": false,
+    "model_dir": "models/llm/deepseek-v4-flash-0731",
+    "model_type": "llm",
+    "hmatc_flow_version": 2,
+    "dependencies": {
+        "ndevice": [4],
+        "dev_mem": ["48g"]
+    },
+    "support_platform": ["x86_64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "quant", "compile", "demo", "perf"]
+    },
+    "support_hmatc": {
+        "xh2": ["hmquant", "hmbuild"]
+    },
+    "perf_metrics": {
+        "xh2": {
+            "x86_64": {
+                "prefill": 161.45,
+                "decode": 6.34,
+                "end2end": 2.82
+            }
+        }
+    },
+    "get_model_params": {
+        "xh2": {
+            "model_specs": ["./model_specs.yml", "./model_specs.yml"],
+            "type": ["raw", "hmm"],
+            "download_dir": ["cached_models", "cached_models"],
+            "extract_dir": [null, "cached_results/hmm_xh2_284b-a13b_256k"]
+        }
+    },
+    "hmquant_params": [
+        {
+            "config": "./configs/deepseek-v4-flash-0731.yml",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_284b-a13b_256k",
+                "model": {
+                    "model_dir": "cached_models/DeepSeek-V4-Flash-0731"
+                }
+            }
+        }
+    ],
+    "hmbuild_params": [
+        {
+            "config": "./configs/deepseek-v4-flash-0731.yml",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_284b-a13b_256k",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_284b-a13b_256k"
+            }
+        }
+    ],
+    "demo_params": {
+        "xh2": {
+            "model": ["cached_results/hmm_xh2_284b-a13b_256k"],
+            "device": ["0,1,2,3"]
+        }
+    },
+    "test_sh_params": {
+        "xh2": [
+            ["--step", "demo", "--skip_download", "--model", "cached_results/hmm_xh2_284b-a13b_256k", "--device", "0,1,2,3"]
+        ]
+    },
+    "perf_params": "demo"
+}

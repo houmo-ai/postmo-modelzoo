@@ -270,7 +270,7 @@ build:
   parallel_jobs: 4  # 可选，默认CPU物理核心数的一半；可在组件级覆盖
 
   # HMATC优先读取hmquant/export_meta_info.json，只编译type为hmonnx、prefill、decode的组件
-  # onnx、tokenizer、embedding、json作为运行资源保留，不交给编译器
+  # onnx、tokenizer、embedding、json不交给编译器；build仅校验其元数据格式与相对路径语法，不检查对应文件
   # export_meta_info.json不存在时，兼容旧产物：扫描hmquant直接子目录中的ONNX并从图中推断类型
   # 扫描不到组件、存在多个候选、ONNX无法读取或类型无法确定时会报错；类型无法确定时可显式配置type
   # components只配置需要局部覆盖或跳过编译的组件；名称对应清单条目，fallback时对应直接子目录名

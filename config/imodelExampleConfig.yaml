@@ -525,6 +525,18 @@ reconstruction_depthsplat:
 #####################################################
 # ====================== llm ====================== #
 #####################################################
+llm_deepseek-v4-flash-0731:
+  include:
+    - models/llm/deepseek-v4-flash-0731
+  exclude:
+    - models/llm/deepseek-v4-flash-0731/README.MD
+  example_case:
+    - llm_deepseek-v4-flash-0731_test:
+        test_type: models_tests
+        script: deepseek_v4_flash_0731
+        args: all
+  test:
+    - llm_deepseek-v4-flash-0731_test
 llm_ling-3.0-flash:
   include:
     - models/llm/ling-3.0-flash

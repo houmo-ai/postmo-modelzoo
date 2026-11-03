@@ -1,0 +1,29 @@
+# 默认发版名称。
+default_model_name: deepseek-v4-flash-0731
+# 默认发版规格。
+default_model_size: 284b-a13b
+
+model_configs:
+  deepseek-v4-flash-0731:
+    284b-a13b:
+      # 发版名称与规格独立于 xh2modelzoo 的 model_id。
+      model_name: deepseek-v4-flash-0731
+      model_size: 284b-a13b
+      # 绑定统一配置，不从文件名推导模型身份。
+      config_path: ./configs/deepseek-v4-flash-0731.yml
+      # 原始模型完整快照。
+      modelscope_repo:
+        - repo_id: deepseek-ai/DeepSeek-V4-Flash-0731
+          local_dir: ./models/DeepSeek-V4-Flash-0731
+      # 原有发版标签；实际权重为 W8/W4 混合精度。
+      quant_type: w4a8
+      # 上下文长度，256K token。
+      context_length: 256k
+      # prefill 长度，单位 token。
+      prefill_length: 256
+      # 每芯计算核数。
+      ncore: 2
+      # 发版的芯片数。
+      ndevice: 4
+      # 发版 batch。
+      batch: 1

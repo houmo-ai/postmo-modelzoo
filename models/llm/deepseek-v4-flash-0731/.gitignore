@@ -1,0 +1,5 @@
+__pycache__
+models
+output/
+*.log
+deepseek_v4_flash_venv

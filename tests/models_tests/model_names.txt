@@ -5,6 +5,7 @@ cosyvoice3
 ct_transformer
 deepseek
 deepseek_r1_qwen3_8b
+deepseek_v4_flash_0731
 depthsplat
 dinov3_base
 efficientnet
@@ -60,6 +61,7 @@ sdxl
 sensevoice
 siglip2
 vit
+wall_oss_0dot5
 wan2dot2
 wemm_embedding
 wenet
