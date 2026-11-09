@@ -3,4 +3,9 @@ modelscope
 PyYAML
 transformers==5.16.1
 torchao==0.17.0
+kernels==0.12.3
 py-cpuinfo
+loguru
+numpy
+pillow
+torch
