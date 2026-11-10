@@ -3,5 +3,11 @@ modelscope
 PyYAML
 flash-linear-attention
 transformers==5.16.1
+kernels==0.12.3
 torchao==0.17.0
 py-cpuinfo
+accelerate==1.13.0
+datasets==3.6.0
+einops==0.8.2
+ninja==1.13.0
+sentencepiece==0.2.1
