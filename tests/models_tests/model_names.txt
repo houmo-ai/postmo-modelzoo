@@ -51,6 +51,7 @@ qwen3_vl_reranker
 qwen3_vl_reranker_tool_test
 qwen3dot5
 qwen3dot5_tool_test
+qwen3dot8_flash_next
 qwen_agentworld
 qwen_multibatch
 qwen_pipeline

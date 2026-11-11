@@ -1,0 +1,21 @@
+# Copyright (c) 2026 HOUMO AI
+# SPDX-License-Identifier: Apache-2.0
+
+default_model_name: "qwen3.8"
+default_model_size: "flash-next"
+
+model_configs:
+  qwen3.8:
+    "flash-next":
+      modelscope_repo: ["Qwen/Qwen3.8-Flash-Next"]
+      model_name: "qwen3.8"
+      model_size: "flash-next"
+      version: "v1.6.0"
+      output_dir: "output/xh2"
+      quant_type: "w4a8"
+      ncore: 2
+      ndevice: 4
+      batch: 1
+      context_length: "256k"
+      prefill_length: 256
+      workflow_config: "workflows/xh2a/llm_models/qwen4_exp/flash_next/qwen3_8_flash_next_unified.yaml"

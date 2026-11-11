@@ -564,6 +564,16 @@ def test_llm_qwen3dot5_tool_test_get_model(setup_logging) -> None:
     _get_model_func("qwen3.5_tool_test", setup_logging)
 
 
+@pytest.mark.qwen3dot8_flash_next
+@pytest.mark.ndevice_4
+@pytest.mark.dev_mem_48g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_vlm_qwen3dot8_flash_next_get_model")
+def test_vlm_qwen3dot8_flash_next_get_model(setup_logging) -> None:
+    """test_vlm_qwen3dot8_flash_next_get_model"""
+    _get_model_func("qwen3.8-flash-next", setup_logging)
+
+
 @pytest.mark.qwen3
 @pytest.mark.ndevice_2
 @pytest.mark.dev_mem_24g

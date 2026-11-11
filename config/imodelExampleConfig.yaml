@@ -657,6 +657,18 @@ vla_pi0.5:
 #####################################################
 # ====================== vlm ====================== #
 #####################################################
+vlm_qwen3.8-flash-next_test:
+  include:
+    - models/vlm/qwen4
+  exclude:
+    - models/vlm/qwen4/README.md
+  example_case:
+    - vlm_qwen3.8-flash-next_test:
+        test_type: models_tests
+        script: qwen3dot8_flash_next
+        args: all
+  test:
+    - vlm_qwen3.8-flash-next_test
 vlm_minicpm-v-4.7:
   include:
     - models/vlm/minicpm-v-4.7
@@ -1046,6 +1058,7 @@ models_tests:
     - embedding_bge_test
     - llm_qwen3.5_tool_test
     - tts_qwen3_tts_test
+    - vlm_qwen3.8-flash-next_test
     # - vlm_gemma4_test
     - media_gen_z_image_turbo_test
     - ocr_glm-ocr_test

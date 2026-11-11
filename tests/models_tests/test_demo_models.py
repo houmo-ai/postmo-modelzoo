@@ -511,6 +511,15 @@ def test_llm_qwen3dot5_tool_test_demo(setup_logging) -> None:
     _demo_func("qwen3.5_tool_test", setup_logging)
 
 
+@pytest.mark.qwen3dot8_flash_next
+@pytest.mark.ndevice_4
+@pytest.mark.dev_mem_48g
+@pytest.mark.demo
+def test_vlm_qwen3dot8_flash_next_demo(setup_logging) -> None:
+    """test_vlm_qwen3dot8_flash_next_demo"""
+    _demo_func("qwen3.8-flash-next", setup_logging)
+
+
 @pytest.mark.qwen3
 @pytest.mark.ndevice_2
 @pytest.mark.dev_mem_24g
