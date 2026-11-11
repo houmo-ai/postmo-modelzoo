@@ -333,6 +333,7 @@ def create_main_build_tasks(
 ) -> list[dict]:
     return [
         {
+            "is_prefill": True,
             "hmonnx": find_hmonnx_file(model_dirs.prefill),
             "hmm_name": f"{model_name}-{model_size}_prefill",
             "flash_attn": llm_flash_attention,
