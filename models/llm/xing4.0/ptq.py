@@ -67,6 +67,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--quant_dir", type=Path, default=None, help="quantized HF directory; defaults to work_dir/xing4_0_quant")
     parser.add_argument("--export_dir", type=Path, default=None, help="HMONNX directory; defaults to output_dir for golden-only, otherwise work_dir/xing4_0_export")
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument(
+        "--offload",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="enable GPTQModel disk offload during quantization (default: enabled; use --no-offload to disable)",
+    )
     parser.add_argument("--overwrite", action="store_true", help="replace an existing export directory")
     parser.add_argument("--bits", type=int, default=None, help="override quant.bits in the workflow YAML")
     phases = parser.add_mutually_exclusive_group()
@@ -226,6 +232,9 @@ def main() -> None:
         overrides = {"quant.bits": args.bits} if args.bits is not None else {}
         if args.export_only or args.export_from_quanted_model:
             overrides["quant"] = None
+        else:
+            overrides["quant.offload_to_disk"] = args.offload
+            print(f"GPTQModel disk offload: {'enabled' if args.offload else 'disabled'}", flush=True)
         quantized = workflow.quant(
             output_dir=str(args.quant_dir), device=args.device, config_overrides=overrides
         )
