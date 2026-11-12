@@ -100,6 +100,24 @@ DUPLEX_TOP_K = 100
 DUPLEX_TOP_P = 0.8
 DUPLEX_REPETITION_PENALTY = 1.05
 DUPLEX_REPETITION_WINDOW = 512
+# First-audible optimization (Plan 1): the first speaking unit of a turn often
+# yields only one or two spoken tokens, so its TTS chunk is padded to the
+# Token2Wav first-chunk threshold with silence codes and the real codes slip to
+# the next unit, which pushes the first audible speech one unit (~1 s) behind the
+# first waveform. To keep the first audible close to the first audio, the first
+# speaking unit must produce at least ``DUPLEX_FIRST_UNIT_MIN_SPOKEN`` spoken
+# tokens: while it is below the floor the independent ``<|chunk_eos|>`` first draw
+# is declined so decoding continues. Blocking ``<|chunk_eos|>`` alone pushes the
+# model toward ``<|turn_eos|>`` instead of more text (it would truncate the
+# reply). With the default ``--first_unit_no_barge=unit``, ``<|turn_eos|>`` stays
+# blocked throughout the first speaking unit, even after the floor is met;
+# only ``<|chunk_eos|>`` is released at the floor. The ``floor`` policy releases
+# both at the floor, while ``off`` never blocks ``<|turn_eos|>``.
+# ``DUPLEX_FIRST_UNIT_MAX_SPOKEN``
+# caps the first unit so holding off its end does not let it run long and delay
+# the TTS. Later units keep the original behaviour (they may end or yield at once).
+DUPLEX_FIRST_UNIT_MIN_SPOKEN = 4
+DUPLEX_FIRST_UNIT_MAX_SPOKEN = 8
 
 # Duplex TTS (``MiniCPMODuplex.streaming_generate``): one unit yields 25 codes
 # (1 s of speech); the 26th sampled code is discarded, as ``generate_chunk`` does.
@@ -301,6 +319,23 @@ def get_args() -> argparse.Namespace:
                         "0 lets the reply run until <|turn_eos|> or the LLM context is full")
     p.add_argument("--decode_mode", type=str, default="sampling", choices=["sampling", "greedy"],
                    help="duplex text decoding mode (official default: sampling)")
+    p.add_argument("--legacy_first_unit", action="store_true",
+                   help="restore the original first-speaking-unit behaviour: do not force extra spoken "
+                        "tokens and do not block <|turn_eos|>, and left-pad a short first TTS chunk with "
+                        "silence codes. Default (flag off): keep the first unit speaking to the min floor, "
+                        "block its <|turn_eos|>, and cap it, so the first audible speech stays in this unit")
+    p.add_argument("--first_unit_min_spoken", type=int, default=DUPLEX_FIRST_UNIT_MIN_SPOKEN,
+                   help="Plan 1: min spoken tokens on a turn's first speaking unit so its TTS chunk "
+                        "clears the Token2Wav first-chunk threshold without silence padding (0 disables)")
+    p.add_argument("--first_unit_max_spoken", type=int, default=DUPLEX_FIRST_UNIT_MAX_SPOKEN,
+                   help="Plan 1: hard cap on spoken tokens of a turn's first speaking unit; at the cap the "
+                        "unit ends with <|chunk_eos|> so a long first unit does not delay the TTS")
+    p.add_argument("--first_unit_no_barge", type=str, default="unit",
+                   choices=["unit", "floor", "off"],
+                   help="Plan 1: block <|turn_eos|> on a turn's first speaking unit for the whole unit "
+                        "('unit', default: still blocked after the min-spoken floor is met), "
+                        "only until the floor is met ('floor'), or never ('off'); "
+                        "ignored when --legacy_first_unit is set")
     p.add_argument("--listen_while_user_speaks", action="store_true",
                    help="force <|listen|> until the user's last speech unit (official force_listen); "
                         "asr/translate always do")
@@ -527,7 +562,6 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         super()._init_engine_meta()
         audio_state = self.cache_state["audio_prefill"]
         self.audio_cache_names = audio_state.names
-        self.audio_cache_shape = audio_state.shape
         prefill_audio = self.input_infos["audio_prefill"]
         self.audio_prefill_frames = int(prefill_audio["input_features"].shape[-1])
         self.audio_decode_frames = int(self.input_infos["audio_decode"]["input_features"].shape[-1])
@@ -607,21 +641,6 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         )
         self.processor.reset_streaming()
 
-    def _commit_audio_cache(self, role: str, past: int, current: int) -> None:
-        """Copy the rows appended by this run into the shared ``past_*`` buffers.
-
-        ``present_*`` holds the past rows, the new rows and scratch beyond them;
-        only ``[past, past + current)`` is new, so a device-side ROI copy of those
-        rows advances the cache without touching the host.
-        """
-        batch, heads, _, dim = self.audio_cache_shape
-        start, shape = [0, 0, past, 0], [batch, heads, current, dim]
-        engine = self.engines[role]
-        target_engine = self.engines["audio_prefill"]
-        for name in self.audio_cache_names:
-            present = engine.get_dev_output(name.replace("past_", "present_", 1))
-            present.select_roi(start, shape).copy_to(target_engine.get_dev_input(name).select_roi(start, shape))
-
     def run_audio_chunk(self, mel: torch.Tensor) -> torch.Tensor:
         """Encode one streaming mel chunk into its audio token embeddings.
 
@@ -629,6 +648,15 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         later chunks use the decode graph with a 2-frame prefix overlap. When the
         encoder cache would overflow it is reset and the chunk keeps the decode
         geometry, as the official ``get_audio_embedding_streaming`` does.
+
+        Both graphs append this chunk's rows in place to the shared ``past_*``
+        device buffers, so nothing has to be committed afterwards: the ``KVcache``
+        node writes ``[valid_length, valid_length + current_length)`` of its
+        ``past_*`` input and attention reads that same buffer. Their ``present_*``
+        outputs are a separate full-capacity copy whose rows beyond the valid
+        length hold scratch values (NaN and +-3.4e38), so they must not be bound
+        onto the ``past_*`` buffers: the additive mask cannot suppress a NaN and
+        the scratch magnitudes overflow the FP16 attention MatMul.
         """
         valid_frames = int(mel.shape[-1])
         use_prefill = self.audio_cache_length == 0
@@ -658,7 +686,6 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             "attention_mask": mask,
         }
         hidden = torch.from_numpy(self._run_engine(role, feed)[0])
-        self._commit_audio_cache(role, past, current)
         self.audio_cache_length = past + current
 
         # The graph pools in-graph; slice to the HF token count of the chunk.
@@ -821,6 +848,8 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
 
         self.decode_history: List[int] = []
         self.current_turn_ended = True
+        # Plan 1: no speaking unit has been produced in the current turn yet.
+        self.turn_has_spoken = False
         self.unit_index = 0
         if self.generate_audio:
             self.tts_turn_open = False
@@ -875,13 +904,20 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             self.llm_append(self._embed_text(text))
         return logits
 
-    def _duplex_decode(self, logits: np.ndarray) -> int:
+    def _duplex_decode(
+        self, logits: np.ndarray, block_chunk_eos: bool = False, block_turn_eos: bool = False
+    ) -> int:
         """Reproduce ``StreamDecoder.decode``.
 
         ``<|chunk_eos|>`` gets an independent first draw on the raw distribution;
         otherwise it is forbidden with the other blocked tokens, the repetition
         penalty divides the logits of recent tokens, and top-k/top-p sampling
-        picks the token.
+        picks the token. ``block_chunk_eos`` (Plan 1) declines that independent
+        first draw, and ``block_turn_eos`` forbids ``<|turn_eos|>`` in the
+        fall-through path, so the turn's first speaking unit keeps producing
+        spoken tokens instead of ending the chunk or the turn before the
+        Token2Wav first-chunk floor is met. ``<|listen|>`` is handled by the
+        caller (turned into ``<|tts_bos|>`` while the turn is open).
         """
         scores = torch.from_numpy(np.asarray(logits, dtype=np.float32)).reshape(1, -1).clone()
         sampling = self.args.decode_mode == "sampling"
@@ -889,10 +925,12 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             first = int(torch.multinomial(torch.softmax(scores[0], dim=-1), 1, generator=self.text_generator))
         else:
             first = int(torch.argmax(scores[0]))
-        if first == self.chunk_eos_token_id:
+        if first == self.chunk_eos_token_id and not block_chunk_eos:
             return first
 
         scores[:, self.forbidden_token_ids] = -float("inf")
+        if block_turn_eos:
+            scores[:, self.turn_eos_token_id] = -float("inf")
         if DUPLEX_REPETITION_PENALTY != 1.0 and self.decode_history:
             recent = torch.tensor(sorted(set(self.decode_history[-DUPLEX_REPETITION_WINDOW:])), dtype=torch.long)
             scores[0, recent] /= DUPLEX_REPETITION_PENALTY
@@ -935,17 +973,46 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         is_listen = False
         end_of_turn = False
         slots = self.args.max_new_speak_tokens_per_chunk
+        # Plan 1: a turn's first speaking unit keeps at least ``min_spoken`` spoken
+        # tokens so its TTS chunk clears the Token2Wav first-chunk threshold
+        # without silence padding, and at most ``max_spoken`` so holding its end
+        # off does not let it run long and delay the TTS. ``first_speak`` is known
+        # now because ``turn_has_spoken`` is set only after a speaking unit ends.
+        # ``--legacy_first_unit`` turns all of this off (original behaviour).
+        first_speak = not self.turn_has_spoken and not self.args.legacy_first_unit
+        min_spoken = min(self.args.first_unit_min_spoken, max(0, slots - 2)) if first_speak else 0
+        max_spoken = self.args.first_unit_max_spoken if first_speak else 0
+        no_barge = self.args.first_unit_no_barge if first_speak else "off"
         self.last_unit_tokens: List[int] = []
         for step in range(slots):
-            if step == slots - 1:
+            # End the unit at the last decode slot, or (first speaking unit) once
+            # it reaches the spoken-token cap, with <|chunk_eos|>.
+            cap_reached = max_spoken > 0 and len(results) >= max_spoken
+            if step == slots - 1 or cap_reached:
                 self.llm_feed_token(self.chunk_eos_token_id)
                 self.last_unit_tokens.append(self.chunk_eos_token_id)
                 break
             if force_listen:
                 token = self.listen_token_id
             else:
+                # Below the first-unit floor, hold off <|chunk_eos|> (its draw
+                # would otherwise end the chunk) so the unit keeps producing text.
+                below_floor = min_spoken > 0 and step >= 1 and len(results) < min_spoken
+                # Blocking <|chunk_eos|> alone pushes the model to <|turn_eos|>
+                # (which would truncate the reply on its first spoken unit), so a
+                # turn's first speaking unit also blocks <|turn_eos|>: for the
+                # whole unit ("unit", fixes the truncation and defers barge-in to
+                # a later unit) or only until the floor is met ("floor").
+                if no_barge == "unit":
+                    block_turn_eos = step >= 1 and not end_of_turn
+                elif no_barge == "floor":
+                    block_turn_eos = below_floor
+                else:
+                    block_turn_eos = False
                 with self._timed("llm_sampling"):
-                    token = self._duplex_decode(logits)
+                    token = self._duplex_decode(
+                        logits, block_chunk_eos=below_floor, block_turn_eos=block_turn_eos
+                    )
                 if token == self.listen_token_id and not self.current_turn_ended:
                     token = self.tts_bos_token_id
             self.last_unit_tokens.append(token)
@@ -963,6 +1030,12 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
                 self.current_turn_ended = True
             if step != 0:
                 results.append((token, hidden))
+        # Track whether the current turn has produced a speaking unit: a new turn
+        # (after <|turn_eos|>) must apply the first-unit spoken floor again.
+        if end_of_turn:
+            self.turn_has_spoken = False
+        elif not is_listen:
+            self.turn_has_spoken = True
         # Official ``streaming_generate`` prefills ``</unit>`` here and discards
         # its logits. It joins the next unit's prefill instead: the KV holds
         # the same tokens at the same positions, and one prefill call per unit
@@ -1560,16 +1633,15 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         Codes join the look-ahead buffer. Normally each 25+3 codes run one
         Token2Wav chunk; the first unit of a turn flushes whatever is available
         (at least 3+5 codes) so speech starts at once, and the end of the turn
-        flushes the rest. A mid-turn waveform shorter than 1 s is left-padded.
+        flushes the rest. The waveform is returned at the length Token2Wav
+        actually produced; no silence samples are padded onto it.
 
         Deviation: when the first unit of a turn yields too few codes for that
         first chunk (e.g. a one-character unit), the buffer is left-padded with
         silence codes up to the threshold, so the turn's first waveform comes
-        out in this unit instead of the next one. The padded chunk outputs only
-        silence codes (the real codes stay in the look-ahead), so it is returned
-        as is, without the 1 s left padding, and flagged ``silence_only``: a
-        real-time player finishes it long before the next unit is ready, and the
-        speech onset in the next unit is unchanged.
+        out in this unit instead of the next one (keeps TTFA within the unit).
+        The padded chunk emits only silence codes (the real codes stay in the
+        look-ahead) and is flagged ``silence_only``.
         """
         chunk = TOKEN2WAV_CHUNK_CODES + self.pre_lookahead
         self.token2wav_buffer.extend(codes)
@@ -1580,6 +1652,7 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         if force_flush and codes and not end_of_turn and len(self.token2wav_buffer) < first_chunk:
             pad = first_chunk - len(self.token2wav_buffer)
             self.token2wav_buffer = [STREAM_SILENCE_TOKEN] * pad + self.token2wav_buffer
+        force_flush = force_flush or self.t2w.hift_speech.shape[-1] == 0
         if force_flush:
             while len(self.token2wav_buffer) >= first_chunk:
                 count = min(chunk, len(self.token2wav_buffer))
@@ -1601,8 +1674,6 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         if all(code == STREAM_SILENCE_TOKEN for code in emitted):
             self._waveform_silence_only = True
             return waveform
-        if not end_of_turn and len(waveform) < TOKEN2WAV_SAMPLE_RATE:
-            waveform = np.pad(waveform, (TOKEN2WAV_SAMPLE_RATE - len(waveform), 0))
         return waveform
 
     # ─────────────────────────────────── public ───────────────────────────── #
@@ -1754,14 +1825,23 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
 # Outputs
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_timeline(results: Sequence[DuplexUnitResult], total_units: int) -> np.ndarray:
-    """AI output track as the official ``generate_ai_audio_file`` lays it out:
-    unit ``i`` plays from ``i + 1`` s, overlapping chunks are summed."""
-    placed = [(r.unit, r.waveform) for r in results if r.waveform is not None]
-    end = max([total_units] + [unit + 1 + len(w) / TOKEN2WAV_SAMPLE_RATE for unit, w in placed])
-    track = np.zeros(int(math.ceil(end * TOKEN2WAV_SAMPLE_RATE)), dtype=np.float32)
-    for unit, waveform in placed:
-        start = (unit + 1) * TOKEN2WAV_SAMPLE_RATE
-        track[start : start + len(waveform)] += waveform
+    """Place actual-length packets on unit arrivals, serializing overlapping audio.
+
+    Short packets leave a genuine gap until the next unit; they are not stretched
+    or left-padded. Long end-of-turn packets must finish before the next plays.
+    This is the unit-aligned media track, not the compute-latency replay.
+    """
+    placed = []
+    end = 0
+    for result in results:
+        if result.waveform is None:
+            continue
+        start = max((result.unit + 1) * TOKEN2WAV_SAMPLE_RATE, end)
+        placed.append((start, result.waveform))
+        end = start + len(result.waveform)
+    track = np.zeros(max(total_units * TOKEN2WAV_SAMPLE_RATE, end), dtype=np.float32)
+    for start, waveform in placed:
+        track[start : start + len(waveform)] = waveform
     return np.clip(track, -1.0, 1.0)
 
 
@@ -1775,7 +1855,7 @@ def collect_turns(results: Sequence[DuplexUnitResult]) -> List[Dict[str, Any]]:
         if current is None:
             current = {"start_unit": result.unit, "text": "", "waveforms": []}
         current["text"] += result.text
-        # The padded lead-in chunk is only silence ahead of the turn's speech.
+        # Exclude pure silence-code packets from the standalone turn audio.
         if result.waveform is not None and not result.silence_only:
             current["waveforms"].append(result.waveform)
         if result.end_of_turn:
@@ -1846,7 +1926,7 @@ def response_latencies(
     starts each unit's waveform once it is ready (``audio_ready``) and the
     previous one has finished, and the latency ends at the first sample whose
     10 ms RMS exceeds ``audible_rms``. It includes the silence the waveform
-    starts with (left padding, prefix silence codes, TTS onset).
+    starts with (model-generated silence, HiFT lead-in and TTS onset).
     ``segment_spans`` holds ``(first result index, result count, speech units)``.
     """
     starts, previous_end = [], 0.0

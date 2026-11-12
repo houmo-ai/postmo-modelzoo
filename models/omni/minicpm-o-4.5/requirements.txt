@@ -3,3 +3,5 @@ transformers==4.57.6
 vector-quantize-pytorch
 vocos
 moviepy
+minicpmo-utils==1.0.6
+hyperpyyaml

@@ -21,12 +21,63 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import importlib.metadata
 import importlib.util
 import os
+import re
 import shutil
+import sys
 from pathlib import Path
 
-from hmatc.utils.utils import first_not_none, get_model_configs
+
+def _register_source_gptqmodel_metadata() -> None:
+	"""Expose package metadata for a gptqmodel imported from source via PYTHONPATH.
+
+	env.sh puts hmodel/gptqmodel on PYTHONPATH without installing it, so there is no
+	dist-info/egg-info. transformers' is_gptqmodel_available() and the GPTQ quantizer
+	rely on importlib.metadata.version("gptqmodel") and would treat it as missing.
+	Must run before transformers is imported (it caches availability at import time).
+	"""
+	try:
+		importlib.metadata.version("gptqmodel")
+		return  # properly installed, nothing to do
+	except importlib.metadata.PackageNotFoundError:
+		pass
+	spec = importlib.util.find_spec("gptqmodel")
+	if spec is None or not spec.submodule_search_locations:
+		return
+	pkg_dir = Path(next(iter(spec.submodule_search_locations)))
+	version = "0.0.0"
+	version_file = pkg_dir / "version.py"
+	if version_file.is_file():
+		match = re.search(r"__version__\s*=\s*['\"]([^'\"]+)['\"]", version_file.read_text())
+		if match:
+			version = match.group(1)
+	metadata_text = f"Metadata-Version: 2.1\nName: gptqmodel\nVersion: {version}\n"
+
+	class _SourceGPTQModelDistribution(importlib.metadata.Distribution):
+		def read_text(self, filename):
+			return metadata_text if filename in ("METADATA", "PKG-INFO") else None
+
+		def locate_file(self, path):
+			return pkg_dir.parent / path
+
+	class _SourceGPTQModelFinder(importlib.metadata.DistributionFinder):
+		def find_spec(self, *args, **kwargs):
+			return None
+
+		def find_distributions(self, context=importlib.metadata.DistributionFinder.Context()):
+			name = context.name
+			if name is None or name.replace("-", "_").lower() == "gptqmodel":
+				return iter([_SourceGPTQModelDistribution()])
+			return iter(())
+
+	sys.meta_path.append(_SourceGPTQModelFinder())
+
+
+_register_source_gptqmodel_metadata()
+
+from hmatc.utils.utils import first_not_none, get_model_configs  # noqa: E402
 
 HOUMO_TARGET = os.getenv("HOUMO_TARGET", "xh2")
 assert HOUMO_TARGET == "xh2", f"Unsupported HOUMO_TARGET: {HOUMO_TARGET}"
