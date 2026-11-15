@@ -453,7 +453,7 @@ bash test.sh -s demo --skip_download --lora --model_name qwen3.6 --model_size 35
 - 当前 MTP 支持范围：Qwen3.6 MTP 使用 `128k` context；Qwen3.8 MTP 使用 `128k` context、单芯片。未指定 `--context_length` 时，MTP 默认 `128k`，非 MTP 使用 `config.yaml` 中该模型的 `context_length`（例如 Qwen3.8-27B 为 `128k`，Qwen3.6-35B-A3B 为 `256k`）。显式传入时会以 `128k`/`256k` 形式传给模型下载，并在编译阶段转换为对应的 `131072`/`262144` token 数。
 - `quant`：下载原始模型并调用 `ptq.py` 执行量化导出；启用 `--mtp` 时会把 `--mtp` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_mtp.yaml` workflow；启用 `--lora` 时会把 `--lora` 同步传给 `ptq.py`，由 `ptq.py` 自动选择 `_lora.yaml` workflow；启用 `--dflash` 时会把 `--dflash` 同步传给 `ptq.py`。
 - `build`：默认调用 `build.py`；当 `--mtp` 启用时调用 `build.py` 并配置参数 `--mtp`；当 `--lora` 启用时调用 `build.py --lora`，只编译排序后的第一个 LoRA adapter，其余 adapter 只生成 LoRA input；当 `--dflash` 启用时调用 `build.py --dflash`。
-- `demo`：下载预编译模型后执行 `python/demo.py`；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`；当 `--dflash` 启用时执行 `python/demo_dflash.py`。
+- `demo`：下载预编译模型后执行 `python/demo.py`；普通模式下仅 `qwen3.6-35b-a3b` 随后执行 `python/demo_video.py`（默认视频为 `data/video/beach.mp4`）；当 `--mtp` 启用时执行 `python/demo_mtp.py`；当 `--lora` 启用时执行 `python/demo.py --lora`；当 `--dflash` 启用时执行 `python/demo_dflash.py`。
 - 非 MTP `demo`：先执行 Python demo，再生成 C++ demo 使用的 embedding 文件并编译 C++ demo；单设备时执行 C++ demo，环境中存在 `postmo_perf` 时继续执行性能测试。
 - LoRA `demo`：跳过 prefix caching、C++ demo 和 `postmo_perf llm`。
 - Python 和 C++ demo 会扫描输出目录中的 `${model_name}-${model_size}_visual_m${gear}.hmm` 并加载可用的 dynamic vision gears；`postmo_perf llm` 使用当前已发布的最大 gear，并保留 `visual.hmm` 兼容回退。没有可用视觉模型时脚本会报错退出。

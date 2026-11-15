@@ -9,11 +9,12 @@
 | 示例 | 用途 | 输入 | 适用模型 | 主要特点 |
 | --- | --- | --- | --- | --- |
 | `demo.py` | 标准生成 | 文本、图片 | Qwen3.5、Qwen3.6 | 支持单次推理、交互模式和多轮历史 |
+| `demo_video.py` | 视频问答 | 视频文件和提示词 | Qwen3.6-35B-A3B | Qwen 视频预处理、temporal patches 和原生视频 token |
 | `demo_mtp.py` | MTP 推测生成 | 文本 | Qwen3.6 | 使用 draft/verify 流程加速生成，并输出 MTP 统计信息 |
 | `demo_dflash.py` | DFLASH2 推测生成 | 文本 图像| Qwen3.8 | 使用 draft/verify 流程加速生成，并输出 MTP 统计信息 |
 | `demo_prefix_caching.py` | 文本/视觉前缀缓存 | 文本，或图片和多个问题 | Qwen3.5、Qwen3.6 | 文本和图片请求均可复用公共 prompt 前缀；相同图片还可复用视觉特征 |
 
-四个示例均通过源码方式使用 Houmo Python Engine，脚本会把仓库中的 `utils/python` 加入当前进程的 `sys.path`。
+各示例均通过源码方式使用 Houmo Python Engine，脚本会把仓库中的 `utils/python` 加入当前进程的 `sys.path`。
 
 当前示例仅支持 `batch=1`，并仅适用于 xh2。
 
@@ -38,7 +39,7 @@ export HOUMO_EXAMPLES_PATH=/path/to/imodelzoo
 
 ### 2.2 默认配置和模型路径
 
-三个脚本均从上级目录的 `config.yaml` 读取模型配置。当前默认模型为：
+各脚本均从上级目录的 `config.yaml` 读取模型配置。当前默认模型为：
 
 - `model_name=qwen3.6`
 - `model_size=35b-a3b`
@@ -69,6 +70,7 @@ MTP 示例额外读取：
 
 ```bash
 python3 demo.py --help
+python3 demo_video.py --help
 python3 demo_mtp.py --help
 python3 demo_prefix_caching.py --help
 ```
@@ -108,9 +110,11 @@ python3 demo.py \
 
 ```bash
 python3 demo.py \
-  --image_path image_1.jpg image_2.jpg \
+  --image_path "${HOUMO_EXAMPLES_PATH}/data/pic/beach.jpeg" "${HOUMO_EXAMPLES_PATH}/data/pic/lane.jpg" \
   --question "比较这两张图片"
 ```
+
+图片按参数顺序输入，也支持重复传入 `--image_path`。未传此参数时，仍默认使用单张 `data/pic/beach.jpeg`。
 
 ### 3.2 交互和历史
 
@@ -382,3 +386,32 @@ python3 demo_dflash.py --model_name qwen3.8 --model_size 27b \
 ```
 
 embedding 与 tokenizer 优先读模型目录下的 `hmquant/`，否则回退到 `output/${HOUMO_TARGET}/hmquant`。各段图仍可用 `--prefill_path`、`--decode_path`、`--draft_context_path`、`--draft_context_decode_path`、`--draft_decode_path` 覆盖。未显式指定 `--context_length` 时，1 卡默认 128k，2/4 卡默认 256k。DFlash2 采用 draft/verify 投机解码（7 个 draft tokens、verify block 8、sliding window 2048），运行后打印 acceptance rate 等统计信息。
+
+
+## 8 多图与视频帧推理
+
+复用 `demo.py` 的参数、Vision HMM、多图特征合并及 MRoPE。视频文件交给 Qwen 视频 processor 进行抽帧、缩放和 temporal patch 处理，并生成原生视频 token 和时间戳。视觉 HMM 按时间组执行，MRoPE 与 xh2modelzoo 的视频逻辑对齐。视频优先使用 TorchCodec 解码；若 TorchCodec 未安装或因缺少 CUDA/FFmpeg 动态库而无法加载，则自动切换到 CPU PyAV 解码，无需 NVIDIA GPU 或 CUDA。PyAV 已列入模型 `requirements.txt`，也可通过 `python -m pip install av` 安装。两种解码方式均使用 Qwen `sample_frames` 自动抽帧，保留 fps、帧索引等 metadata；processor 使用 `do_sample_frames=False` 避免二次抽帧。
+
+在 `models/llm/qwen3.5` 下运行（先按仓库要求配置运行环境）：
+
+```bash
+python python/demo_video.py \
+  --backend hmm --model_name qwen3.6 --model_size 35b-a3b \
+  --prefill_path output/${HOUMO_TARGET:-xh2}/qwen3.6-35b-a3b_prefill.hmm \
+  --decode_path output/${HOUMO_TARGET:-xh2}/qwen3.6-35b-a3b_decode.hmm \
+  --embedding_path output/${HOUMO_TARGET:-xh2}/hmquant/quant_embedding.pt \
+  --tokenizer_dir output/${HOUMO_TARGET:-xh2}/hmquant/hf_config \
+  --vision_path output/${HOUMO_TARGET:-xh2} \
+  --ndevice 1 --video /path/to/video.mp4 \
+  --question "描述视频中发生的变化。" --max-new-tokens 128 --do-argmax
+```
+
+`--video` 接收本地视频或按文件名排序的 RGB 帧目录，默认使用 `data/video/beach.mp4`。视频文件由 Qwen 视频 processor 根据视频时长和 checkpoint 中的原生配置自动抽帧、resize 和归一化，不复用图片的 `--vision_min_pixels` 或单张图片像素预算。帧目录按 2 FPS 解释并保留全部帧，与 xh2modelzoo 一致。Demo 不提供帧数控制参数。每个 temporal group 按实际 token 数选择 Vision gear；若超过已加载 gear 容量会报错，需要提供更大的 Vision gear。
+
+`demo_video.py` 仅接受视频输入。两张或多张图片请使用已有的 `demo.py`，通过以下参数传入：
+
+```bash
+--image_path /path/to/frame1.jpg /path/to/frame2.jpg
+```
+
+多图数量不限于两张，但总视觉 token 与文本 token 必须在语言模型的 context 容量内。`--vision_path`、设备数和 Prefill/Decode 路径须匹配实际下载的产物规格。

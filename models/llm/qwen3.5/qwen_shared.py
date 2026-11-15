@@ -78,6 +78,7 @@ class HmQwen35PreparedRequest:
     attention_mask: np.ndarray
     vision_values: Any | None = None
     image_grid_thw: Any | None = None
+    vision_token_id: int | None = None
     rendered_prompt: str = ""
     messages: tuple[dict[str, Any], ...] = ()
 
@@ -271,16 +272,50 @@ class HmQwen35Process(PostMoProcessor):
             }
             if reasoning_effort:
                 template_kwargs["reasoning_effort"] = reasoning_effort
-            text = self._vision_processor.apply_chat_template(messages, **template_kwargs)
-            image_inputs, video_inputs = process_vision_info(messages)
+            video_items = [item for item in content if item.get("type") == "video"]
+            video_kwargs = {}
+            if video_items:
+                from qwen35_video import load_video
+                from qwen35_vision import ensure_video_processor
+                from transformers.processing_utils import ProcessorMixin
+
+                if any(item.get("type") == "image" for item in content):
+                    raise ValueError("Mixed images and videos in one request are not supported")
+                ensure_video_processor(self._vision_processor, self.tokenizer_path, self.patch_size)
+                text = ProcessorMixin.apply_chat_template(
+                    self._vision_processor, messages, **template_kwargs
+                )
+                image_inputs = None
+                decoded = [load_video(self._vision_processor, item["video"]) for item in video_items]
+                video_inputs = [frames for frames, _ in decoded]
+                video_kwargs = {
+                    "video_metadata": [metadata for _, metadata in decoded],
+                    "do_sample_frames": False,
+                }
+            else:
+                text = self._vision_processor.apply_chat_template(messages, **template_kwargs)
+                image_inputs, video_inputs = process_vision_info(messages)
             model_inputs = self._vision_processor(
                 text=[text], images=image_inputs, videos=video_inputs,
-                min_pixels=self.vision_min_pixels, max_pixels=self.vision_max_pixels,
-                patch_size=self.patch_size, merge_size=2, padding=True, return_tensors="pt",
+                padding=True, return_tensors="pt",
+                **({} if video_items else {
+                    "min_pixels": self.vision_min_pixels,
+                    "max_pixels": self.vision_max_pixels,
+                    "patch_size": self.patch_size,
+                    "merge_size": 2,
+                }),
+                **video_kwargs,
             )
             input_ids = _as_numpy(model_inputs["input_ids"]).astype(np.int64, copy=False)
-            vision_values = model_inputs["pixel_values"]
-            image_grid_thw = model_inputs["image_grid_thw"]
+            if video_items:
+                vision_values = model_inputs["pixel_values_videos"]
+                grids = torch.as_tensor(model_inputs["video_grid_thw"])
+                # Native video attention handles each temporal group independently.
+                image_grid_thw = torch.repeat_interleave(grids, grids[:, 0], dim=0).clone()
+                image_grid_thw[:, 0] = 1
+            else:
+                vision_values = model_inputs["pixel_values"]
+                image_grid_thw = model_inputs["image_grid_thw"]
             logical_attention_mask = _as_numpy(model_inputs["attention_mask"]).astype(
                 np.float16, copy=False
             )
@@ -316,6 +351,8 @@ class HmQwen35Process(PostMoProcessor):
             attention_mask=np.ascontiguousarray(logical_attention_mask),
             vision_values=vision_values,
             image_grid_thw=image_grid_thw,
+            vision_token_id=(int(self._vision_processor.video_token_id)
+                             if images and video_items else None),
             rendered_prompt=text,
             messages=tuple(messages),
         )
@@ -327,6 +364,7 @@ class HmQwen35Process(PostMoProcessor):
         image_token_id = getattr(self._vision_processor, "image_token_id", None)
         if image_token_id is None:
             image_token_id = self.tokenizer.convert_tokens_to_ids("<|image_pad|>")
+        image_token_id = prepared.vision_token_id if prepared.vision_token_id is not None else image_token_id
         token_mask = torch.as_tensor(prepared.input_ids) == int(image_token_id)
         token_embeds = torch.as_tensor(prepared.embeddings)
         features = torch.as_tensor(vision_embeddings)
@@ -344,7 +382,7 @@ class HmQwen35Process(PostMoProcessor):
         positions = torch.zeros(
             3, prepared.input_ids.shape[0], prepared.input_ids.shape[1], dtype=torch.long
         )
-        image_token_id = int(self._vision_processor.image_token_id)
+        image_token_id = int(prepared.vision_token_id if prepared.vision_token_id is not None else self._vision_processor.image_token_id)
         ids = prepared.input_ids[0].tolist()
         grids = torch.as_tensor(prepared.image_grid_thw).reshape(-1, 3)
         attention = torch.as_tensor(prepared.attention_mask)

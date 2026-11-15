@@ -301,7 +301,10 @@ def get_args() -> argparse.ArgumentParser:
         "--vision_path", dest="vision_path", nargs="+", action="append", default=None, help="vision HMM paths"
     )
     parser.add_argument("--tokenizer_dir", dest="tokenizer_dir", type=str, default=None, help="tokenizer directory")
-    parser.add_argument("--image_path", dest="image_path", nargs="+", action="extend", default=None, help="image paths")
+    parser.add_argument(
+        "--image_path", dest="image_path", nargs="+", action="extend", default=None,
+        help="one or more image paths, in input order; repeatable; defaults to data/pic/beach.jpeg",
+    )
     parser.add_argument("--ndevice", dest="ndevice", type=int, default=None, help="number of devices")
     parser.add_argument("--batch", dest="batch", type=int, default=1, help="inference batch size")
     parser.add_argument(

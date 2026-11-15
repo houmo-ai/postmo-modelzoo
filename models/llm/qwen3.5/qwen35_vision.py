@@ -23,7 +23,6 @@
 from pathlib import Path
 
 from transformers import AutoTokenizer
-from transformers.image_processing_utils import BatchFeature
 from transformers.video_processing_utils import BaseVideoProcessor
 
 from image_processing_qwen3_5 import Qwen3_5ImageProcessor
@@ -31,12 +30,25 @@ from processing_qwen3_5 import Qwen3_5Processor as Qwen35Processor
 from vision_process_qwen3_5 import process_vision_info
 
 
-class _DummyVideoProcessor(BaseVideoProcessor):
+class _ImageOnlyVideoProcessor(BaseVideoProcessor):
     model_input_names = ["pixel_values_videos", "video_grid_thw"]
 
     def __call__(self, videos=None, **kwargs):
-        del videos, kwargs
-        return BatchFeature(data={})
+        raise ValueError("Video processor must be initialized before processing videos")
+
+
+def ensure_video_processor(processor, tokenizer_path, patch_size):
+    if not isinstance(processor.video_processor, _ImageOnlyVideoProcessor):
+        return
+    from transformers import AutoVideoProcessor
+
+    video_processor = AutoVideoProcessor.from_pretrained(
+        tokenizer_path, patch_size=patch_size, temporal_patch_size=2, merge_size=2,
+    )
+    for name, expected in (("patch_size", patch_size), ("temporal_patch_size", 2), ("merge_size", 2)):
+        if int(getattr(video_processor, name)) != expected:
+            raise ValueError(f"Video processor {name} must be {expected} for the Vision HMM")
+    processor.video_processor = video_processor
 
 
 def build_vision_processor(
@@ -62,7 +74,7 @@ def build_vision_processor(
     return Qwen35Processor(
         image_processor=image_processor,
         tokenizer=tokenizer,
-        video_processor=_DummyVideoProcessor(),
+        video_processor=_ImageOnlyVideoProcessor(),
         chat_template=chat_template,
     )
 

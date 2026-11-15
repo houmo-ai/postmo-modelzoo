@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 --extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
 transformers==5.16.1
+av>=14.2.0
 onnx-ir==0.1.13

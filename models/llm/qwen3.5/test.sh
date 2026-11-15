@@ -280,6 +280,10 @@ if should_run_step "demo"; then
             )
         fi
         python3 python/demo.py "${demo_args[@]}"
+        if [[ "${MODEL_NAME}" == "qwen3.6" && "${MODEL_SIZE}" == "35b-a3b" ]]; then
+            echo "Execute video demo (${MODEL_NAME}-${MODEL_SIZE})."
+            python3 python/demo_video.py "${demo_args[@]}"
+        fi
         if [ "${LORA}" = "true" ]; then
             echo "Skip prefix caching, cpp demo, and postmo_perf in LoRA mode."
         else

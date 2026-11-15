@@ -393,6 +393,14 @@ class HmQwen35Module(PostMoModule):
             pixels = pixels.squeeze(0)
         if pixels.ndim != 2 or int(pixels.shape[0]) != sum(int(torch.prod(grid).item()) for grid in grids):
             raise ValueError("pixel_values and image_grid_thw are inconsistent")
+        if int(pixels.shape[1]) != self.vision_patch_dim:
+            raise ValueError(
+                f"Processor patch width {pixels.shape[1]} does not match Vision HMM "
+                f"patch width {self.vision_patch_dim}"
+            )
+        if any(int(grid[0]) != 1 or int(grid[1]) <= 0 or int(grid[2]) <= 0
+               or int(grid[1]) % 2 or int(grid[2]) % 2 for grid in grids):
+            raise ValueError("Vision HMM requires temporal groups shaped (1, even H, even W)")
         outputs = []
         offset = 0
         for grid in grids:
@@ -1053,6 +1061,7 @@ class HmQwen35Engine(PostMoEngine):
                     attention_mask=prepared.attention_mask,
                     vision_values=prepared.vision_values,
                     image_grid_thw=prepared.image_grid_thw,
+                    vision_token_id=prepared.vision_token_id,
                     rendered_prompt=prepared.rendered_prompt,
                     messages=prepared.messages,
                 )
