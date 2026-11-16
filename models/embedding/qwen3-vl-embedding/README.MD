@@ -99,17 +99,13 @@ python3 build.py
 
 Qwen3-VL-Embedding 模型使用 python API 进行演示，支持文本、图片以及"文本+图片"的多模态向量提取，并计算 query 与 document 之间的相似度。
 
-1. `demo_hmonnx.py` 默认从 `config.yaml` 推导 `tokenizer_dir`，并默认读取：
-
-  - `output/${HOUMO_TARGET}/hmquant/visual/`
-  - `output/${HOUMO_TARGET}/hmquant/prefill/`
-  - `output/${HOUMO_TARGET}/hmquant/quant_embedding.pt`
-
-2. 执行脚本，推理完成将输出相似度结果。
+在示例目录运行以下命令。脚本先下载预编译 HMM，再通过 `demo.py` 输出相似度。
 
 ```bash
-python3 demo_hmonnx.py
+bash test.sh --step demo
 ```
+
+已有 HMM 和 tokenizer 时，可直接执行 `python3 demo.py --model_name qwen3-vl-embedding --model_size 8b`。
 
 ## 3 一键评估
 

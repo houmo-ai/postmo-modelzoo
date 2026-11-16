@@ -69,10 +69,12 @@ docker run -it --gpus all --pid=host -w /hmdd -v $PWD:/hmdd --shm-size 64g harbo
 
 进入 docker 后 source 环境变量，并进入 models/asr/glm-asr 目录执行 ptq.py：
 
+脚本从 `config.yaml` 读取默认配置：`model_name=glm-asr`、`model_size=nano-2512`。
+
 ```bash
 source env.sh
 cd models/asr/glm-asr
-python3 ptq.py --model_name glm-asr --model_size nano-2512
+python3 ptq.py
 ```
 
 ### 2.4 编译

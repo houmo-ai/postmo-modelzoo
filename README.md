@@ -5,7 +5,7 @@
 [TOC]
 
 > **数据集版权提示：除少量 COCO 2017 采样（CC BY 4.0，已署名）用于演示外，本项目不随代码分发其他第三方数据集。**
-> 示例代码仅提供数据加载和评估逻辑。除内置的 COCO 采样外，`data/` 目录仅保留结构占位。用户需自行从官方渠道获取其他数据，并严格遵守其许可协议和商用限制。学术非商用数据集（如 BDD100K、nuScenes、WIDER FACE）禁止企业商用和二次分发，本项目不提供自动下载或镜像。详见 [DATASET_NOTICE.md](DATASET_NOTICE.md)。
+> 示例代码仅提供数据加载和评估逻辑。除内置的 COCO 采样外，`data/` 目录仅保留结构占位。用户需自行从官方渠道获取其他数据，并严格遵守其许可协议和商用限制。学术非商用数据集（如 BDD100K、nuScenes、WIDER FACE）禁止企业商用和二次分发，本项目不提供自动下载或镜像。详见 [DATASET_NOTICE](DATASET_NOTICE)。
 
 ## 概述
 
@@ -28,21 +28,25 @@ houmo-examples 目录结构如下，其中 README.md 为本说明文件：
 │   ├── autodrive
 │   ├── backbone
 │   ├── detection
-│   ├── diffusion
 │   ├── embedding
 │   ├── estimation
+│   ├── lalm
 │   ├── llm
+│   ├── media_gen
 │   ├── ocr
 │   ├── omni
+│   ├── reconstruction
 │   ├── reranker
 │   ├── segmentation
+│   ├── test_common.sh
 │   ├── tts
-│   ├── vlm
-│   └── benchmark.yml
+│   ├── vla
+│   └── vlm
 ├── tools
 ├── utils
 ├── env.sh
 ├── env.bat
+├── DATASET_NOTICE
 ├── LICENSE
 ├── NOTICE
 ├── README.md
@@ -55,7 +59,7 @@ houmo-examples 目录结构如下，其中 README.md 为本说明文件：
 | ----------------------- | ------------------------------------------------------- |
 | 3rdparty                | 仓库内使用的 C/C++ 第三方源码                             |
 | cmake                   | C/C++ 示例共用的 CMake 配置                              |
-| data                    | 数据目录，内置少量 COCO 采样，其他数据集用户自行获取，详见 DATASET_NOTICE.md |
+| data                    | 数据目录，内置少量 COCO 采样，其他数据集用户自行获取，详见 [DATASET_NOTICE](DATASET_NOTICE) |
 | hmatc                   | HMATC 工具源码，通过配置文件进行一键评估                   |
 | hmodel                  | 量化模型配置和工具，主要用于大模型和 QAT 训练               |
 | licenses                | 仓库资产和示例引用的许可证文本                             |
@@ -76,11 +80,11 @@ houmo-examples 目录结构如下，其中 README.md 为本说明文件：
 -   Python（3.9 以上版本，需要和 houmo-tcim-runtime 支持的版本一致）
     -   windows 下将 python 可执行程序目录设置为环境变量 PYTHON_DIR
 -   CMake（建议 3.16.3 以上版本），主要用于 c++示例编译
-    -   linux 下可通过 apt 等包管理工具直接安装
-    -   windows 下可下载安装包安装，将 bin 目录设置为环境变量 CMAKE_DIR
+    -   Linux 下可通过 apt 等包管理工具安装；手动配置时，用 `CMAKE_DIR` 指定 CMake 的 bin 目录。
+    -   Windows 下可下载安装包，用 `CMAKE_PATH` 指定 CMake 的 bin 目录。
 -   OpenCV 库（4.x 版本），主要用于 c++示例图像读取和处理，结果渲染显示
-    -   linux 下可通过 apt 等包管理工具直接安装
-    -   windows 下可下载安装包解压，将安装目录设置为环境变量 OPENCV_DIR（目录下存在 OpenCVConfig.cmake）并将 dll 目录加入 PATH
+    -   Linux 下可通过 apt 等包管理工具安装；手动配置时，用 `OPENCV_DIR` 指定包含 `OpenCVConfig.cmake` 的目录。
+    -   Windows 下可下载安装包解压，用 `OPENCV_PATH` 指定包含 `OpenCVConfig.cmake` 的目录，并将 DLL 所在目录加入 `PATH`。
 
 python 依赖可通过 requirements.txt 安装：
 
@@ -126,7 +130,7 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 
 模型示例主要依赖 hmatc 工具完成评估功能，可通过每个模型示例下的 test.sh 脚本一键执行，也可参考脚本中的命令分步执行，相关参数在 config.yml 配置。
 
-模型示例列表如下，type 列为模型类型，target 列为支持的芯片平台，quant 表示提供量化示例，build 表示提供编译示例，perf 表示提供性能评估，demo 表示提供 python 端到端 demo，eval 表示提供精度评估，support 表示当前版本是否支持，如果该项是版本号表示支持的最后一个版本。
+模型示例列表如下，path 列为 `models/` 下的类别目录，含斜杠的值为示例目录相对 `models/` 的完整路径，target 列为支持的芯片平台，quant 表示提供量化示例，build 表示提供编译示例，perf 表示提供性能评估，demo 表示提供 python 端到端 demo，eval 表示提供精度评估，support 表示当前版本是否支持，如果该项是版本号表示支持的最后一个版本。
 
 量化和编译功能仅支持在量化工具和编译器支持的平台上运行，其中大模型量化需要使用 GPU。涉及到模型推理相关的功能（如 perf/demo/eval 等）需要使用后摩芯片平台运行，运行时需要关注其他限制，如固件类型（如大模型只能在非 VPU 固件上运行），硬件规格（如 2 核芯片只能运行 2 核以下编译的模型）。
 
@@ -135,11 +139,10 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | ----------------------- | ------------ | ------ | ----- | ----- | ---- | ---- | ---- | ------- |
 | emotion2vec             | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-asr               | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| glm-asr-nano-2512       | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| moss-transcribe-diarize | asr          | xh2    | ✅️   | ✅️    | ❌️  | ✅️   | ❌️  | ✅️      |
+| glm-asr                 | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| moss-transcribe-diarize | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | sensevoice              | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | whisper                 | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| whisper-turbo           | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | cam                     | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | ct_transformer          | asr          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | yolop                   | autodrive    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
@@ -162,13 +165,13 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | yolov10m                | detection    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | yolox                   | detection    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | bge                     | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| gte                     | embedding    | xh2    | ❌️   | ❌️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| gte                     | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-embedding         | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen3-vl-embedding      | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | wemm-embedding          | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | siglip2                 | embedding    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
 | yolov8m-pose            | estimation   | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ✅️  | ✅️      |
-| funaudiochat            | lalm         | xh2    | ❌️   | ❌️    | ✅️  | ✅️   | ❌️  | ✅️      |
+| funaudiochat            | lalm         | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | deepseek-r1-qwen3-8b    | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
 | deepseek-v4-flash-0731  | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | gpt-oss                 | llm          | xh2    | ❌️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
@@ -180,8 +183,6 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | laguna-s-2.1            | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | ling-3.0-flash          | llm          | xh2    | ✅️   | ✅️    | ❌️  | ✅️   | ❌️  | ✅️      |
 | qwen3.5                 | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| qwen_multibatch         | llm          | xh2    | ❌️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| qwen_pipeline           | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | CoPaw-Flash-9B          | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.4.0  |
 | xing4.0                 | llm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | wan2.2                  | media_gen    | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
@@ -207,12 +208,12 @@ linux环境下运行env.sh配置环境变量，windows环境下请参照 tools/w
 | pi0.5                   | vla          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | qwen2.5-vl              | vlm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.3.0  |
 | qwen3-vl                | vlm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | v1.3.0  |
-| qwen3.8-flash-next      | vlm          | xh2    | ❌️   | ❌️    | ❌️  | ✅️   | ❌️  | ✅️      |
+| qwen3.8-flash-next      | vlm/qwen4    | xh2    | ❌️   | ❌️    | ❌️  | ✅️   | ❌️  | ✅️      |
 | gemma4                  | vlm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | ornith1.0               | vlm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | minicpm-v-4.5           | vlm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
 | minicpm-v-4.6           | vlm          | xh2    | ✅️   | ✅️    | ✅️  | ✅️   | ❌️  | ✅️      |
-| minicpm-v-4.7           | vlm          | xh2    | ❌️   | ✅️    | ❌️  | ✅️   | ❌️  | ✅️      |
+| minicpm-v-4.7           | vlm          | xh2    | ✅️   | ✅️    | ❌️  | ✅️   | ❌️  | ✅️      |
 
 ## 快速上手
 

@@ -110,7 +110,7 @@ postmo-download pull --source modelscope \
 
 ```bash
 postmo-download pull --source jfrog \
-  --path datasets/wikitext/wikitext-2-raw-v1.zip \
+  --path 3rdparty/wikitext-2-raw-v1.zip \
   --download-dir /data/packages --extract-dir /data/datasets/wikitext
 ```
 

@@ -291,9 +291,10 @@ wget -P depthsplat/pretrained \
 
 ### 5.3 执行导出
 
+在 DepthSplat 示例目录运行：
+
 ```bash
-cd export
-python export_onnx_2v.py        # 输出 ../depthsplat_2v_256x256.onnx
+python export/export_onnx_2v.py  # 输出 depthsplat_2v_256x256.onnx
 ```
 
 产物在本目录的 `depthsplat_2v_256x256.onnx`，量化与编译用 `config_2v.yml`
@@ -324,11 +325,12 @@ lowest_feature_resolution 8，local_mv_match 2。高斯数 6×512×960 = 2949120
 
 ### 6.1 导出
 
+在 DepthSplat 示例目录运行：
+
 ```bash
-cd export
-wget -P depthsplat/pretrained \
+wget -P export/pretrained \
     https://huggingface.co/haofeixu/depthsplat/resolve/main/depthsplat-gs-base-re10kdl3dv-448x768-randview2-6-f8ddd845.pth
-python export_onnx_6v.py      # 输出 ../depthsplat_6v_512x960.onnx
+python export/export_onnx_6v.py  # 输出 depthsplat_6v_512x960.onnx
 ```
 
 6 视角保留 5.2 的导出处理，但协方差不再按像素分组 MatMul：每个 3×3 矩阵乘法

@@ -9,7 +9,7 @@
 本例使用的模型实现来源于 ModelScope 的预训练模型：
 
 - 模型名称: gte-Qwen2-1.5B-instruct
-- 来源: https://www.modelscope.cn/models/iic/gte-Qwen2-1.5B-instruct
+- 来源: [gte-Qwen2-1.5B-instruct](https://www.modelscope.cn/models/iic/gte_Qwen2-1.5B-instruct)
 - 许可: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
 
 预训练模型在运行时下载，工程发布**不包含**该模型。
@@ -95,7 +95,7 @@ python3 build.py
 
 ### 2.5 演示
 
-gte_Qwen2-1.5B-instruct 模型使用 python API 进行演示。
+gte-Qwen2-1.5B-instruct 模型使用 python API 进行演示。
 
 1. `demo.py` 默认从 `config.yaml` 推导 `tokenizer_dir`，并默认读取：
 

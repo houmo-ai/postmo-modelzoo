@@ -269,22 +269,6 @@ python3 demo.py \
 
 同一进程中，相同媒体路径、文件状态、resize 参数和视觉 grid 对应的 visual embedding 会被缓存。组合 document 再次使用相同媒体时仍会重新执行 processor 和 prefill，但不会重复执行 visual HMM。缓存命中数、未命中数、条目数和命中率由 demo 单独打印，并写入输出 JSON 的 `visual_cache` 字段。
 
-#### HMONNX 验证
-
-`demo_hmonnx.py` 使用 xhquant API 验证量化导出的 HMONNX。下面以 `2b` 为例：
-
-```bash
-python3 demo_hmonnx.py \
-  --prefill_path output/xh2/hmquant_2b/prefill/*_prefill_with_act.onnx \
-  --visual_paths output/xh2/hmquant_2b/visual_m*/*_visual_m*_with_act.onnx \
-  --embedding_path output/xh2/hmquant_2b/quant_embedding.pt \
-  --tokenizer_dir output/xh2/hmquant_2b/hf_config \
-  --image ../../../data/pic/beach.jpeg \
-  --video ../../../data/video/beach.mp4
-```
-
-该入口还支持通过 `--print_tensors`、`--save_tensors` 和 `--export_golden` 调试指定的 `prefill` 或 `visual` 组件。
-
 ## 3 一键评估
 
 以上步骤可以通过 `test.sh` 执行。默认执行 demo，并先下载预编译模型：

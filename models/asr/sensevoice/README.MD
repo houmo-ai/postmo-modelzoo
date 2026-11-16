@@ -75,10 +75,12 @@ docker run -it --gpus all --pid=host -w /hmdd -v $PWD:/hmdd --shm-size 64g harbo
 
 进入docker后source环境变量，并进入`models/asr/sensevoice`目录，执行ptq.py脚本。默认的量化方式为 `w8a8h1_sefp`。
 
+脚本从 `config.yaml` 读取默认配置：`model_name=sensevoice`、`model_size=small`。
+
 ```bash
 source env.sh
 cd models/asr/sensevoice
-python3 ptq.py --model_name sensevoice --model_size small
+python3 ptq.py
 ```
 
 ### 2.4 编译

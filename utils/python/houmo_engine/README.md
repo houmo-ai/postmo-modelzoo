@@ -213,21 +213,21 @@ copy_tensor_roi(
 
 ## Demo
 
-当前基于新框架的 Demo 位于：
-
-```text
-models/asr/qwen3-asr/python/demo.py
-```
-
-查看参数：
+从仓库根目录查看 Qwen3.5 Demo 参数：
 
 ```bash
 python models/llm/qwen3.5/python/demo.py --help
 python models/llm/qwen3.5/python/demo_mtp.py --help
-python models/asr/qwen3-asr/python/demo.py --help
 ```
 
-Demo 将具体 Engine 导入延迟到模型构造阶段，因此执行 `--help` 时不会加载 HMM、初始化 Runtime 或访问 NPU。
+Qwen3-ASR 示例分别提供语音识别和强制对齐入口：
+
+```bash
+python models/asr/qwen3-asr/demo_asr.py --help
+python models/asr/qwen3-asr/demo_forcedaligner.py --help
+```
+
+Qwen3.5 Demo 将具体 Engine 导入延迟到模型构造阶段，因此执行 `--help` 时不会加载 HMM、初始化 Runtime 或访问 NPU。
 
 ## 依赖边界
 
