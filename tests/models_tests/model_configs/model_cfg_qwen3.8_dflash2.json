@@ -1,0 +1,47 @@
+{
+    "obsolete": false,
+    "model_dir": "models/llm/qwen3.5",
+    "model_type": "llm",
+    "support_platform": [
+        "x86_64"
+    ],
+    "support_backend": [
+        "xh2"
+    ],
+    "support_core_num": {
+        "xh2": [
+            2
+        ]
+    },
+    "support_hmatc": null,
+    "dependencies": {
+        "ndevice": [
+            2
+        ],
+        "dev_mem": [
+            "24g"
+        ]
+    },
+    "support_flow": {
+        "xh2": [
+            "demo"
+        ]
+    },
+    "enable_demo_test": false,
+    "demo_params": {
+        "xh2": {}
+    },
+    "test_sh_params": [
+        [
+            "--model_name",
+            "qwen3.8",
+            "--model_size",
+            "27b",
+            "--dflash",
+            "--ndevice",
+            "2",
+            "--context_length",
+            "256k"
+        ]
+    ]
+}

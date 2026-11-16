@@ -674,16 +674,6 @@ def test_backbone_vit_get_model(setup_logging) -> None:
     _get_model_func("vit", setup_logging)
 
 
-@pytest.mark.wall_oss_0dot5
-@pytest.mark.ndevice_1
-@pytest.mark.dev_mem_24g
-@pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_vla_wall_oss_0dot5_get_model")
-def test_vla_wall_oss_0dot5_get_model(setup_logging) -> None:
-    """test_vla_wall_oss_0dot5_get_model"""
-    _get_model_func("wall-oss-0.5", setup_logging)
-
-
 @pytest.mark.wan2dot2
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_48g

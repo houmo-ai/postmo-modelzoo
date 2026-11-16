@@ -402,7 +402,7 @@ Usage: test.sh [options]
   --lora                  Enable LoRA mode; only supports qwen3.6-35b-a3b.
   --ndevice               Number of devices. Default: 1.
   --context_length        Context length, such as 128k, 256k, or an integer token count.
-                          Default: MTP 128k; DFlash2 8k; otherwise config.yaml for the selected model.
+                          Default: MTP 128k; DFlash2 128k (256k when ndevice>1); otherwise config.yaml for the selected model.
   --quant_type            Quantization type passed to model download.
   --skip_download         Skip model download.
   --system_prompt         System prompt passed to the Python demo.
@@ -631,3 +631,11 @@ Overall Performance Metrics:
 ## 5 免责声明
 
 您明确了解并同意，以下链接中的软件、数据或者模型由第三方提供并负责维护。在以下链接中出现的任何第三方的名称、商标、标识、产品或服务并不构成明示或暗示与该第三方或其软件、数据或模型的相关背书、担保或推荐行为。您进一步了解并同意，使用任何第三方软件、数据或者模型，包括您提供的任何信息或个人数据（不论是有意或无意地），应受相关使用条款、许可协议、隐私政策或其他此类协议的约束。因此，使用链接中的软件、数据或者模型可能导致的所有风险将由您自行承担。
+
+DFlash2 CI 使用独立的 2 卡/256k 用例，其他 Qwen3.5/Qwen3.6 单卡测试配置保持不变。下载并运行已发布的 2 卡包：
+
+```bash
+bash test.sh -s demo --dflash --model_name qwen3.8 --model_size 27b --ndevice 2 --context_length 256k
+```
+
+对应发布包为 `hmm_xh2_qwen3.8-27b-dflash2_w4a8_256_256k_b1_2chips_2cores_v1.6.0.zip`。

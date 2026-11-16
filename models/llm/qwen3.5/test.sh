@@ -16,6 +16,7 @@ show_model_help() {
     echo "  --mtp                   Enable MTP. If name/size are omitted, defaults to qwen3.8-27b."
     echo "                          Used by get_model.py, ptq.py, build.py, and python/demo_mtp.py."
     echo "  --dflash                Enable DFlash2 mode (qwen3.8-27b). Demo uses python/demo_dflash.py."
+    echo "                          Released CI package: --dflash --ndevice 2 --context_length 256k."
     echo "  --argmax                Download token-argmax HMM packages (qwen3.8-27b) and run scheme B demo."
     echo "  --lora                   Enable LoRA; only qwen3.6-35b-a3b. Quant, build, and demo."
     echo "  --ndevice               Number of devices for python demos, cpp demo, and postmo_perf. Default: 1."
