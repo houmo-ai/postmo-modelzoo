@@ -478,6 +478,7 @@ def create_mtp_build_tasks(
             "flash_attn": llm_flash_attention,
             "context_length": context_length,
             "ndevice": ndevice,
+            "enable_common_subgraph": True,
         },
         {
             "hmonnx": find_hmonnx_file(model_dirs.mtp_draft_decode),
@@ -485,6 +486,7 @@ def create_mtp_build_tasks(
             "flash_attn": llm_flash_attention,
             "context_length": context_length,
             "ndevice": ndevice,
+            "enable_common_subgraph": True,
         },
     ]
 
@@ -535,6 +537,7 @@ def create_main_build_tasks(
     args: argparse.Namespace,
     llm_flash_attention: int,
 ) -> list[dict]:
+    # mtp 需要 enable_common_subgraph=True，才能输出正常
     return [
         {
             "is_prefill": True,
@@ -542,10 +545,10 @@ def create_main_build_tasks(
             "hmm_name": f"{model_name}-{model_size}_prefill",
             "flash_attn": llm_flash_attention,
             "context_length": args.context_length,
-            "prefill_length": args.prefill_length,
+            "prefill_length": args.prefill_length if not args.mtp else None,
             "ndevice": args.ndevice,
             "enable_common_subgraph": (
-                args.enable_common_subgraph if not args.mtp else False
+                args.enable_common_subgraph if not args.mtp else True
             ),
             "enable_xh2_stable_output": args.enable_xh2_stable_output,
             "llm_opt": True,
@@ -557,6 +560,9 @@ def create_main_build_tasks(
             "flash_attn": llm_flash_attention,
             "context_length": args.context_length,
             "ndevice": args.ndevice,
+            "enable_common_subgraph": (
+                args.enable_common_subgraph if not args.mtp else True
+            ),
             "enable_xh2_stable_output": args.enable_xh2_stable_output,
             "llm_opt": True,
         },
