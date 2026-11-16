@@ -381,7 +381,9 @@ segmentation_sam2:
     - models/segmentation/sam2/README.MD
   example_case:
     - segmentation_sam2_test:
-        script: ../models/segmentation/sam2/test.sh
+        test_type: models_tests
+        script: sam2
+        args: all
   test:
     - segmentation_sam2_test
 segmentation_sam3:

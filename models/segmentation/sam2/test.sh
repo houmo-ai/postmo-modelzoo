@@ -8,7 +8,6 @@ while [[ ! -f "${MODELS_DIR}/test_common.sh" && "${MODELS_DIR}" != "/" ]]; do
 done
 source "${MODELS_DIR}/test_common.sh"
 
-STEP="all"
 SKIP_DOWNLOAD="false"
 MODEL_NAME="sam2"
 NDEVICE=1
