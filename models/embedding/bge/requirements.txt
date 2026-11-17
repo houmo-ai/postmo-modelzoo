@@ -1,0 +1,4 @@
+--extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+transformers==4.57.0
+tokenizers==0.22.0
+kernels==0.12.3

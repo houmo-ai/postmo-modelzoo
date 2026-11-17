@@ -324,6 +324,10 @@ def get_args() -> argparse.Namespace:
                         "tokens and do not block <|turn_eos|>, and left-pad a short first TTS chunk with "
                         "silence codes. Default (flag off): keep the first unit speaking to the min floor, "
                         "block its <|turn_eos|>, and cap it, so the first audible speech stays in this unit")
+    p.add_argument("--trim_lead_silence", action=argparse.BooleanOptionalAction, default=True,
+                   help="cut the artificial silence ahead of each turn's first TTS code: the 160 ms HiFT "
+                        "first-chunk pad, the 3 look-ahead prefix codes and the 1-4 codes padded onto a "
+                        "short first chunk; an all-silence chunk is not run (TTS-sampled silence is kept)")
     p.add_argument("--first_unit_min_spoken", type=int, default=DUPLEX_FIRST_UNIT_MIN_SPOKEN,
                    help="Plan 1: min spoken tokens on a turn's first speaking unit so its TTS chunk "
                         "clears the Token2Wav first-chunk threshold without silence padding (0 disables)")
@@ -1478,6 +1482,90 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
             estimator_valid=int(base["estimator_att"].shape[4]),
         )
         self.token2wav_buffer = [STREAM_SILENCE_TOKEN] * STREAM_PREFIX_SILENCE_TOKENS
+        self._reset_lead_silence()
+
+    def _reset_lead_silence(self) -> None:
+        """Per-turn state of the lead-silence trim (see ``_trim_lead_silence``).
+
+        Artificial silence codes (prefix + first-chunk pad) still at the buffer
+        head, those emitted by a Token2Wav chunk (to cut), those whose chunk was
+        skipped, the pad count, samples already cut, the HiFT first-chunk zeros
+        ahead of code 0 (``None`` until a chunk runs) and the silence codes the
+        TTS sampled first (diagnostic only, never cut).
+        """
+        self.lead_artificial_codes = STREAM_PREFIX_SILENCE_TOKENS
+        self.lead_cut_codes = 0
+        self.lead_skipped_codes = 0
+        self.lead_pad_codes = 0
+        self.lead_dropped_samples = 0
+        self.lead_base_samples: Optional[int] = None
+        self.lead_tts_silence_codes = 0
+        self.lead_tts_counting = True
+
+    def _trim_lead_silence(self, waveform: np.ndarray) -> np.ndarray:
+        """Cut the artificial silence ahead of a turn's first TTS code, by code position.
+
+        Token2Wav lays the codes its chunks emit on a fixed grid: the ``k``-th
+        emitted code covers samples ``[base + k * 960, base + (k + 1) * 960)``
+        of the turn's audio (2 mel frames x 480 hop). Only three parts are
+        artificial silence and cut:
+
+        - ``base``: the ``hift_source_cache`` (8 mel frames, 160 ms) of zeros the
+          turn's first HiFT run returns ahead of its speech, or 0 when that run
+          is also the turn's last chunk (it holds no tail back);
+        - the ``STREAM_PREFIX_SILENCE_TOKENS`` look-ahead prefix (3 codes);
+        - the 1 to 4 silence codes ``unit_waveform`` pads onto a first chunk
+          shorter than ``pre_lookahead + 5`` codes.
+
+        A chunk whose emitted codes are all artificial is not run at all
+        (``unit_waveform`` drops them from the buffer), so ``base`` and the
+        remaining artificial codes are cut from the first chunk that does run;
+        ``_lead_emit`` counts them as each chunk runs. When
+        the cut outruns the waveform (the HiFT tail lags the emitted codes) the
+        rest is cut from the next unit. Silence codes sampled by the TTS are
+        speech content and are never cut.
+        """
+        samples_per_code = FLOW_UP_RATE * TOKEN2WAV_HOP_LENGTH
+        base = self.lead_base_samples or 0
+        target = base + self.lead_cut_codes * samples_per_code
+        if self.lead_dropped_samples >= target:
+            return waveform
+        drop = min(target - self.lead_dropped_samples, waveform.size)
+        self.lead_dropped_samples += drop
+        if self.lead_dropped_samples < target:
+            logger.info(
+                f"  Lead silence: cut the whole {drop / TOKEN2WAV_SAMPLE_RATE * 1000:.0f} ms waveform, "
+                f"{(target - self.lead_dropped_samples) / TOKEN2WAV_SAMPLE_RATE * 1000:.0f} ms left for the next unit"
+            )
+        else:
+            logger.info(
+                f"  Lead silence: cut {target / TOKEN2WAV_SAMPLE_RATE * 1000:.0f} ms = HiFT pad "
+                f"{base * 1000 // TOKEN2WAV_SAMPLE_RATE} ms + {self.lead_cut_codes} artificial codes "
+                f"({STREAM_PREFIX_SILENCE_TOKENS} prefix + {self.lead_pad_codes} pad - "
+                f"{self.lead_skipped_codes} skipped unrun); TTS sampled {self.lead_tts_silence_codes} "
+                f"leading silence codes (kept)"
+            )
+        return waveform[drop:]
+
+    def _lead_emit(self, emit: int) -> None:
+        """A Token2Wav chunk runs and emits ``emit`` codes from the buffer head."""
+        cut = min(self.lead_artificial_codes, emit)
+        self.lead_artificial_codes -= cut
+        self.lead_cut_codes += cut
+
+    def _skip_lead_chunk(self, emit: int) -> bool:
+        """Drop a chunk whose ``emit`` emitted codes are all artificial silence.
+
+        Such a chunk would only produce silence, so its Flow/HiFT run is
+        skipped and its codes leave the buffer; HiFT stays on its first chunk.
+        """
+        if not self.args.trim_lead_silence or emit > self.lead_artificial_codes:
+            return False
+        self.lead_artificial_codes -= emit
+        self.lead_skipped_codes += emit
+        self.token2wav_buffer = self.token2wav_buffer[emit:]
+        logger.info(f"  Lead silence: skipped a Token2Wav chunk of {emit} artificial silence codes")
+        return True
 
     def _next_cache_valid(self, past_valid: int, frames: int, capacity: int) -> int:
         """Valid length after the graph wrote ``frames`` more: prompt + recent tail once full."""
@@ -1619,11 +1707,17 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         return speech[:, :-overlap]
 
     def token2wav_stream(self, tokens: Sequence[int], last_chunk: bool) -> np.ndarray:
+        if self.lead_base_samples is None:
+            # The first chunk of a turn returns its held-back tail as leading zeros
+            # unless it is also the last chunk (see ``run_stream_hift``).
+            self.lead_base_samples = 0 if last_chunk else self.hift_source_cache
         with self._timed("token2wav_flow", len(tokens)):
             mel = self.run_stream_flow(tokens, last_chunk)
         with self._timed("token2wav_hift", int(mel.shape[2])):
             waveform = self.run_stream_hift(mel, last_chunk)
         if waveform.size:
+            # TTFA: the first non-empty Token2Wav waveform, before the lead
+            # silence trim (a chunk the trim skips is never run, so not marked).
             self._mark("first_audio")
         return waveform
 
@@ -1645,6 +1739,12 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         """
         chunk = TOKEN2WAV_CHUNK_CODES + self.pre_lookahead
         self.token2wav_buffer.extend(codes)
+        if self.lead_tts_counting:
+            for code in codes:
+                if code != STREAM_SILENCE_TOKEN:
+                    self.lead_tts_counting = False
+                    break
+                self.lead_tts_silence_codes += 1
         self._waveform_silence_only = False
         waveforms = []
         emitted: List[int] = []
@@ -1652,25 +1752,37 @@ class MiniCPMO45HmmDuplexPipeline(MiniCPMO45HmmBase):
         if force_flush and codes and not end_of_turn and len(self.token2wav_buffer) < first_chunk:
             pad = first_chunk - len(self.token2wav_buffer)
             self.token2wav_buffer = [STREAM_SILENCE_TOKEN] * pad + self.token2wav_buffer
+            self.lead_pad_codes += pad
+            self.lead_artificial_codes += pad
         force_flush = force_flush or self.t2w.hift_speech.shape[-1] == 0
         if force_flush:
             while len(self.token2wav_buffer) >= first_chunk:
                 count = min(chunk, len(self.token2wav_buffer))
+                if self._skip_lead_chunk(count - self.pre_lookahead):
+                    continue
+                self._lead_emit(count - self.pre_lookahead)
                 waveforms.append(self.token2wav_stream(self.token2wav_buffer[:count], last_chunk=False))
                 emitted.extend(self.token2wav_buffer[: count - self.pre_lookahead])
                 self.token2wav_buffer = self.token2wav_buffer[min(TOKEN2WAV_CHUNK_CODES, count - self.pre_lookahead) :]
         else:
             while len(self.token2wav_buffer) >= chunk:
+                self._lead_emit(TOKEN2WAV_CHUNK_CODES)
                 waveforms.append(self.token2wav_stream(self.token2wav_buffer[:chunk], last_chunk=False))
                 emitted.extend(self.token2wav_buffer[:TOKEN2WAV_CHUNK_CODES])
                 self.token2wav_buffer = self.token2wav_buffer[TOKEN2WAV_CHUNK_CODES:]
-        if end_of_turn and self.token2wav_buffer:
+        if end_of_turn and self.token2wav_buffer and not self._skip_lead_chunk(len(self.token2wav_buffer)):
+            self._lead_emit(len(self.token2wav_buffer))
             waveforms.append(self.token2wav_stream(self.token2wav_buffer, last_chunk=True))
             emitted.extend(self.token2wav_buffer)
             self.token2wav_buffer = []
         if not waveforms:
             return None
         waveform = np.concatenate([w.reshape(-1) for w in waveforms])
+        if self.args.trim_lead_silence:
+            waveform = self._trim_lead_silence(waveform)
+            if not waveform.size:
+                # Only artificial lead silence so far: nothing to play in this unit.
+                return None
         if all(code == STREAM_SILENCE_TOKEN for code in emitted):
             self._waveform_silence_only = True
             return waveform
