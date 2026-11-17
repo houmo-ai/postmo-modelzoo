@@ -76,6 +76,9 @@ class DemoFlowHandler:
         core_skip = _demo_device_skip_reason(request, services)
         if core_skip:
             return FlowResult(FlowDisposition.SKIPPED, core_skip)
+        shell_only_release = request.context.release and not request.config.demo_enabled()
+        if shell_only_release and request.context.test_type == TCaseType.SEPARATE_NO_INFER:
+            return FlowResult(FlowDisposition.SKIPPED, "release demo.py is disabled in the separate preparation stage")
 
         commands: list[CommandResult] = []
         shell_failures: list[str] = []
@@ -84,7 +87,7 @@ class DemoFlowHandler:
         commands.extend(shell_results)
         shell_failures.extend(shell_errors)
 
-        if request.context.release and not request.config.demo_enabled():
+        if shell_only_release:
             return validated_result(
                 ModelFlow.DEMO,
                 commands,
@@ -121,15 +124,35 @@ class DemoFlowHandler:
         """Run the optional ASIC test.sh stage outside the demo workspace."""
         if not is_asic_platform() or request.context.test_type == TCaseType.SEPARATE_NO_INFER:
             return [], []
-        with services.workspace_manager.open(request.context.source_dir, phase="demo_test_sh") as workspace:
-            if not (workspace / _TEST_SCRIPT_NAME).is_file():
-                return [], []
-            python = (
-                prepare_python_environment(workspace, request.context.log_file, activated=True)
-                if self.policy.family == ModelFamily.CV
-                else PythonEnvironment("python3", {})
-            )
-            return _run_test_sh(request, services, workspace, environment=python.environment)
+        source = request.context.source_dir
+        if not (source / _TEST_SCRIPT_NAME).is_file():
+            return [], []
+        cases = _test_sh_cases(
+            request.config.value("test_sh_params"),
+            request.context.diagnostic.backend,
+            request.context.diagnostic,
+        )
+        indexed_cases = tuple(enumerate(cases))
+        batches = (
+            ((case,) for case in indexed_cases)
+            if request.config.value("isolate_test_sh_cases", False)
+            else (indexed_cases,)
+        )
+        results = []
+        failures = []
+        for batch in batches:
+            with services.workspace_manager.open(source, phase="demo_test_sh") as workspace:
+                python = (
+                    prepare_python_environment(workspace, request.context.log_file, activated=True)
+                    if self.policy.family == ModelFamily.CV
+                    else PythonEnvironment("python3", {})
+                )
+                batch_results, batch_failures = _run_test_sh(
+                    request, services, workspace, batch, environment=python.environment
+                )
+                results.extend(batch_results)
+                failures.extend(batch_failures)
+        return results, failures
 
     def _run_demo_implementation(self, request, services, workspace):
         """Run either HMATC demo cases or Python demo scripts."""
@@ -181,18 +204,14 @@ def _run_test_sh(
     request,
     services,
     workspace: Path,
+    cases: tuple[tuple[int, tuple[str, ...]], ...],
     *,
     environment: Mapping[str, str] | None = None,
 ):
     """Run test shell script and return its structured execution outcome."""
-    cases = _test_sh_cases(
-        request.config.value("test_sh_params"),
-        request.context.diagnostic.backend,
-        request.context.diagnostic,
-    )
     results = []
     failures = []
-    for index, args in enumerate(cases):
+    for index, args in cases:
         result = services.command_runner.run(
             CommandSpec(
                 f"test-sh[{index}]",

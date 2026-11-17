@@ -184,7 +184,7 @@ def _run_query(args: argparse.Namespace) -> int:
         raise ValueError("model query does not support --source modelscope")
     criteria = _criteria_from_args(args)
     service = _service(args)
-    _print_repository_source(service)
+    _print_repository_source(service, file=sys.stderr if args.format == "json" else None)
     result = service.query(criteria, save=True)
     _print_result(result, args.format)
     return 0
@@ -213,6 +213,7 @@ def _run_pull(args: argparse.Namespace) -> int:
                 download_dir=args.download_dir,
                 extract_dir=args.extract_dir,
                 ignore_patterns=args.ignore_patterns,
+                revision=args.revision,
             )
         for destination in destinations:
             print(f"Downloaded ModelScope model to: {destination}")
@@ -271,9 +272,9 @@ def _run_pull(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_repository_source(service: ModelDownloadService) -> None:
+def _print_repository_source(service: ModelDownloadService, *, file=None) -> None:
     source, repository_url = service.repository_info()
-    print(f"Repository source: {source} ({repository_url})", flush=True)
+    print(f"Repository source: {source} ({repository_url})", file=file, flush=True)
 
 
 def _is_archive_name(path: str) -> bool:

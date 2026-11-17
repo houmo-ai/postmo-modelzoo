@@ -46,7 +46,7 @@ postmo-download pull --name qwen3.6 --size 27b
 | `--model-dir / --config` | 从示例目录或指定配置读取规格 |
 
 版本优先级为 `--version > HOUMO_VERSION > 最新版本`；
-`--version all` 查询所有版本，`query --format json` 输出 JSON。
+`--version all` 查询所有版本，`query --format json` 的 stdout 只输出 JSON，仓库提示写入 stderr。
 
 先查询再按 ID 下载，两次必须使用相同条件；ID 只对应该次查询结果：
 
@@ -102,7 +102,7 @@ postmo-download pull --source modelscope \
   --ignore-patterns '*.bin' --ignore-patterns '*.msgpack'
 ```
 
-`--ignore-patterns` 可重复指定，`--revision` 指定仓库 revision。
+`--ignore-patterns` 可重复指定，`--revision` 指定仓库 revision，适用于 `--repo-id` 和 `--model-dir`。
 也支持 `--source modelscope --model-dir <示例目录>` 读取 `modelscope_repo`；
 配置中的相对 `local_dir` 以配置文件所在目录为基准。
 
@@ -189,11 +189,12 @@ postmo-download publish --archive-path /data/packages/my_model.zip \
 `--archive-path` 不能与 `--hmm-dir`、`--archive-name` 或 `--pack-only` 同用。
 
 打包递归包含普通文件和空目录，ZIP 内不带最外层目录，忽略
-`.postmo-download-artifact.json` 并拒绝符号链接。采用 Deflate level 1，
-每 4MB 更新进度。上传时同步计算 SHA-256/MD5，上传后比较 JFrog metadata；
+`.postmo-download-artifact.json` 并拒绝符号链接。采用 ZIP Store（仅打包、不压缩），
+每 4MB 更新打包进度。交互终端使用最多 72 列的进度条；重定向时在 stderr
+输出起始进度、约每 15 秒的处理进度和最后一次进度。上传时同步计算 SHA-256/MD5，上传后比较 JFrog metadata；
 远端已有同尺寸文件时先读取本地 ZIP 比较校验和，一致则跳过，不同则需 `--overwrite`。
 
-上传响应超时默认为 12 小时（43200 秒），可用 `--upload-timeout <秒数>` 调整。数据流已完整读取但
+上传响应超时默认为 12 小时（43200 秒），可用 `--upload-timeout <秒数>` 调整。PUT 成功或数据流已完整读取但
 等待响应超时时，工具会最多查询 12 次远端 metadata（间隔 10 秒），确认大小和校验和
 一致后报告成功；无法确认则报错，不会自动重传。可用 `--archive-path` 或
 `--upload-only` 复用已有 ZIP 重试，无需重新打包。

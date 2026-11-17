@@ -1,0 +1,18 @@
+--extra-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+
+torchao==0.17.0
+datasets==3.6.0
+safetensors==0.8.0
+accelerate==1.13.0
+einops==0.8.2
+onnx==1.18.0
+onnx-graphsurgeon==0.5.8
+onnxscript==0.6.2
+onnxsim==0.6.2
+ninja==1.13.0
+openimageio==3.1.18.1
+cloudpickle==3.1.2
+scipy==1.17.1
+sentencepiece==0.2.1
+loguru
+kernels==0.12.2

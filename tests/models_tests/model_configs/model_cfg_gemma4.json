@@ -92,12 +92,12 @@
                 null,
                 null,
                 null,
-                "cached_results/hmm_xh2_26b-a4b_256k",
-                "cached_results/hmm_xh2_26b-a4b-mtp_256k",
-                "cached_results/hmm_xh2_e2b_128k",
-                "cached_results/hmm_xh2_e4b_128k",
-                "cached_results/hmm_xh2_31b_256k",
-                "cached_results/hmm_xh2_31b-mtp_256k"
+                "cached_results/hmm_xh2_26b-a4b_256k/xh2",
+                "cached_results/hmm_xh2_26b-a4b-mtp_256k/xh2",
+                "cached_results/hmm_xh2_e2b_128k/xh2",
+                "cached_results/hmm_xh2_e4b_128k/xh2",
+                "cached_results/hmm_xh2_31b_256k/xh2",
+                "cached_results/hmm_xh2_31b-mtp_256k/xh2"
             ]
         }
     },
@@ -170,21 +170,21 @@
     "hmbuild_params": [
         {
             "config": "./configs/gemma4-31b.yml",
-            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_31b_256k",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_31b_256k/xh2",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_31b_256k"
             }
         },
         {
             "config": "./configs/gemma4-26b-a4b.yml",
-            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_26b-a4b_256k",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_26b-a4b_256k/xh2",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_26b-a4b_256k"
             }
         },
         {
             "config": "./configs/gemma4-26b-a4b-mtp.yml",
-            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_26b-a4b-mtp_256k",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_26b-a4b-mtp_256k/xh2",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_26b-a4b-mtp_256k",
                 "build": {
@@ -198,21 +198,21 @@
         },
         {
             "config": "./configs/gemma4-e2b.yml",
-            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_e2b_128k",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_e2b_128k/xh2",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_e2b_128k"
             }
         },
         {
             "config": "./configs/gemma4-e4b.yml",
-            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_e4b_128k",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_e4b_128k/xh2",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_e4b_128k"
             }
         },
         {
             "config": "./configs/gemma4-31b-mtp.yml",
-            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_31b-mtp_256k",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_31b-mtp_256k/xh2",
             "override": {
                 "save_dir": "cached_results/hmquant_xh2_31b-mtp_256k",
                 "build": {

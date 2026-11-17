@@ -1,0 +1,26 @@
+{
+  "mode": "ref2va",
+  "prompt": "subject_definitions:\n<Subject 1> is <Picture 1>'s milk-white aroma lamp: rounded cylinder, closed domed top, fine lower seam and short solid base.\n<Subject 2> is <Picture 1>'s wood tabletop, neutral backdrop, linen and eucalyptus in their original positions.\n<Picture 1> supplies the composition and unlit appearance of [Shot 1]; its camera geometry applies throughout all 15 seconds.\n<Picture 2> supplies ONLY the internal amber glow, not a target frame, camera distance, background or prop layout.\n<Picture 3> supplies matte surface texture only, not a composition or focal plane.\n<Video 1> is a weak reference for slow illumination pacing only; exclude its camera movement, edits and mist.\n<Audio 1> is <Video 1>'s enabled soundtrack, a room-tone reference only; exclude source words and music.\n<Audio 2> guides the soft, warm voice timbre of the unseen narrator (S1), not source words.\n\nsummary:\n[reference generation + audio reference] One locked 15-second portrait product shot of <Subject 1> in <Subject 2> preserves <Picture 1>'s composition throughout. Transfer only <Picture 2>'s warm light into the same lamp, with one newly spoken Mandarin voiceover guided by <Audio 2>.\n\nretention_analysis:\n<Subject 1> ([Shot 1]): fully_preserved - fixed exterior, base and seam; illumination alone changes.\n<Subject 2> ([Shot 1]): fully_preserved - fixed layout and daylight direction.\n<Picture 1> ([Shot 1]): fully_preserved - camera geometry and scene layout throughout.\n<Picture 2>: attribute_transfer - internal glow only, never a final frame replacement.\n<Picture 3>: attribute_transfer - matte material texture only.\n<Video 1>: weak_reference - illumination pacing only, no camera or editing transfer.\n<Audio 1>: reference - low room tone only.\n<Audio 2>: reference - timbre for newly performed dialogue.\n\ndetailed_description:\nNatural live-action product photography, portrait 9:16, one continuous take with uniform image detail and lighting quality.\n[Shot 1] Begin with the unlit <Subject 1> at its exact position and size in <Picture 1>, supported by a continuous contact shadow. Preserve the original cloth folds, eucalyptus leaves, wood grain and background shapes of <Subject 2>. Use a LOCKED tripod, fixed focal length, fixed focus distance and constant framing from 0 through 15 seconds. The lamp's outline occupies the same screen coordinates and pixel height throughout. No push, zoom, pullback, orbit, focus rack, crop, lens switch or change in sharpness. Background blur and grain remain constant.\n0-4 seconds: Hold the existing unlit milk-white shell under steady diffuse daylight. Its closed top, rounded sides, fine seam and short base remain solid and stationary. No hand, switch, lid or outlet appears.\n4-9 seconds: Gradually increase ONLY the warm amber light within the existing translucent body, using <Picture 2> solely as the color and brightness reference. Light spreads smoothly inside the shell without changing the exterior silhouette. A restrained reflection slowly warms the nearby wood. Keep background exposure and daylight fixed; no automatic brightness jump.\n9-13.5 seconds: Maintain the established camera geometry and glow without any new visual event at 12 seconds. There is no transition to another reference image. The unseen narrator (S1), using <Audio 2>'s soft timbre, says in an off-screen voiceover: <d>[Chinese] 一盏微光，把松弛感带进日常。</d> No person or mouth appears; the inanimate lamp has no lips or speech animation. Speak the exact line once, finishing by 13.5 seconds. All other times contain no speech; exclude source dialogue, filler and repeated narration.\n13.5-15 seconds: Hold the identical composition, size, focus, detail and steady amber brightness already established at 9 seconds. End on this same live scene, with no reference-frame substitution. Surface detail and wood grain stay readable. No emitted mist, smoke, vapor, floating bloom, changing proportions, prop movement, cuts, dissolves, sudden scale changes, added text or watermark.\n\noverall_soundscape:\nQuiet continuous room tone guided by <Audio 1>, below the sole voiceover. No source conversation, vapor hiss, motor hum, beep or additional narration.\n\nnon_diegetic_music:\nSparse felt-piano notes and a quiet sustained pad at a slow tempo. Lower the instrumental bed under the voiceover and fade gently by 15 seconds, without a new cue at 12 seconds. No vocals.",
+  "references": [
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_portrait_15s_aroma_first.png"
+    },
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_portrait_15s_aroma_second.png"
+    },
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_portrait_15s_aroma_third.png"
+    },
+    {
+      "kind": "video",
+      "path": "../assets/REF2VA_portrait_15s_aroma_video.mp4"
+    },
+    {
+      "kind": "audio",
+      "path": "../assets/REF2VA_portrait_15s_aroma_audio.mp3"
+    }
+  ]
+}

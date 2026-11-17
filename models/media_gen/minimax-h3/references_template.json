@@ -1,0 +1,26 @@
+{
+  "mode": "ref2va",
+  "prompt": "subject_definitions:\nDescribe each referenced subject and the actual role of each supplied image, video and audio asset. Keep reference labels consistent.\n\nsummary:\n[reference generation + audio reference] Replace this with the target scene, duration and reference relationships.\n\nretention_analysis:\nState what is preserved or only referenced from each asset.\n\ndetailed_description:\n[Shot 1] Replace this with concrete composition, actions, camera movement and timing. If dialogue is needed, assign a speaker (S1) and use <d>[Chinese] 在此填写实际台词。</d> Preserve the chosen total duration.\n\noverall_soundscape:\nDescribe ambient sounds and action sounds.\n\nnon_diegetic_music:\nN/A",
+  "references": [
+    {
+      "kind": "image",
+      "path": "./assets/your_character.png"
+    },
+    {
+      "kind": "image",
+      "path": "./assets/your_scene.png"
+    },
+    {
+      "kind": "image",
+      "path": "./assets/your_face_angle.png"
+    },
+    {
+      "kind": "video",
+      "path": "./assets/your_camera_reference.mp4"
+    },
+    {
+      "kind": "audio",
+      "path": "./assets/your_voice_reference.mp3"
+    }
+  ]
+}

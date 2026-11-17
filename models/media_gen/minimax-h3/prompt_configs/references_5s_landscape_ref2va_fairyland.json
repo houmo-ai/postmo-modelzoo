@@ -1,0 +1,26 @@
+{
+    "mode": "ref2va",
+    "prompt": "subject_definitions:\n<Picture 1> defines the floating green continent, waterfall, clouds, rainbow and pale-blue planet.\n<Picture 2> is the opening framing and sharp character reference: ONE large, complete fairy in the left foreground, with silver hair, a green floral crown, white-green-gold embroidered clothes, pale-green trousers and four translucent leaf wings. Preserve the visible hair strands, gold seams and leaf veins.\n<Picture 3> guides only the tiny distant pavilion roofs.\n<Video 1> is a weak reference for gentle forward camera motion, without its subjects, framing changes or motion blur.\n<Audio 1> is <Video 1>'s soundtrack and is not used in the target.\n<Audio 2> provides the gentle female voice timbre for the unseen narrator (S1), without copying its words.\n\nsummary:\n[keyframe completion + reference generation + audio reference] One five-second landscape tracking shot keeps <Picture 2>'s full-body fairy large and clearly focused. The camera travels with her at a constant distance beside the waterfall; one brief off-screen narration uses <Audio 2>'s voice timbre.\n\nretention_analysis:\n<Picture 1>: fully_preserved - the continent, waterfall, rainbow and planet remain the same scene.\n<Picture 2>: fully_preserved - foreground scale, complete body, single identity, sharp hair, embroidered clothes and four leaf wings.\n<Picture 3>: weak_reference - small pavilion roofs in the distance.\n<Video 1>: weak_reference - only a slow forward drift.\n<Audio 1>: weak_reference - soundtrack omitted.\n<Audio 2>: reference - narrator timbre only.\n\ndetailed_description:\nDetailed 3D fantasy animation with crisp high-shutter clarity. The fairy is the sharp foreground focus; mild atmospheric haze belongs only to the far landscape.\n[Shot 1] Landscape 16:9. Begin at <Picture 2>'s actual foreground framing, with the complete fairy large on the left, viewed from the back and slightly from her left side. Her crown, silver hair strands, gold embroidery and pale-green trousers are individually readable. All four wing tips, both relaxed hands, both close trailing legs and both feet remain inside the frame with clear margins. Her head looks toward the waterfall and never turns toward the camera.\nAcross the entire five seconds, the fairy and camera glide slowly forward TOGETHER at the same speed and fixed distance. Keep her apparent size nearly constant, with the same full-body framing from beginning to end. Her torso and head remain steady. Her four leaf wings make very shallow, slow movements while remaining sharply outlined; only hair tips and cloth hems sway gently. Retain readable wing veins and costume edges through the motion, without streaking, motion blur, glowing haze over the body or focus breathing.\nThe huge waterfall continues falling behind her to the right, cloud wisps drift slowly below and a subtle background parallax shows forward travel. The same floating land edge, small distant pavilions, rainbow and pale-blue planet remain visible. The background supports the character without replacing her sharp focal plane. One continuous shot, with no pull-back into a distant view, abrupt scaling, duplicate fairy, captions or watermark.\nAt about 0.4-3.2 seconds, the unseen female narrator (S1), using <Audio 2>'s soft clear timbre, says once: <d>[Chinese] 云巅仙山，飞瀑垂天。</d> The back-facing fairy does not speak. After this line, only the waterfall, wind and instrumental music continue.\n\noverall_soundscape:\nContinuous distant waterfall and soft wind, reduced beneath the one narration. No additional speech or copied reference words.\n\nnon_diegetic_music:\nQuiet instrumental Chinese-style strings and a soft flute, below the narration, fading gently at the end. No singing.",
+    "references": [
+        {
+            "kind": "image",
+            "path": "../assets/REF2VA_5s_fairyland_first_land.png"
+        },
+        {
+            "kind": "image",
+            "path": "../assets/REF2VA_5s_fairyland_second_fairy.png"
+        },
+        {
+            "kind": "image",
+            "path": "../assets/REF2VA_5s_fairyland_third_building.png"
+        },
+        {
+            "kind": "video",
+            "path": "../assets/REF2VA_5s_fairyland_video.mp4"
+        },
+        {
+            "kind": "audio",
+            "path": "../assets/REF2VA_5s_audio_fairyland_women.mp3"
+        }
+    ]
+}

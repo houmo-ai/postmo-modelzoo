@@ -1,0 +1,6 @@
+{
+  "mode": "fl2va",
+  "prompt": "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 5.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Landscape 16:9, 5 seconds, one continuous shot. Fantasy spectacle beginning from the quiet desert in Picture 1. Keep the camera fixed as thin ground fissures spread, revealing a restrained golden glow from beneath. Sand begins sliding away from the opening; a huge ancient rock pillar rises continuously from the earth, its surfaces remaining rigid and coherent. Dust rolls outward, then thins enough to reveal the final landform. Lighting and sky colors change gradually toward Picture 2. By second 5, settle into Picture 2's exact pillar shape, scale, landscape and framing. Do not multiply the pillar, rotate the image or make unrelated objects appear.\n\noverall_soundscape: Low ground rumble, stone cracking and rolling sand synchronized with the rise.\n\nnon_diegetic_music: Low orchestral strings build into brass and a single restrained percussion accent as the pillar emerges.",
+  "image": "../assets/FL2VA_5s_desert_first.jpg",
+  "last_image": "../assets/FL2VA_5s_desert_last.jpg"
+}

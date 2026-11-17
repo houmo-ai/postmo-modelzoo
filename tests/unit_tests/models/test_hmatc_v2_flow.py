@@ -21,6 +21,7 @@
 
 """Verify the independent HMATC v2 configuration and execution protocol."""
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,9 +31,11 @@ import yaml
 
 from tests.models_tests.model_workflow.artifact_cache_store import (
     ArtifactCache,
+    ArtifactManifest,
     ArtifactRequirement,
     ArtifactType,
     CacheStatus,
+    calculate_config_fingerprint,
 )
 from tests.models_tests.model_workflow.flow_contracts import (
     CommandResult,
@@ -46,13 +49,16 @@ from tests.models_tests.model_workflow.backend_flow_policies import LLM_FLOW_POL
 from tests.models_tests.model_workflow.hmatc_v2_config import (
     deep_merge,
     hmatc_v2_case_id,
+    hmatc_v2_fingerprint,
     materialize_hmatc_v2_config,
     resolve_nested_cache_paths,
 )
-from tests.models_tests.model_workflow.model_config_repository import ModelConfig
+from tests.models_tests.model_workflow.model_config_repository import ModelConfig, ModelConfigRepository
+from tests.models_tests.model_workflow.cache_path_resolver import resolve_cached_path
 from tests.models_tests.test_flows.hmatc_v2_flow_support import (
     run_hmatc_v2_build_cases,
     run_hmatc_v2_quant_cases,
+    validate_hmatc_v2_local_build_cache,
 )
 from tests.models_tests.test_flows.artifact_preparation import (
     ArtifactNeed,
@@ -202,8 +208,7 @@ def test_hmatc_v2_quant_and_build_publish_and_reuse_artifacts(tmp_path: Path) ->
                 assert effective["save_dir"] == str(request.context.result_cache_dir / "hmquant_demo")
                 staging = Path(command.environment["HMATC_BUILD_OUTPUT_DIR"])
                 assert "ENV_HMATC_BUILD_OUTPUT_DIR" not in command.environment
-                (staging / "xh2").mkdir(parents=True, exist_ok=True)
-                (staging / "xh2" / "model.hmm").write_bytes(b"hmm")
+                (staging / "model.hmm").write_bytes(b"hmm")
             return CommandResult(command, 0, "ok\n", "", 0.01)
 
     services = SimpleNamespace(
@@ -260,14 +265,117 @@ def test_hmatc_v2_quant_and_build_publish_and_reuse_artifacts(tmp_path: Path) ->
     assert build_staging.parent == request.context.result_cache_dir
     assert build_staging.name.startswith(".hmm_demo.partial-")
     build_dir = request.context.result_cache_dir / "hmm_demo"
-    assert (build_dir / "xh2" / "hmquant" / "embedding.pt").read_bytes() == b"pt"
-    assert (build_dir / "xh2" / "hmquant" / "nested" / "predictor.pt").read_bytes() == b"nested"
-    assert (build_dir / "xh2" / "hmquant" / "hf_config" / "config.json").is_file()
-    assert not (build_dir / "xh2" / "hmquant" / "intermediate.onnx").exists()
+    assert (build_dir / "hmquant" / "embedding.pt").read_bytes() == b"pt"
+    assert (build_dir / "hmquant" / "nested" / "predictor.pt").read_bytes() == b"nested"
+    assert (build_dir / "hmquant" / "hf_config" / "config.json").is_file()
+    assert not (build_dir / "hmquant" / "intermediate.onnx").exists()
 
     build_reused = run_hmatc_v2_build_cases(build_request, services, request.context.source_dir)
     assert build_reused.reused_cases == 1
     assert len(commands) == 3
+
+
+@pytest.mark.parametrize(
+    ("model_name", "demo_option"),
+    [("minimax-h3", "hmm-dir"), ("gemma4", "model"), ("ornith1.0", "model")],
+)
+def test_hmatc_v2_compiled_bundle_matches_demo_cache_path(
+    tmp_path: Path, monkeypatch, model_name: str, demo_option: str
+) -> None:
+    from tests.models_tests.model_workflow import hmatc_v2_config
+    from tests.models_tests.test_flows import hmatc_v2_flow_support
+
+    repo = Path(__file__).resolve().parents[3]
+    config = ModelConfigRepository(repo / "tests/models_tests/model_configs").load(model_name)
+    logical_demo_dir = config.backend_section("demo_params", "xh2")[demo_option][0]
+    build_row = next(
+        row for row in config.raw["hmbuild_params"]
+        if row["ENV_HMATC_BUILD_OUTPUT_DIR"] == logical_demo_dir
+    )
+    quant_row = next(
+        row for row in config.raw["hmquant_params"]
+        if row["override"]["save_dir"] == build_row["override"]["save_dir"]
+    )
+    config = replace(config, raw={**config.raw, "hmbuild_params": [build_row], "hmquant_params": [quant_row]})
+    context = replace(_v2_request(tmp_path).context, source_dir=repo / config.model_dir)
+    request = FlowRequest(context, config)
+    quant_case = config.hmatc_v2_cases("hmquant_params")[0]
+    build_case = config.hmatc_v2_cases("hmbuild_params")[0]
+    demo_dir = Path(resolve_cached_path(
+        logical_demo_dir, model_cache_dir=context.model_cache_dir, result_cache_dir=context.result_cache_dir
+    ))
+    artifact = context.result_cache_dir / demo_dir.relative_to(context.result_cache_dir).parts[0]
+
+    monkeypatch.setattr(
+        hmatc_v2_flow_support, "prepare_hmatc_v2_raw_models", lambda *args: SimpleNamespace(commands=(), failures=())
+    )
+    host_files = {
+        "runtime_meta_info.json": json.dumps({
+            "resources": {"decoder_masks": "resources/decoder_masks.npz"},
+            "tokenizer_files": ["tokenizer/merges.txt"],
+            "processor_files": ["processor/preprocessor_config.json"],
+        }).encode(),
+        "resources/decoder_masks.npz": b"masks",
+        "tokenizer/merges.txt": b"merges",
+        "processor/preprocessor_config.json": b"{}",
+        "resources/embedding.npy": b"embedding",
+    }
+
+    class FakeRunner:
+        def run(self, command, *, diagnostic_fields=None):
+            if command.argv[1] == "quant":
+                yaml_path = Path(command.argv[command.argv.index("--config") + 1])
+                hmquant = Path(yaml.safe_load(yaml_path.read_text())["save_dir"]) / "xh2" / "hmquant"
+                for name, content in host_files.items():
+                    path = hmquant / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
+                (hmquant / "component.onnx").write_bytes(b"compile input")
+                (hmquant / "export_meta_info.json").write_text(json.dumps({
+                    "embedding": {"path": "resources/embedding.npy", "type": "embedding"},
+                    "component": {"path": "component.onnx", "type": "hmonnx"},
+                }))
+            else:
+                output = Path(command.environment["HMATC_BUILD_OUTPUT_DIR"])
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "component.hmms").write_bytes(b"compiled")
+            return CommandResult(command, 0, "ok\n", "", 0.01)
+
+    cache = ArtifactCache()
+    services = SimpleNamespace(command_runner=FakeRunner(), artifact_cache=cache)
+    quant_fingerprint = hmatc_v2_fingerprint(quant_case, context.source_dir, backend="xh2", flow=ModelFlow.QUANT)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(
+            hmatc_v2_config, "calculate_config_fingerprint",
+            lambda payload: calculate_config_fingerprint({k: v for k, v in payload.items() if k != "build_artifact_layout"}),
+        )
+        old_fingerprint = hmatc_v2_fingerprint(
+            build_case, context.source_dir, backend="xh2", flow=ModelFlow.COMPILE,
+            upstream_quant_fingerprint=quant_fingerprint,
+        )
+    artifact.mkdir(parents=True)
+    (artifact / "effective.yaml").write_text("{}\n")
+    (artifact / "component.hmms").write_bytes(b"stale")
+    cache.write_manifest(artifact, ArtifactManifest(
+        schema_version=1, fingerprint_version=1, artifact_type=ArtifactType.COMPILED_MODEL.value,
+        model_name=model_name, model_family=config.family.value, backend="xh2",
+        case_id=hmatc_v2_case_id(build_case), producer_flow=ModelFlow.COMPILE.value,
+        source_type="local_hmatc_v2_build", config_fingerprint=old_fingerprint,
+        required_files={"effective_config": "effective.yaml"},
+    ))
+
+    assert validate_hmatc_v2_local_build_cache(request, services, context.source_dir)
+    phase = run_hmatc_v2_build_cases(request, services, context.source_dir)
+    assert phase.failures == ()
+    assert phase.executed_cases == 1
+    assert (demo_dir / "component.hmms").read_bytes() == b"compiled"
+    for name, content in host_files.items():
+        assert (demo_dir / "hmquant" / name).read_bytes() == content
+    assert not (demo_dir / "hmquant/component.onnx").exists()
+    assert not validate_hmatc_v2_local_build_cache(request, services, context.source_dir)
+    assert run_hmatc_v2_build_cases(request, services, context.source_dir).reused_cases == 1
+    (demo_dir / "hmquant/resources/decoder_masks.npz").unlink()
+    assert validate_hmatc_v2_local_build_cache(request, services, context.source_dir)
 
 
 def test_hmatc_v2_quant_downloads_matching_raw_when_cache_is_nonempty(

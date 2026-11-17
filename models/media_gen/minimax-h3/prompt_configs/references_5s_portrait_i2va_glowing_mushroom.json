@@ -1,0 +1,5 @@
+{
+  "mode": "i2va",
+  "prompt": "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] Portrait 9:16, 5 seconds, one continuous shot. Hand-painted fairy-tale animation continuing from <Picture 1>. Preserve the glowing mushroom shapes, blue-green light, forest arrangement and level horizon. During seconds 0-2, a few fireflies drift in slow arcs around the mushrooms while dim forest lights shimmer gently. During seconds 2-5, the fireflies rise through the portrait frame and nearby leaves sway slightly. Mushroom light stays steady, without harsh pulsing. The camera makes a very small, slow push-in without changing viewpoint or enlarging the subjects abruptly. No new characters, 3D surfaces, live-action texture or scene flips.\n\noverall_soundscape: Quiet forest air and a soft leaf rustle, with no speech or singing.\n\nnon_diegetic_music: N/A",
+  "image": "../assets/I2VA_portrait_5s_mushroom.png"
+}

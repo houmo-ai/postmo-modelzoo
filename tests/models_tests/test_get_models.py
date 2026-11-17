@@ -89,7 +89,9 @@ def test_asr_ct_transformer_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_llm_deepseek_r1_qwen3_8b_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_llm_deepseek_r1_qwen3_8b_get_model"
+)
 def test_llm_deepseek_r1_qwen3_8b_get_model(setup_logging) -> None:
     """test_llm_deepseek_r1_qwen3_8b_get_model"""
     _get_model_func("deepseek-r1-qwen3-8b", setup_logging)
@@ -99,7 +101,9 @@ def test_llm_deepseek_r1_qwen3_8b_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_4
 @pytest.mark.dev_mem_48g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_llm_deepseek_v4_flash_0731_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_llm_deepseek_v4_flash_0731_get_model"
+)
 def test_llm_deepseek_v4_flash_0731_get_model(setup_logging) -> None:
     """test_llm_deepseek_v4_flash_0731_get_model"""
     _get_model_func("deepseek-v4-flash-0731", setup_logging)
@@ -119,7 +123,9 @@ def test_llm_deepseek_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_reconstruction_depthsplat_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_reconstruction_depthsplat_get_model"
+)
 def test_reconstruction_depthsplat_get_model(setup_logging) -> None:
     """test_reconstruction_depthsplat_get_model"""
     _get_model_func("depthsplat", setup_logging)
@@ -304,6 +310,16 @@ def test_omni_minicpmo_get_model(setup_logging) -> None:
     _get_model_func("minicpmo", setup_logging)
 
 
+@pytest.mark.minimax_h3
+@pytest.mark.ndevice_2
+@pytest.mark.dev_mem_48g
+@pytest.mark.get_model
+@pytest.mark.dependency(name="test_get_models.py::test_media_gen_minimax_h3_get_model")
+def test_media_gen_minimax_h3_get_model(setup_logging) -> None:
+    """test_media_gen_minimax_h3_get_model"""
+    _get_model_func("minimax-h3", setup_logging)
+
+
 @pytest.mark.mobilenetv2
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
@@ -318,7 +334,9 @@ def test_backbone_mobilenetv2_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_asr_moss_transcribe_diarize_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_asr_moss_transcribe_diarize_get_model"
+)
 def test_asr_moss_transcribe_diarize_get_model(setup_logging) -> None:
     """test_asr_moss_transcribe_diarize_get_model"""
     _get_model_func("moss-transcribe-diarize", setup_logging)
@@ -338,7 +356,9 @@ def test_vlm_ornith1dot0_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_ocr_paddleocr_vl_1dot6_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_ocr_paddleocr_vl_1dot6_get_model"
+)
 def test_ocr_paddleocr_vl_1dot6_get_model(setup_logging) -> None:
     """test_ocr_paddleocr_vl_1dot6_get_model"""
     _get_model_func("paddleocr-vl-1.6", setup_logging)
@@ -448,7 +468,9 @@ def test_asr_qwen3_asr_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_embedding_qwen3_embedding_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_embedding_qwen3_embedding_get_model"
+)
 def test_embedding_qwen3_embedding_get_model(setup_logging) -> None:
     """test_embedding_qwen3_embedding_get_model"""
     _get_model_func("qwen3-embedding", setup_logging)
@@ -458,7 +480,9 @@ def test_embedding_qwen3_embedding_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_asr_qwen3_forcedaligner_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_asr_qwen3_forcedaligner_get_model"
+)
 def test_asr_qwen3_forcedaligner_get_model(setup_logging) -> None:
     """test_asr_qwen3_forcedaligner_get_model"""
     _get_model_func("qwen3-forcedaligner", setup_logging)
@@ -488,7 +512,9 @@ def test_omni_qwen3_omni_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_reranker_qwen3_reranker_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_reranker_qwen3_reranker_get_model"
+)
 def test_reranker_qwen3_reranker_get_model(setup_logging) -> None:
     """test_reranker_qwen3_reranker_get_model"""
     _get_model_func("qwen3-reranker", setup_logging)
@@ -508,7 +534,9 @@ def test_tts_qwen3_tts_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_embedding_qwen3_vl_embedding_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_embedding_qwen3_vl_embedding_get_model"
+)
 def test_embedding_qwen3_vl_embedding_get_model(setup_logging) -> None:
     """test_embedding_qwen3_vl_embedding_get_model"""
     _get_model_func("qwen3-vl-embedding", setup_logging)
@@ -518,7 +546,9 @@ def test_embedding_qwen3_vl_embedding_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_reranker_qwen3_vl_reranker_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_reranker_qwen3_vl_reranker_get_model"
+)
 def test_reranker_qwen3_vl_reranker_get_model(setup_logging) -> None:
     """test_reranker_qwen3_vl_reranker_get_model"""
     _get_model_func("qwen3-vl-reranker", setup_logging)
@@ -528,7 +558,9 @@ def test_reranker_qwen3_vl_reranker_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_reranker_qwen3_vl_reranker_tool_test_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_reranker_qwen3_vl_reranker_tool_test_get_model"
+)
 def test_reranker_qwen3_vl_reranker_tool_test_get_model(setup_logging) -> None:
     """test_reranker_qwen3_vl_reranker_tool_test_get_model"""
     _get_model_func("qwen3-vl-reranker_tool_test", setup_logging)
@@ -558,7 +590,9 @@ def test_llm_qwen3dot5_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_llm_qwen3dot5_tool_test_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_llm_qwen3dot5_tool_test_get_model"
+)
 def test_llm_qwen3dot5_tool_test_get_model(setup_logging) -> None:
     """test_llm_qwen3dot5_tool_test_get_model"""
     _get_model_func("qwen3.5_tool_test", setup_logging)
@@ -568,7 +602,9 @@ def test_llm_qwen3dot5_tool_test_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_4
 @pytest.mark.dev_mem_48g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_vlm_qwen3dot8_flash_next_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_vlm_qwen3dot8_flash_next_get_model"
+)
 def test_vlm_qwen3dot8_flash_next_get_model(setup_logging) -> None:
     """test_vlm_qwen3dot8_flash_next_get_model"""
     _get_model_func("qwen3.8-flash-next", setup_logging)
@@ -688,7 +724,9 @@ def test_media_gen_wan2dot2_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_embedding_wemm_embedding_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_embedding_wemm_embedding_get_model"
+)
 def test_embedding_wemm_embedding_get_model(setup_logging) -> None:
     """test_embedding_wemm_embedding_get_model"""
     _get_model_func("wemm-embedding", setup_logging)
@@ -788,7 +826,9 @@ def test_detection_yolov3_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_detection_yolov5m_face_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_detection_yolov5m_face_get_model"
+)
 def test_detection_yolov5m_face_get_model(setup_logging) -> None:
     """test_detection_yolov5m_face_get_model"""
     _get_model_func("yolov5m_face", setup_logging)
@@ -808,7 +848,9 @@ def test_detection_yolov5s_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_detection_yolov5s_feature_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_detection_yolov5s_feature_get_model"
+)
 def test_detection_yolov5s_feature_get_model(setup_logging) -> None:
     """test_detection_yolov5s_feature_get_model"""
     _get_model_func("yolov5s_feature", setup_logging)
@@ -838,7 +880,9 @@ def test_backbone_yolov8m_cls_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_estimation_yolov8m_pose_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_estimation_yolov8m_pose_get_model"
+)
 def test_estimation_yolov8m_pose_get_model(setup_logging) -> None:
     """test_estimation_yolov8m_pose_get_model"""
     _get_model_func("yolov8m-pose", setup_logging)
@@ -848,7 +892,9 @@ def test_estimation_yolov8m_pose_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_segmentation_yolov8m_seg_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_segmentation_yolov8m_seg_get_model"
+)
 def test_segmentation_yolov8m_seg_get_model(setup_logging) -> None:
     """test_segmentation_yolov8m_seg_get_model"""
     _get_model_func("yolov8m-seg", setup_logging)
@@ -888,7 +934,9 @@ def test_detection_yolox_get_model(setup_logging) -> None:
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_24g
 @pytest.mark.get_model
-@pytest.mark.dependency(name="test_get_models.py::test_media_gen_z_image_turbo_get_model")
+@pytest.mark.dependency(
+    name="test_get_models.py::test_media_gen_z_image_turbo_get_model"
+)
 def test_media_gen_z_image_turbo_get_model(setup_logging) -> None:
     """test_media_gen_z_image_turbo_get_model"""
     _get_model_func("z-image-turbo", setup_logging)

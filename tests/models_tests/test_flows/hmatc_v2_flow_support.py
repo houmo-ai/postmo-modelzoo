@@ -22,9 +22,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ...tests_utils.command_execution import output_reports_failure
 from ...tests_utils.platform_device import is_asic_platform
@@ -67,6 +68,7 @@ __all__ = [
     "copy_hmatc_v2_runtime_sidecars",
     "run_hmatc_v2_build_cases",
     "run_hmatc_v2_quant_cases",
+    "validate_hmatc_v2_local_build_cache",
 ]
 
 
@@ -212,11 +214,19 @@ def run_hmatc_v2_build_cases(request, services, workspace: Path) -> PhaseResult:
     build_cases = request.config.hmatc_v2_cases("hmbuild_params")
     quant_cases = request.config.hmatc_v2_cases("hmquant_params")
     quant_by_output = {case.logical_quant_output: case for case in quant_cases}
+    quant_roots = {
+        cache_case_reference(output)[1] for output in quant_by_output
+    }
     commands: list[CommandResult] = []
     failures: list[str] = []
     executed = 0
     reused = 0
     for case in build_cases:
+        artifact = case.logical_build_artifact
+        assert artifact is not None
+        if Path(artifact).name in quant_roots:
+            failures.append(f"HMATC v2 build artifact overlaps a quant artifact: {artifact}")
+            continue
         quant_case = quant_by_output.get(case.logical_quant_output)
         if quant_case is None:
             failures.append(f"HMATC v2 build case {case.index} has no quant case for " f"{case.logical_quant_output}")
@@ -267,10 +277,10 @@ def _run_hmatc_v2_build_case(request, services, workspace, case, quant_case):
         backend=backend,
         flow=ModelFlow.QUANT,
     )
-    build_output = case.logical_build_output
-    if build_output is None:
+    artifact = case.logical_build_artifact
+    if artifact is None:
         return quant_phase.commands, f"HMATC v2 build case {case.index} has no output", False
-    destination = _result_artifact_directory(request, build_output)
+    destination = _result_artifact_directory(request, artifact)
     case_id = hmatc_v2_case_id(case)
     fingerprint = hmatc_v2_fingerprint(
         case,
@@ -323,7 +333,8 @@ def _run_hmatc_v2_build_case(request, services, workspace, case, quant_case):
                     model_cache_dir=request.context.model_cache_dir,
                     result_cache_dir=request.context.result_cache_dir,
                 )
-                environment["HMATC_BUILD_OUTPUT_DIR"] = str(staging)
+                build_directory = staging / case.build_subdirectory
+                environment["HMATC_BUILD_OUTPUT_DIR"] = str(build_directory)
                 command = CommandSpec(
                     name=f"hmatc-v2-build[{case_id}]",
                     argv=(
@@ -343,9 +354,9 @@ def _run_hmatc_v2_build_case(request, services, workspace, case, quant_case):
                 commands = (*quant_phase.commands, result)
                 if not result.succeeded or output_reports_failure(result.combined_output):
                     return commands, f"HMATC v2 build case {case_id} failed", False
-                copy_hmatc_v2_runtime_sidecars(
+                sidecars = copy_hmatc_v2_runtime_sidecars(
                     quant_directory / backend / "hmquant",
-                    staging / backend / "hmquant",
+                    build_directory / "hmquant",
                 )
                 _write_hmatc_v2_manifest(
                     request,
@@ -356,6 +367,7 @@ def _run_hmatc_v2_build_case(request, services, workspace, case, quant_case):
                     fingerprint=fingerprint,
                     source_type=_V2_SOURCE_TYPE_BUILD,
                     effective_config=effective_config,
+                    sidecars=sidecars,
                 )
                 writer.commit()
                 return commands, None, False
@@ -371,37 +383,128 @@ def _run_hmatc_v2_build_case(request, services, workspace, case, quant_case):
             )
 
 
-def copy_hmatc_v2_runtime_sidecars(source: Path, destination: Path) -> None:
-    """Copy only runtime `.pt` files and `hf_config` from quant to build."""
+def copy_hmatc_v2_runtime_sidecars(source: Path, destination: Path) -> tuple[Path, ...]:
+    """Copy declared runtime resources and legacy sidecars, excluding graph inputs."""
     if not source.is_dir():
         raise ArtifactValidationError(
             "HMATC v2 quant hmquant directory is missing",
             details={"source": source},
         )
-    copied = 0
-    for source_file in source.rglob("*.pt"):
-        if not source_file.is_file():
-            continue
+    files = {path for path in source.rglob("*.pt") if path.is_file()}
+    files.update(path for path in (source / "hf_config").rglob("*") if path.is_file())
+    export_info = source / "export_meta_info.json"
+    if export_info.is_file():
+        entries = _read_sidecar_metadata(export_info)
+        for entry in entries.values():
+            if isinstance(entry, dict) and entry.get("type") in ("json", "tokenizer", "embedding"):
+                files.update(_runtime_resource_files(source, entry.get("path")))
+    runtime_info = source / "runtime_meta_info.json"
+    if runtime_info.is_file():
+        files.add(runtime_info)
+        metadata = _read_sidecar_metadata(runtime_info)
+        resources = metadata.get("resources", {})
+        tokenizer_files = metadata.get("tokenizer_files", [])
+        processor_files = metadata.get("processor_files", [])
+        if (
+            not isinstance(resources, dict)
+            or not isinstance(tokenizer_files, list)
+            or not isinstance(processor_files, list)
+        ):
+            raise ArtifactValidationError(
+                "Invalid HMATC v2 runtime resource declarations", details={"path": runtime_info}
+            )
+        for path in (*resources.values(), *tokenizer_files, *processor_files):
+            files.update(_runtime_resource_files(source, path))
+
+    copied = []
+    source_root = source.resolve()
+    for source_file in sorted(files):
+        if not source_file.resolve().is_relative_to(source_root):
+            raise ArtifactValidationError(
+                "HMATC v2 runtime resource escapes hmquant", details={"path": source_file}
+            )
         relative = source_file.relative_to(source)
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_file, target)
-        copied += 1
-    source_hf_config = source / "hf_config"
-    copied_hf_config = source_hf_config.is_dir()
-    if copied_hf_config:
-        shutil.copytree(
-            source_hf_config,
-            destination / "hf_config",
-            dirs_exist_ok=True,
-        )
+        copied.append(target)
     logger.info(
-        "HMATC v2 runtime sidecars copied: source=%s destination=%s " "pt_files=%s hf_config=%s",
+        "HMATC v2 runtime sidecars copied: source=%s destination=%s files=%s",
         source,
         destination,
-        copied,
-        copied_hf_config,
+        len(copied),
     )
+    return tuple(copied)
+
+
+def _read_sidecar_metadata(path: Path) -> dict:
+    """Read a JSON object describing packaged resources."""
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ArtifactValidationError(
+            "Cannot read HMATC v2 resource metadata", details={"path": path}
+        ) from error
+    if not isinstance(metadata, dict):
+        raise ArtifactValidationError(
+            "HMATC v2 resource metadata must be an object", details={"path": path}
+        )
+    return metadata
+
+
+def _runtime_resource_files(source: Path, value: object) -> tuple[Path, ...]:
+    """Locate one runtime export file or directory inside hmquant."""
+    if (
+        not isinstance(value, str)
+        or "\\" in value
+        or PureWindowsPath(value).drive
+        or any(part in {"", ".", ".."} for part in value.split("/"))
+    ):
+        raise ArtifactValidationError("Invalid HMATC v2 runtime resource path", details={"path": value})
+    resource = source / value
+    if not resource.resolve().is_relative_to(source.resolve()):
+        raise ArtifactValidationError("HMATC v2 runtime resource escapes hmquant", details={"path": value})
+    if resource.is_file():
+        return (resource,)
+    if resource.is_dir():
+        files = tuple(path for path in resource.rglob("*") if path.is_file())
+        if files:
+            return files
+    raise ArtifactValidationError("Missing HMATC v2 runtime resource", details={"path": resource})
+
+
+def validate_hmatc_v2_local_build_cache(request, services, workspace: Path) -> list[str]:
+    """Reject obsolete local build bundles before running separate inference."""
+    backend = request.context.diagnostic.backend
+    failures = []
+    quant_by_output = {
+        case.logical_quant_output: case
+        for case in request.config.hmatc_v2_cases("hmquant_params")
+    }
+    for case in request.config.hmatc_v2_cases("hmbuild_params"):
+        artifact = case.logical_build_artifact
+        assert artifact is not None
+        directory = _result_artifact_directory(request, artifact)
+        inspection = services.artifact_cache.inspect(
+            directory, ArtifactRequirement(ArtifactType.COMPILED_MODEL, request.config.model_name, backend)
+        )
+        if inspection.manifest is None or inspection.manifest.source_type != _V2_SOURCE_TYPE_BUILD:
+            continue
+        quant_case = quant_by_output.get(case.logical_quant_output)
+        if quant_case is None:
+            failures.append(f"HMATC v2 build case {case.index} has no quant case for {case.logical_quant_output}")
+            continue
+        quant_fingerprint = hmatc_v2_fingerprint(quant_case, workspace, backend=backend, flow=ModelFlow.QUANT)
+        fingerprint = hmatc_v2_fingerprint(
+            case,
+            workspace,
+            backend=backend,
+            flow=ModelFlow.COMPILE,
+            upstream_quant_fingerprint=quant_fingerprint,
+        )
+        if inspection.status != CacheStatus.VALID or inspection.manifest.config_fingerprint != fingerprint:
+            failures.append(f"HMATC v2 compiled cache is stale or incomplete: {directory}. Rerun the compile stage.")
+    return failures
 
 
 def _result_artifact_directory(request, logical_path: str) -> Path:
@@ -458,8 +561,9 @@ def _write_hmatc_v2_manifest(
     fingerprint,
     source_type,
     effective_config,
+    sidecars: tuple[Path, ...] = (),
 ) -> None:
-    """Write the v2 identity manifest without model-specific required files."""
+    """Write the v2 identity manifest and track published runtime resources."""
     if not effective_config.is_file() or effective_config.stat().st_size == 0:
         raise ArtifactValidationError(
             "HMATC v2 effective config is missing after command execution",
@@ -480,6 +584,12 @@ def _write_hmatc_v2_manifest(
             ),
             source_type=source_type,
             config_fingerprint=fingerprint,
-            required_files={"effective_config": str(effective_config.relative_to(directory))},
+            required_files={
+                "effective_config": str(effective_config.relative_to(directory)),
+                **{
+                    f"runtime:{path.relative_to(directory).as_posix()}": path.relative_to(directory).as_posix()
+                    for path in sidecars
+                },
+            },
         ),
     )

@@ -117,7 +117,7 @@ v2 build 通过 `override.save_dir` 关联 quant artifact，校验 config 一致
 ENV_HMATC_BUILD_OUTPUT_DIR -> HMATC_BUILD_OUTPUT_DIR
 ```
 
-有效 YAML 直接生成到 artifact staging 的 `.imodelzoo_configs/`，原始 YAML 保持只读。build 后只从 quant `<backend>/hmquant` 复制 `.pt` 和 `hf_config`。
+有效 YAML 直接生成到 artifact staging 的 `.imodelzoo_configs/`，原始 YAML 保持只读。build 按 JSON 中的输出目录保留 case 根目录下的可选子路径，将 HMM 与 `hmquant/` 放在同一级。host 文件来自 quant `<backend>/hmquant` 的导出清单、运行元数据、`.pt` 和 `hf_config/`，由 case 根目录的 manifest 记录。
 
 ## 6. artifact 和 manifest
 
@@ -158,6 +158,8 @@ YAML 内容、相对路径、backend 和命令参与 fingerprint。当前的 cop
 HMATC v2 不使用该 bundle。no-infer 直接发布 quant/build `cached_results`；infer 优先复用同步后的非空 compiled artifact，目录缺失或为空时才回退到匹配的 `get_model type=hmm`。v2 raw 准备递归扫描 override 中的 `cached_models`，并按 config 路径选择 raw get_model case。
 
 ## 8. Python 环境策略
+
+get_model 默认使用当前环境中的 `python3`。模型配置启用 `install_get_model_requirements` 且 workspace 中存在 `requirements.txt` 时，在 workspace 中创建虚拟环境并安装该文件里的依赖。同一次 get_model 调用中的所有 case 共用这个环境，其他阶段触发的下载也遵循该配置。
 
 模型侧环境适配层最终复用 `tests/tests_utils/python_environment.py`。quant requirements 顺序为：
 

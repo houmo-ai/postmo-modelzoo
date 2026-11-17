@@ -40,7 +40,7 @@ def _base_config():
 def _runner(build_cfg=None):
     cfg = {
         "save_dir": "output",
-        "model": {"model_name": "gemma4", "model_size": "e2b"},
+        "model": {"model_id": "gemma4-e2b"},
         "build": {} if build_cfg is None else build_cfg,
     }
     return XH2LmRunner(cfg)

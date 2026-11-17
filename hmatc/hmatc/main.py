@@ -237,6 +237,8 @@ def main():
     if cfg_version == 2:
         from .lm_runner import lm_main
 
+        if current_command == "build" and getattr(args, "jobs", None) is not None:
+            cfg.setdefault("build", {})["parallel_jobs"] = args.jobs
         lm_main(args, cfg)
         return
     # ONNX

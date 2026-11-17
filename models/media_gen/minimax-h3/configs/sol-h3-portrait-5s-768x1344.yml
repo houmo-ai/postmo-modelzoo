@@ -1,0 +1,99 @@
+# HMATC v2: Sol-H3 5s portrait, five input modes in one bundle.
+version: 2
+target: xh2
+# Paths are resolved from the example working directory, as in Gemma4.
+save_dir: output/portrait_5s
+
+model:
+  model_id: sol-h3
+  # Prepared source-index, not just the MiniMax-H3 checkpoint directory.
+  model_dir: ./sol-h3-models
+  # To reuse existing Qwen W4 weights, uncomment and set an absolute path.
+  # quantized_model_dir: /path/to/qwen3-vl-autoround-w4g64
+
+quant:
+  method: auto
+  low_memory: auto
+  profile: all-dense-384p-768p-portrait-5s
+  # W4 applies to the Qwen language conditioner; other graph precisions
+  # follow the registered Sol-H3 workflow, including the W16 LTX image VAE.
+  precision:
+    weight: w4
+    activation: a8
+  deployment_precision:
+    video: w8a8_sefp
+
+# Equivalent to build.py --enable_common_subgraph --ndevice 2:
+# Denoisers and Qwen use 2 devices; other components use 1 device.
+build:
+  parallel_jobs: 8
+  ncore: 2
+  ndevice: 1
+  flash_attention: 2
+  enable_common_subgraph: true
+  build_kwargs:
+    enable_xh2_stable_output: false
+  components:
+    h3_denoiser_base:
+      enable_build: true
+      ndevice: 2
+      build_kwargs:
+        subgraph_repeat_hint: -49
+        device_sharding_config: query_ffn_tp.json
+    h3_denoiser_ref:
+      enable_build: true
+      ndevice: 2
+      build_kwargs:
+        subgraph_repeat_hint: -49
+        device_sharding_config: query_ffn_tp.json
+    ltx_denoiser:
+      enable_build: true
+      ndevice: 2
+      build_kwargs:
+        subgraph_repeat_hint: -49
+        device_sharding_config: query_ffn_tp.json
+    h3_feature_00_50:
+      enable_build: true
+      ndevice: 2
+      build_kwargs:
+        llm_opt: true
+    h3_to_ltx:
+      enable_build: true
+      enable_common_subgraph: false
+    ltx_video_decode:
+      enable_build: true
+      enable_common_subgraph: false
+      build_kwargs:
+        mlir_compile_extra_args:
+          subgraph-level: 1
+    h3_text_refiner_base:
+      enable_build: true
+    h3_text_refiner_ref:
+      enable_build: true
+    h3_visual_p1280:
+      enable_build: true
+    h3_reference_audio_encode:
+      enable_build: true
+    h3_audio_decode:
+      enable_build: true
+    ltx_audio_encode:
+      enable_build: true
+    ltx_image_encode:
+      enable_build: true
+    # Same-size Ref2VA images reuse this base graph; no separate ref_t1 graph.
+    h3_reference_encode_base_t1_h672_w384:
+      enable_build: true
+    h3_reference_encode_ref_t1_h384_w672:
+      enable_build: true
+    h3_reference_encode_ref_t1_h448_w672:
+      enable_build: true
+    h3_reference_encode_ref_t1_h672_w448:
+      enable_build: true
+    h3_reference_encode_ref_t1_h512_w512:
+      enable_build: true
+    h3_reference_encode_ref_t17_h672_w384:
+      enable_build: true
+    h3_upscale_t20:
+      enable_build: true
+    h3_upscale_t42:
+      enable_build: true

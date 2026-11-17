@@ -17,6 +17,7 @@ show_help() {
     echo "                          Supports comma-separated values or repeated flags, e.g. -s quant,build or -s quant -s build."
     echo "  -name, --model_name     Optional release/download model name; default is example-specific."
     echo "  -size, --model_size     Optional release/download model size; default is example-specific."
+    echo "  -c, --config            Model YAML config path; default is example-specific."
     show_model_help
     echo "  --skip_download         If specified, all dependencies must have been fully downloaded previously without this flag. Already downloaded dependencies won't be re-downloaded regardless of this parameter."
     echo "  -h, --help              Show this help message."
@@ -31,6 +32,7 @@ parse_args() {
     STEP="${STEP:-demo}"
     MODEL_SIZE="${MODEL_SIZE:-}"
     MODEL_NAME="${MODEL_NAME:-}"
+    CONFIG_PATH="${CONFIG_PATH:-}"
     MULTI_BATCH="${MULTI_BATCH:-false}"
     BATCH="${BATCH:-}"
     MTP="${MTP:-false}"
@@ -52,6 +54,15 @@ parse_args() {
         case "$1" in
             -h|--help)
                 show_help
+                ;;
+            -c|--config|--config_path|--config-path)
+                if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+                    echo "Error: Missing model config YAML path for '$1'" >&2
+                    return 1
+                fi
+                CONFIG_PATH="$2"
+                CONFIG_PATH_EXPLICIT="true"
+                shift 2
                 ;;
             -s|--step)
                 if [[ $# -lt 2 ]]; then

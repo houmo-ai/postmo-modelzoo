@@ -1,0 +1,5 @@
+{
+  "mode": "i2va",
+  "prompt": "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] Portrait 9:16, 15 seconds, one continuous shot. Soft cel-animated fantasy continuing from <Picture 1>. Retain the fox girl's face, silver-white hair, fox ears, pale lavender kimono and moonlit bamboo setting. During seconds 0-5, she stands quietly while the evening breeze moves her long hair, ribbons and nearby bamboo leaves. During seconds 5-10, she slowly raises one hand below her face and touches a single falling bamboo leaf with her fingertips; the leaf continues downward. During seconds 10-15, she tilts her head slightly toward the full moon with a gentle expression. Bamboo branches sway softly. A tiny forward camera movement preserves the portrait framing and stable character design. No cherry blossoms, petals, additional people, exaggerated movement or transformation.\n\noverall_soundscape: Light evening wind and delicate bamboo-leaf rustling; no dialogue or singing.\n\nnon_diegetic_music: N/A",
+  "image": "../assets/I2VA_portrait_15s_kitsune.png"
+}

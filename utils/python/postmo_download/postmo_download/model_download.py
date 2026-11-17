@@ -26,26 +26,24 @@ import hashlib
 import importlib.util
 import json
 import os
-import sys
+import re
 import tarfile
 import time
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import requests
 
-try:
-    from tqdm import tqdm
-except ImportError:  # pragma: no cover - tqdm is optional for library users
-    tqdm = None
-
 from .artifact import ArtifactFile, ModelArtifact, QueryCriteria, RegistryResult
+from .common import transfer_progress
 from .model_config import resolve_model_config
 from .registry import ArtifactRegistryClient
 
 RECEIPT_NAME = ".postmo-download-artifact.json"
+RECEIPT_CHECKSUM_PATTERNS = {"sha256": r"[0-9a-fA-F]{64}", "md5": r"[0-9a-fA-F]{32}"}
 QUERY_CACHE_TTL_SECONDS = 30 * 60
 
 
@@ -157,6 +155,10 @@ class ArtifactDownloader:
     def download(self, artifact_file: ArtifactFile, download_dir: Path) -> Path:
         destination = _safe_join(download_dir, artifact_file.path)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        with _lock_download(destination):
+            return self._download_locked(artifact_file, destination)
+
+    def _download_locked(self, artifact_file: ArtifactFile, destination: Path) -> Path:
         if _file_matches(
             destination,
             artifact_file.size,
@@ -183,13 +185,14 @@ class ArtifactDownloader:
         last_error: Optional[Exception] = None
         for _ in range(self.retries):
             try:
-                self._download_once(artifact_file, partial)
+                checksum = self._download_once(artifact_file, partial)
                 _verify_file(
                     partial,
                     artifact_file.size,
                     artifact_file.checksum,
                     artifact_file.checksum_algorithm,
                     display_name=artifact_file.path,
+                    calculated_checksum=checksum,
                 )
                 os.replace(str(partial), str(destination))
                 return destination
@@ -211,14 +214,22 @@ class ArtifactDownloader:
             f"{last_error}"
         )
 
-    def _download_once(self, artifact_file: ArtifactFile, partial: Path) -> None:
+    def _download_once(self, artifact_file: ArtifactFile, partial: Path) -> str:
         offset = partial.stat().st_size if partial.exists() else 0
         if offset > artifact_file.size:
             partial.unlink()
             offset = 0
         headers: Dict[str, str] = {}
+        algorithm = artifact_file.checksum_algorithm
         if offset:
             headers["Range"] = f"bytes={offset}-"
+            # Read the existing prefix before opening the response to keep the
+            # connection from sitting idle while hashing a large partial file.
+            digest = _file_digest(
+                partial, algorithm, f"Verifying partial {artifact_file.path}"
+            )
+        else:
+            digest = hashlib.new(algorithm)
         with self.session.get(
             artifact_file.url,
             headers=headers,
@@ -235,39 +246,45 @@ class ArtifactDownloader:
                         "invalid Content-Range while resuming "
                         f"{artifact_file.path}: {content_range!r}"
                     )
-            mode = "ab" if append else "wb"
-            progress = None
-            if tqdm is not None and sys.stderr.isatty():
-                progress = tqdm(
-                    total=artifact_file.size,
-                    initial=offset if append else 0,
-                    unit="B",
-                    unit_scale=True,
-                    unit_divisor=1024,
-                    desc=f"Downloading {artifact_file.path}",
-                    leave=True,
-                )
-            _write_response_body(response, partial, mode, progress)
+            if offset and not append:
+                digest = hashlib.new(algorithm)
+            progress = transfer_progress(
+                artifact_file.size,
+                f"Downloading {artifact_file.path}",
+                initial=offset if append else 0,
+            )
+            try:
+                with partial.open("ab" if append else "wb") as stream:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            stream.write(chunk)
+                            digest.update(chunk)
+                            progress.update(len(chunk))
+            finally:
+                progress.close()
+        return digest.hexdigest()
 
 
-def _write_response_body(
-    response: requests.Response, partial: Path, mode: str, progress: Any
-) -> None:
-    try:
-        with partial.open(mode) as stream:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                _write_download_chunk(stream, chunk, progress)
-    finally:
-        if progress is not None:
-            progress.close()
+@contextmanager
+def _lock_download(destination: Path) -> Iterator[None]:
+    # Keep the lock file in place so contenders always lock the same inode.
+    path = destination.with_name(f".{destination.name}.download.lock")
+    with path.open("ab") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
 
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
 
-def _write_download_chunk(stream: Any, chunk: bytes, progress: Any) -> None:
-    if not chunk:
-        return
-    stream.write(chunk)
-    if progress is not None:
-        progress.update(len(chunk))
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ModelDownloadError(
+                f"cannot lock download destination {destination}: {error}"
+            ) from error
+        yield
 
 
 class ModelDownloadService:
@@ -458,6 +475,7 @@ class ModelDownloadService:
         extract_dir: str = "",
         non_interactive: bool = True,
         ignore_patterns: Optional[Sequence[str]] = None,
+        revision: str = "",
     ) -> List[Path]:
         config = resolve_model_config(model_dir, config_path, model_name, model_size)
         if resource_type == "hmm":
@@ -494,10 +512,11 @@ class ModelDownloadService:
                         / repository.repo_id.rstrip("/").rsplit("/", 1)[-1]
                     ),
                     ignore_patterns=ignore_patterns,
+                    revision=revision,
                 )
                 for repository in config.modelscope_repos
             ]
-            _run_model_hook(
+            hook_ran = _run_model_hook(
                 str(config.model_dir),
                 {
                     "resource_type": "raw",
@@ -509,8 +528,9 @@ class ModelDownloadService:
                     "downloaded_files": [str(path) for path in destinations],
                 },
             )
-            for destination in destinations:
-                _refresh_receipt_files(destination)
+            if hook_ran:
+                for destination in destinations:
+                    _refresh_receipt_files(destination)
             return destinations
         raise ModelDownloadError(
             f"model config has no modelscope_repo: {config.model_dir}; "
@@ -607,25 +627,50 @@ def verify_receipt(path: str) -> List[str]:
     except (OSError, ValueError) as error:
         raise ModelDownloadError(f"invalid download receipt: {receipt_path}") from error
 
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, list) or not files:
+        return [f"invalid download receipt: {receipt_path}: expected a non-empty files list"]
     errors: List[str] = []
-    for item in payload.get("files", []):
-        local_value = str(item.get("local_path", ""))
+    for index, item in enumerate(files):
+        if not isinstance(item, dict):
+            errors.append(f"invalid receipt file entry {index}: expected an object")
+            continue
+        local_value = item.get("local_path")
+        expected_size = item.get("size")
+        digests = {
+            algorithm: item[algorithm]
+            for algorithm in RECEIPT_CHECKSUM_PATTERNS
+            if algorithm in item
+        }
+        if (
+            not isinstance(local_value, str)
+            or not local_value.strip()
+            or "\x00" in local_value
+            or type(expected_size) is not int
+            or expected_size < 0
+            or not digests
+            or any(
+                not isinstance(digest, str)
+                or re.fullmatch(RECEIPT_CHECKSUM_PATTERNS[algorithm], digest) is None
+                for algorithm, digest in digests.items()
+            )
+        ):
+            errors.append(
+                f"invalid receipt file entry {index}: expected path, size and checksum"
+            )
+            continue
         local_path = Path(local_value)
         if not local_path.is_absolute():
             local_path = receipt_path.parent / local_path
         if not local_path.is_file():
             errors.append(f"missing file: {local_path}")
             continue
-        expected_size = int(item.get("size", 0))
-        if expected_size and local_path.stat().st_size != expected_size:
+        if local_path.stat().st_size != expected_size:
             errors.append(f"size mismatch: {local_path}")
             continue
-        expected_sha256 = str(item.get("sha256", ""))
-        expected_md5 = str(item.get("md5", ""))
-        if expected_sha256 and _sha256(local_path) != expected_sha256:
-            errors.append(f"sha256 mismatch: {local_path}")
-        elif expected_md5 and _checksum(local_path, "md5") != expected_md5:
-            errors.append(f"md5 mismatch: {local_path}")
+        for algorithm, digest in digests.items():
+            if _checksum(local_path, algorithm) != digest.lower():
+                errors.append(f"{algorithm} mismatch: {local_path}")
     return errors
 
 
@@ -757,16 +802,7 @@ def _extract_tar_member(
 
 
 def _extraction_progress(archive: Path, total: int) -> Any:
-    if tqdm is None or not sys.stderr.isatty():
-        return None
-    return tqdm(
-        total=total,
-        unit="B",
-        unit_scale=True,
-        unit_divisor=1024,
-        desc=f"Extracting {archive.name}",
-        leave=True,
-    )
+    return transfer_progress(total, f"Extracting {archive.name}")
 
 
 def _copy_with_progress(source: Any, output: Any, progress: Any) -> None:
@@ -805,12 +841,12 @@ def _safe_join(base: Path, relative_path: str) -> Path:
     return target
 
 
-def _run_model_hook(model_dir: str, context: Dict[str, Any]) -> None:
+def _run_model_hook(model_dir: str, context: Dict[str, Any]) -> bool:
     if not model_dir:
-        return
+        return False
     hook_path = Path(model_dir).resolve() / "model_download_hook.py"
     if not hook_path.is_file():
-        return
+        return False
     spec = importlib.util.spec_from_file_location(
         f"houmo_examples_model_download_hook_{hashlib.sha256(str(hook_path).encode()).hexdigest()}",
         hook_path,
@@ -824,6 +860,7 @@ def _run_model_hook(model_dir: str, context: Dict[str, Any]) -> None:
         postprocess(context)
     except Exception as error:
         raise ModelDownloadError(f"model download hook failed: {error}") from error
+    return True
 
 
 def _write_receipt(directory: Path, payload: Dict[str, Any]) -> Path:
@@ -882,17 +919,17 @@ def _verify_file(
     expected_checksum: str,
     checksum_algorithm: str,
     display_name: str = "",
+    calculated_checksum: Optional[str] = None,
 ) -> None:
     if path.stat().st_size != expected_size:
         raise ModelDownloadError(f"downloaded file size mismatch: {path}")
-    if (
-        _checksum(
+    if calculated_checksum is None:
+        calculated_checksum = _checksum(
             path,
             checksum_algorithm,
             progress_desc=f"Verifying {display_name or path.name}",
         )
-        != expected_checksum
-    ):
+    if calculated_checksum != expected_checksum:
         raise ModelDownloadError(
             f"downloaded file {checksum_algorithm} mismatch: {path}"
         )
@@ -907,7 +944,7 @@ def _file_matches(
     return (
         path.is_file()
         and path.stat().st_size == expected_size
-        and _checksum(path, checksum_algorithm) == expected_checksum
+        and _checksum(path, checksum_algorithm, f"Verifying {path.name}") == expected_checksum
     )
 
 
@@ -916,17 +953,15 @@ def _sha256(path: Path) -> str:
 
 
 def _checksum(path: Path, algorithm: str, progress_desc: str = "") -> str:
+    return _file_digest(path, algorithm, progress_desc).hexdigest()
+
+
+def _file_digest(path: Path, algorithm: str, progress_desc: str = "") -> Any:
     digest = hashlib.new(algorithm)
-    progress = None
-    if progress_desc and tqdm is not None and sys.stderr.isatty():
-        progress = tqdm(
-            total=path.stat().st_size,
-            unit="B",
-            unit_scale=True,
-            unit_divisor=1024,
-            desc=progress_desc,
-            leave=True,
-        )
+    size = path.stat().st_size
+    if not progress_desc and size >= 64 * 1024 * 1024:
+        progress_desc = f"Verifying {path.name}"
+    progress = transfer_progress(size, progress_desc) if progress_desc else None
     try:
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
@@ -936,7 +971,7 @@ def _checksum(path: Path, algorithm: str, progress_desc: str = "") -> str:
     finally:
         if progress is not None:
             progress.close()
-    return digest.hexdigest()
+    return digest
 
 
 def _modelscope_resolved_revision(destination: Path) -> str:

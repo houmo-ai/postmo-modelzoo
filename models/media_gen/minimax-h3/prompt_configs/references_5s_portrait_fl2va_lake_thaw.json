@@ -1,0 +1,6 @@
+{
+  "mode": "fl2va",
+  "prompt": "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 5.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Portrait 9:16, 5 seconds, one continuous shot. Gentle nature animation beginning from the frozen lake in Picture 1. During seconds 0-2, a light cold wind moves the dry shoreline reeds above flat white ice. During seconds 2-5, a continuous accelerated seasonal thaw opens translucent patches in the ice; the patches join into clear spring water. Small ripples spread as snow retreats from the same shoreline and tender grass emerges. Light warms gradually. Reach Picture 2's exact spring-water composition and reflections at second 5. Keep the shoreline, land contours and viewpoint fixed, with no sudden relocation, extra animals or camera rotation. The camera is nearly still, with only a tiny forward drift.\n\noverall_soundscape: Quiet wind and reeds, followed by soft ice cracks and gentle water ripples; no voices.\n\nnon_diegetic_music: N/A",
+  "image": "../assets/FL2VA_portrait_5s_lake_first.png",
+  "last_image": "../assets/FL2VA_portrait_5s_lake_last.png"
+}

@@ -1,0 +1,5 @@
+{
+  "mode": "l2va",
+  "prompt": "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 5.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Portrait 9:16, 5 seconds, one continuous shot. Cyberpunk animation leading into <Picture 1>. Begin slightly farther back along a narrow rainy alley, keeping its architecture, signs and blue-purple night palette compatible with the ending image. During seconds 0-2, fine rain falls onto damp pavement and creates small reflected ripples. During seconds 2-5, the camera advances slowly; the existing neon signs become clearer, their reflections stretching across the wet ground. Ease into the precise alley entrance, sign placement, perspective and lighting of <Picture 1> at the endpoint. Preserve any existing sign lettering without adding new text. No camera roll, sudden acceleration, disappearing buildings or extra figures.\n\noverall_soundscape: Fine rain, quiet dripping water and a faint electrical hum; no voices or singing.\n\nnon_diegetic_music: N/A",
+  "last_image": "../assets/L2VA_portrait_5s_alley.png"
+}

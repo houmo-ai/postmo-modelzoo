@@ -1,0 +1,22 @@
+{
+  "mode": "ref2va",
+  "prompt": "subject_definitions:\n<Subject 1> is the brass-and-brown-leather steampunk balloon and warm orange haze from <Picture 1>.\n<Subject 2> is the canyon and distant steam-powered castle composition from <Picture 2>, adapted to portrait 9:16.\n<Video 1> guides slow sideways tracking only.\n<Audio 1> is the video's soundtrack, used only as environmental texture without source words or music.\n<Audio 2> provides nonverbal steam, ticking machinery and high-altitude wind references, not human speech.\n\nsummary:\n[reference generation + audio reference] A five-second portrait steampunk animation. <Subject 1> glides across <Subject 2> while the camera tracks alongside it; no human dialogue.\n\nretention_analysis:\n<Subject 1> ([Shot 1]): fully_preserved - retain balloon construction, brass machinery and leather materials.\n<Subject 2> ([Shot 1]): fully_preserved - retain canyon depth and distant castle.\n<Video 1>: weak_reference - slow sideways movement only.\n<Audio 1>: weak_reference - ambient texture only.\n<Audio 2>: reference - wind, steam and mechanical sound qualities without speech.\n\ndetailed_description:\nRetro adventure animation with tactile brass, leather and warm orange clouds, portrait 9:16.\n[Shot 1] During seconds 0-2, <Subject 1> glides steadily above the canyon in <Subject 2>. Its basket sways slightly beneath stable suspension ropes while visible gears rotate slowly. A small steam puff escapes the nozzle. During seconds 2-5, the camera tracks sideways at slow speed following <Video 1>'s pacing as the balloon approaches the airspace above the distant mechanical castle. Castle chimneys emit small steam plumes, and canyon clouds drift below. Keep the balloon's shape, ropes, basket, gear attachments and castle structure consistent. Preserve vertical composition and a level horizon; no modern aircraft, faces, cuts or violent motion.\n\noverall_soundscape:\nWind, quiet gear ticking and steam hisses use the nonverbal texture of <Audio 2>. No human words, narration or singing, and no copied reference speech.\n\nnon_diegetic_music:\nN/A",
+  "references": [
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_portrait_5s_balloon_first.png"
+    },
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_portrait_5s_balloon_second.png"
+    },
+    {
+      "kind": "video",
+      "path": "../assets/REF2VA_portrait_5s_balloon_video.mp4"
+    },
+    {
+      "kind": "audio",
+      "path": "../assets/REF2VA_portrait_5s_balloon_audio.mp3"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "mode": "fl2va",
+  "prompt": "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 15.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Portrait 9:16, 15 seconds, one continuous shot. Healing fantasy animation of the same tree changing seasons. During seconds 0-5, retain Picture 1's bare brown trunk, grey-yellow grass and overcast wasteland; a faint breeze moves dry grass. During seconds 5-10, small buds form along the existing branches, a few green shoots emerge from the ground and daylight gradually brightens. During seconds 10-15, the buds open into pale pink-white blossoms and grass spreads around the tree. End in the exact flowering tree and spring landscape of Picture 2. The trunk, roots and primary branch structure stay anchored in place; the transformation affects foliage, ground cover and lighting. The camera remains nearly fixed with a very slow small push-in, no cuts, extra creatures or floating objects.\n\noverall_soundscape: A gentle breeze through dry branches gradually becomes soft grass and leaf rustling, with no dialogue or singing.\n\nnon_diegetic_music: N/A",
+  "image": "../assets/FL2VA_portrait_15s_tree_first.png",
+  "last_image": "../assets/FL2VA_portrait_15s_tree_last.png"
+}

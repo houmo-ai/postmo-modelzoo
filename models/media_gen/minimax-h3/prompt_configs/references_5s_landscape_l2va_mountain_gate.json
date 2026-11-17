@@ -1,0 +1,5 @@
+{
+    "mode": "l2va",
+    "prompt": "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 5.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] Landscape 16:9, 5 seconds, one continuous shot. Fantasy imagery derived from the final image. A huge ancient gate floats above clouds, initially distant and only partly illuminated. During seconds 0-2, the camera advances slowly toward it as golden patterns begin lighting along the stone structure. During seconds 2-5, soft energy pulses separate the clouds and luminous particles gather around the gate. Its opening reveals a growing river of starlight. Gradually settle into the gate's exact complete shape, open state, lighting and composition from <Picture 1> at second 5. Keep the stone geometry connected and the horizon level, without cuts, sudden jumps or text.\n\noverall_soundscape: Flowing high-altitude wind with an energy hum that gradually strengthens.\n\nnon_diegetic_music: Low electronic tones rise slowly in volume with the gate light, then resolve at the endpoint.",
+    "last_image": "../assets/L2VA_5s_mountain_gate.jpg"
+}

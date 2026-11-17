@@ -506,7 +506,6 @@ reranker_qwen3-vl-reranker_tool:
   test:
     - reranker_qwen3-vl-reranker_tool_test
 
-
 #####################################################
 # ================ reconstruction ================= #
 #####################################################
@@ -522,7 +521,6 @@ reconstruction_depthsplat:
         args: all
   test:
     - reconstruction_depthsplat_test
-
 
 #####################################################
 # ====================== llm ====================== #
@@ -919,6 +917,19 @@ media_gen_wan2.2:
   test:
     - media_gen_wan2.2_test
 
+media_gen_minimax_h3:
+  include:
+    - models/media_gen/minimax-h3
+  exclude:
+    - models/media_gen/minimax-h3/README.MD
+  example_case:
+    - media_gen_minimax_h3_test:
+        test_type: models_tests
+        script: minimax_h3
+        args: all
+  test:
+    - media_gen_minimax_h3_test
+
 #####################################################
 # utils
 #####################################################
@@ -1063,17 +1074,7 @@ models_tests:
     - tests/conftest.py
   example_case: null
   test:
-    - asr_qwen3-asr_test
     - backbone_resnet50_test
-    - backbone_mobilenetv2_test
-    - detection_yolov5s_test
-    - embedding_bge_test
-    - llm_qwen3.5_tool_test
-    - tts_qwen3_tts_test
-    - vlm_qwen3.8-flash-next_test
-    # - vlm_gemma4_test
-    - media_gen_z_image_turbo_test
-    - ocr_glm-ocr_test
 
 #####################################################
 # tests

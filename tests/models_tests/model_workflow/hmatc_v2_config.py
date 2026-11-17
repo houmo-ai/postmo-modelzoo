@@ -61,8 +61,23 @@ class HmatcV2Case:
 
     @property
     def logical_build_output(self) -> str | None:
-        """Return the logical build artifact root when this is a build case."""
+        """Return the configured directory for compiled models and hmquant."""
         return self.environment.get("HMATC_BUILD_OUTPUT_DIR")
+
+    @property
+    def logical_build_artifact(self) -> str | None:
+        """Return the root published by the atomic writer for this build."""
+        output = self.logical_build_output
+        if output is None:
+            return None
+        return Path(*Path(output.replace("\\", "/")).parts[:2]).as_posix()
+
+    @property
+    def build_subdirectory(self) -> Path:
+        """Return the directory below the compiled cache case root."""
+        output = self.logical_build_output
+        assert output is not None
+        return Path(*Path(output.replace("\\", "/")).parts[2:])
 
     def source_config_path(self, source_dir: Path) -> Path:
         """Resolve the case's source YAML inside a model workspace."""
@@ -184,7 +199,7 @@ def _validate_unique_case_outputs(config, section_name, cases, *, is_build) -> N
     """Reject ambiguous v2 cases that publish to the same logical directory."""
     outputs: dict[str, int] = {}
     for case in cases:
-        output = case.logical_build_output if is_build else case.logical_quant_output
+        output = case.logical_build_artifact if is_build else case.logical_quant_output
         assert output is not None
         previous = outputs.get(output)
         if previous is not None:
@@ -297,6 +312,7 @@ def hmatc_v2_fingerprint(
     return calculate_config_fingerprint(
         {
             "protocol": "hmatc_v2",
+            **({"build_artifact_layout": 2} if flow == ModelFlow.COMPILE else {}),
             "source_config": case.config,
             "source_digest": source_digest,
             "override": case.override,

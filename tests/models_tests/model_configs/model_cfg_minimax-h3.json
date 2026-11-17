@@ -1,0 +1,191 @@
+{
+    "obsolete": false,
+    "model_dir": "models/media_gen/minimax-h3",
+    "model_type": "llm",
+    "hmatc_flow_version": 2,
+    "dependencies": {
+        "ndevice": [2],
+        "dev_mem": ["48g"]
+    },
+    "support_platform": ["x86_64"],
+    "support_backend": ["xh2"],
+    "support_core_num": {
+        "xh2": [2]
+    },
+    "support_flow": {
+        "xh2": ["get_model", "quant", "compile", "demo"]
+    },
+    "support_hmatc": {
+        "xh2": ["hmquant", "hmbuild"]
+    },
+    "get_model_params": {
+        "xh2": {
+            "config": [
+                "./configs/sol-h3-landscape-5s-1344x768.yml",
+                "./configs/sol-h3-landscape-15s-1344x768.yml",
+                "./configs/sol-h3-portrait-5s-768x1344.yml",
+                "./configs/sol-h3-portrait-15s-768x1344.yml",
+                "./configs/sol-h3-landscape-5s-1344x768.yml",
+                "./configs/sol-h3-landscape-15s-1344x768.yml",
+                "./configs/sol-h3-portrait-5s-768x1344.yml",
+                "./configs/sol-h3-portrait-15s-768x1344.yml"
+            ],
+            "type": ["raw", "raw", "raw", "raw", "hmm", "hmm", "hmm", "hmm"],
+            "ndevice": [null, null, null, null, null, null, null, null],
+            "download_dir": [
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models",
+                "cached_models"
+            ],
+            "extract_dir": [
+                "cached_models/sol_h3_inputs_landscape_5s_1344x768",
+                "cached_models/sol_h3_inputs_landscape_15s_1344x768",
+                "cached_models/sol_h3_inputs_portrait_5s_768x1344",
+                "cached_models/sol_h3_inputs_portrait_15s_768x1344",
+                "cached_models/hmm_xh2_landscape_5s_1344x768_2chip",
+                "cached_models/hmm_xh2_landscape_15s_1344x768_2chip",
+                "cached_models/hmm_xh2_portrait_5s_768x1344_2chip",
+                "cached_models/hmm_xh2_portrait_15s_768x1344_2chip"
+            ]
+        }
+    },
+    "hmquant_params": [
+        {
+            "config": "./configs/sol-h3-landscape-5s-1344x768.yml",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_landscape_5s_1344x768",
+                "model": {
+                    "model_dir": "cached_models/sol_h3_inputs_landscape_5s_1344x768"
+                }
+            }
+        },
+        {
+            "config": "./configs/sol-h3-landscape-15s-1344x768.yml",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_landscape_15s_1344x768",
+                "model": {
+                    "model_dir": "cached_models/sol_h3_inputs_landscape_15s_1344x768"
+                }
+            }
+        },
+        {
+            "config": "./configs/sol-h3-portrait-5s-768x1344.yml",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_portrait_5s_768x1344",
+                "model": {
+                    "model_dir": "cached_models/sol_h3_inputs_portrait_5s_768x1344"
+                }
+            }
+        },
+        {
+            "config": "./configs/sol-h3-portrait-15s-768x1344.yml",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_portrait_15s_768x1344",
+                "model": {
+                    "model_dir": "cached_models/sol_h3_inputs_portrait_15s_768x1344"
+                }
+            }
+        }
+    ],
+    "hmbuild_params": [
+        {
+            "config": "./configs/sol-h3-landscape-5s-1344x768.yml",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_landscape_5s_1344x768_2chip",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_landscape_5s_1344x768"
+            }
+        },
+        {
+            "config": "./configs/sol-h3-landscape-15s-1344x768.yml",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_landscape_15s_1344x768_2chip",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_landscape_15s_1344x768"
+            }
+        },
+        {
+            "config": "./configs/sol-h3-portrait-5s-768x1344.yml",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_portrait_5s_768x1344_2chip",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_portrait_5s_768x1344"
+            }
+        },
+        {
+            "config": "./configs/sol-h3-portrait-15s-768x1344.yml",
+            "ENV_HMATC_BUILD_OUTPUT_DIR": "cached_results/hmm_xh2_portrait_15s_768x1344_2chip",
+            "override": {
+                "save_dir": "cached_results/hmquant_xh2_portrait_15s_768x1344"
+            }
+        }
+    ],
+    "isolate_test_sh_cases": true,
+    "test_sh_params": {
+        "xh2": [
+            ["-s", "demo", "-c", "./configs/sol-h3-landscape-5s-1344x768.yml"],
+            [
+                "-s",
+                "demo",
+                "-c",
+                "./configs/sol-h3-landscape-15s-1344x768.yml",
+                "--references-file",
+                "prompt_configs/references_15s_landscape_ref2va_ancient_lady.json"
+            ],
+            [
+                "-s",
+                "demo",
+                "-c",
+                "./configs/sol-h3-portrait-5s-768x1344.yml",
+                "--references-file",
+                "prompt_configs/references_5s_portrait_fl2va_lake_thaw.json"
+            ],
+            [
+                "-s",
+                "demo",
+                "-c",
+                "./configs/sol-h3-portrait-15s-768x1344.yml",
+                "--references-file",
+                "prompt_configs/references_15s_portrait_ref2va_aroma.json"
+            ]
+        ]
+    },
+    "enable_demo_test": false,
+    "demo_params": {
+        "xh2": {
+            "script": [
+                "demo_sol_h3.py",
+                "demo_sol_h3.py",
+                "demo_sol_h3.py",
+                "demo_sol_h3.py"
+            ],
+            "hmm-dir": [
+                "cached_results/hmm_xh2_landscape_5s_1344x768_2chip",
+                "cached_results/hmm_xh2_landscape_15s_1344x768_2chip",
+                "cached_results/hmm_xh2_portrait_5s_768x1344_2chip",
+                "cached_results/hmm_xh2_portrait_15s_768x1344_2chip"
+            ],
+            "device-ids": [
+                [0, 1],
+                [0, 1],
+                [0, 1],
+                [0, 1]
+            ],
+            "references-file": [
+                "prompt_configs/references_5s_landscape_ref2va_fairyland.json",
+                "prompt_configs/references_15s_landscape_fl2va_cybercity.json",
+                "prompt_configs/references_5s_portrait_ref2va_steampunk_balloon.json",
+                "prompt_configs/references_15s_portrait_t2va_ink_crane.json"
+            ],
+            "seed": [42, 42, 42, 42],
+            "output": [
+                "cached_results/videos/landscape_5s_1344x768_2chip_ref2va.mp4",
+                "cached_results/videos/landscape_15s_1344x768_2chip_fl2va.mp4",
+                "cached_results/videos/portrait_5s_768x1344_2chip_ref2va.mp4",
+                "cached_results/videos/portrait_15s_768x1344_2chip_t2va.mp4"
+            ]
+        }
+    }
+}

@@ -82,6 +82,11 @@ Wan2.2 A14B T2V/I2V source subset, adapted for PTQ and HMM inference (Apache-2.0
 Hugging Face diffusers scheduler code (Apache-2.0) - https://github.com/huggingface/diffusers
 vLLM benchmark suite (Apache-2.0) - https://github.com/vllm-project/vllm
 TIGER-AI-Lab MMLU-Pro evaluation prompt format (Apache-2.0) - https://github.com/TIGER-AI-Lab/MMLU-Pro
+# MiniMax Sol-H3 software and author-source assets
+Diffusers / Transformers Sol-H3 adapters (Apache-2.0) - https://github.com/huggingface/diffusers ; https://github.com/huggingface/transformers
+NVlabs/Sana Sol-H3 recipe and integration code (Apache-2.0; model/dependency terms separate) - https://github.com/NVlabs/Sana
+Lightricks LTX-2 author-source assets (selected revision's own license) - https://github.com/Lightricks/LTX-2
+LBH-123-AI ComfyUI H3 latent upscaler source (current MIT; retain snapshot notices) - https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler
 # Datasets
 # Except for a small COCO 2017 sample (see below), the following datasets are
 # NOT distributed with this project. They are listed for reference and
@@ -119,5 +124,17 @@ Qwen3-next-30b-a3b - https://www.modelscope.cn/models/Qwen/Qwen3-Next-80B-A3B-In
 Qwen3-omni - https://www.modelscope.cn/models/Qwen/Qwen3-Omni-30B-A3B-Instruct
 Qwen3-VL-Embedding - https://github.com/QwenLM/Qwen3-VL-Embedding
 PaddleOCR-VL-1.6 - https://www.modelscope.cn/models/PaddlePaddle/PaddleOCR-VL-1.6
+
+# MiniMax Sol-H3 model weights (obtained separately)
+MiniMax-H3 (MiniMax H3 Community License Agreement) - https://www.modelscope.cn/models/MiniMax/MiniMax-H3
+MiniMax-H3 Turbo LoRA (MiniMax H3 Community License Agreement; selected repository LICENSE) - https://www.modelscope.cn/models/lightx2v/Minimax-h3-Turbo
+FastH3 four-step LoRA (MiniMax H3 Community License Agreement) - https://www.modelscope.cn/models/FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+LTX-2.5 weights (LTX-2.x Community License Agreement) - https://www.modelscope.cn/models/Lightricks/LTX-2.5
+MiniMax-H3 Latent Upscaler weights (Apache-2.0, per author model card) - https://www.modelscope.cn/models/LBH-123-AI/Minimax_h3_latent_Upscaler
+H3-to-LTX Latent Adapter weights (no separate weight license assigned in model card) - https://www.modelscope.cn/models/Efficient-Large-Model/H3-to-LTX-Latent-Adapter
+The example-code Apache-2.0 license does not relicense these checkpoints or
+their quantized/compiled artifacts. Adapter weight authorization remains to
+be clarified with the original author; see the MiniMax Sol-H3 entries in
+THIRD_PARTY_NOTICES for source declarations and license boundaries.
 
 For detailed third-party citation notices, licenses, and precautions, please refer to THIRD_PARTY_NOTICES.

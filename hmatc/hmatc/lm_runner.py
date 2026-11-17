@@ -29,7 +29,6 @@ from pathlib import Path, PureWindowsPath
 import yaml
 
 import psutil
-from dataclasses import dataclass
 from .utils import logger
 
 BUILD_DEFAULTS = {
@@ -46,6 +45,7 @@ BUILD_DEFAULTS = {
     "context_length": 2048,
     # None means unset; resolve to half of physical CPU cores at compile time.
     "parallel_jobs": None,
+    "build_kwargs": {},
 }
 
 
@@ -170,6 +170,9 @@ class XH2LmRunner(object):
         if not isinstance(build_cfg, dict):
             logger.fatal("build must be a mapping")
         self.build_cfg = build_cfg
+        self.validate_extra_build_kwargs(
+            build_cfg.get("build_kwargs", {}), "build.build_kwargs"
+        )
 
         components_cfg = self.build_cfg.get("components")
         if components_cfg is None:
@@ -181,6 +184,10 @@ class XH2LmRunner(object):
                 logger.fatal("build.components names must be non-empty strings")
             if not isinstance(component_cfg, dict):
                 logger.fatal(f"build.components.{component_name} must be a mapping")
+            self.validate_extra_build_kwargs(
+                component_cfg.get("build_kwargs", {}),
+                f"build.components.{component_name}.build_kwargs",
+            )
         self.build_components_cfg = components_cfg
         self._build_config_validated = True
 
@@ -445,6 +452,7 @@ class XH2LmRunner(object):
     ):
         supported_fields = {
             "method",
+            "profile",
             "low_memory",
             "precision",
             "deployment_precision",
@@ -506,6 +514,10 @@ class XH2LmRunner(object):
 
         if self.quantized_model_dir is not None:
             request["quant_checkpoint"] = self.quantized_model_dir
+
+        profile = self.resolve_profile(parameters)
+        if profile is not None:
+            request["profile"] = profile
 
         low_memory = self.resolve_low_memory(parameters)
         if low_memory is not None:
@@ -572,6 +584,26 @@ class XH2LmRunner(object):
         else:
             runtime_mode = "export_only"
         return request, runtime_mode
+
+    def resolve_profile(self, parameters):
+        """Select a registered static export profile without model-specific rules."""
+        if "profile" not in self.quant_cfg:
+            return None
+        value = self.quant_cfg["profile"]
+        if not isinstance(value, str) or not value.strip():
+            logger.fatal("quant.profile must be a non-empty string")
+        specification = parameters.get("profile")
+        if not isinstance(specification, dict):
+            logger.fatal("The selected model does not accept quant.profile")
+        choices = specification.get("choices")
+        if not isinstance(choices, list) or not choices or any(
+            not isinstance(choice, str) or not choice for choice in choices
+        ):
+            logger.fatal("Invalid profile choices from xh2modelzoo")
+        value = value.strip()
+        if value not in choices:
+            logger.fatal(f"Unsupported quant.profile {value!r}; choices: {choices}")
+        return value
 
     def resolve_resources(self, parameters):
         value = self.resources_cfg
@@ -1111,8 +1143,28 @@ class XH2LmRunner(object):
         role = self.lora_component_roles.get(component_name)
         if role is not None:
             config.update(self.build_components_cfg.get(role, {}))
-        config.update(self.build_components_cfg.get(component_name, {}))
+        overrides = self.build_components_cfg.get(component_name, {})
+        extras = {**config.get("build_kwargs", {}), **overrides.get("build_kwargs", {})}
+        config.update(overrides)
+        if extras:
+            config["build_kwargs"] = extras
         return config
+
+    @staticmethod
+    def validate_extra_build_kwargs(value, location):
+        """Allow compiler-specific JSON options, keeping routing owned by HMATC."""
+        if not isinstance(value, dict) or any(
+            not isinstance(key, str) or not key.strip() for key in value
+        ):
+            logger.fatal(f"{location} must be a mapping with non-empty string keys")
+        reserved = {"hmonnx", "hmm_name", "output", "target", "output_name", "output_dir"}
+        conflicts = sorted(set(value) & reserved)
+        if conflicts:
+            logger.fatal(f"{location} cannot override HMATC routing/naming fields: {conflicts}")
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            logger.fatal(f"{location} must contain finite JSON-compatible values: {exc}")
 
     @staticmethod
     def resolve_export_entry(
@@ -1260,10 +1312,28 @@ class XH2LmRunner(object):
         resolved = copy.deepcopy(BUILD_DEFAULTS)
         resolved["enable_build"] = component_cfg.get("enable_build", True)
         for field in BUILD_DEFAULTS:
+            if field == "build_kwargs":
+                continue
             if field in self.build_cfg:
                 resolved[field] = self.build_cfg[field]
             if field in component_cfg:
                 resolved[field] = component_cfg[field]
+        extras = copy.deepcopy(
+            {
+                **self.build_cfg.get("build_kwargs", {}),
+                **component_cfg.get("build_kwargs", {}),
+            }
+        )
+        self.validate_extra_build_kwargs(
+            extras, f"build.components.{component_name}.build_kwargs"
+        )
+        sharding = extras.get("device_sharding_config")
+        if isinstance(sharding, str):
+            sharding = os.path.abspath(os.path.expanduser(sharding))
+            if not os.path.isfile(sharding):
+                logger.fatal(f"device_sharding_config does not exist: {sharding}")
+            extras["device_sharding_config"] = sharding
+        resolved["build_kwargs"] = extras
         if resolved["parallel_jobs"] is None:
             resolved["parallel_jobs"] = default_build_parallel_jobs()
         explicit_type = component_cfg.get("type")
@@ -1508,6 +1578,15 @@ class XH2LmRunner(object):
                 }
             )
         build_kwargs["parallel_jobs"] = config["parallel_jobs"]
+        extras = config.get("build_kwargs", {})
+        XH2LmRunner.validate_extra_build_kwargs(extras, "build_kwargs")
+        conflicts = sorted(set(extras) & set(build_kwargs))
+        if conflicts:
+            logger.fatal(
+                f"build_kwargs duplicates structured build options: {conflicts}; "
+                "configure these options directly in build/components"
+            )
+        build_kwargs.update(copy.deepcopy(extras))
         return build_kwargs
 
     @staticmethod
@@ -1529,6 +1608,7 @@ class XH2LmRunner(object):
             "batch": config["batch"],
             "device_kernel_split": config["device_kernel_split"],
             "parallel_jobs": config["parallel_jobs"],
+            "build_kwargs": copy.deepcopy(config.get("build_kwargs", {})),
         }
         if config["type"] in ("prefill", "decode"):
             effective.update(
@@ -1621,7 +1701,7 @@ class XH2LmRunner(object):
             hmm_name = f"{self.artifact_prefix}_{component_name}"
             hmm_path = os.path.join(
                 self.build_output_dir,
-                f"{hmm_name}.hmm",
+                f"{hmm_name}{'.hmms' if config['ndevice'] > 1 else '.hmm'}",
             )
             resolved_components[component_name] = self.get_effective_component_config(
                 config,

@@ -385,6 +385,19 @@ def test_omni_minicpmo_compile(setup_logging) -> None:
     _compile_func("minicpmo", setup_logging)
 
 
+@pytest.mark.minimax_h3
+@pytest.mark.ndevice_2
+@pytest.mark.dev_mem_48g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_media_gen_minimax_h3_compile",
+    depends_on=["test_quant_models.py::test_media_gen_minimax_h3_quant"],
+)
+def test_media_gen_minimax_h3_compile(setup_logging) -> None:
+    """test_media_gen_minimax_h3_compile"""
+    _compile_func("minimax-h3", setup_logging)
+
+
 @pytest.mark.mobilenetv2
 @pytest.mark.ndevice_1
 @pytest.mark.dev_mem_12g

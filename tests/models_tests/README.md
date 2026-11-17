@@ -119,6 +119,8 @@ tests/model_results_<backend>
 
 `ON` 和 `OFF` 都只是兼容旧接口的“启用 separate”值，不分别代表两个阶段。
 
+在 separate release 下，`enable_demo_test=false` 的模型会在准备机跳过 demo 输入准备，ASIC 仍运行配置的 `test.sh`。对于自行下载或准备输入的 `test.sh`，将仅用于独立下载验证的 HMM `extract_dir` 配置在 `cached_models/` 下，可保留 `get_model` 测试并避免把这些 HMM 写入用于跨机打包的 `cached_results/`。
+
 ### 4.2 两个逻辑缓存
 
 JSON 命令参数只写逻辑路径，框架在执行前替换为当前模型的物理目录：
@@ -211,7 +213,9 @@ model_cfg_template_llm.json
 | `perf_metrics` | object | backend/platform 对应的性能基线；声明 perf 时必须能解析出非空数字指标。 |
 | `eval_threshold` | object/null | eval 指标名到 HM/ONNX 最低比例；声明 eval 时必须为对象。 |
 | `enable_demo_test` | boolean | release 模式下，执行 `test.sh` 后是否继续标准 demo，默认 `true`。 |
+| `install_get_model_requirements` | boolean | 默认 `false`，get_model 使用当前环境中的 `python3`。设为 `true` 时，若模型存在 `requirements.txt`，则创建虚拟环境并安装依赖。 |
 | `test_sh_params` | array/object | `test.sh` 参数，格式见“test.sh”小节。 |
+| `isolate_test_sh_cases` | boolean | 默认 `false`，同一模型的多条 `test.sh` 命令共用 shell workspace。独立用例可设为 `true`，每条结束后清理其 workspace。 |
 
 ### 5.2 flow 必需配置
 
@@ -340,11 +344,11 @@ build 同样使用行式 case，并通过 `ENV_*` 声明子进程环境：
 - mapping 递归合并，scalar 替换，list 整体替换，`null` 明确写入；
 - 任意深度的 `cached_models/...` 和 `cached_results/...` 都会解析为当前测试的绝对 cache 路径；
 - quant 的 `override.save_dir` 是量化 artifact 目录；
-- build 的 `override.save_dir` 必须指向对应 quant artifact，`ENV_HMATC_BUILD_OUTPUT_DIR` 是 compiled artifact 目录；
+- build 的 `override.save_dir` 必须指向对应 quant artifact。`ENV_HMATC_BUILD_OUTPUT_DIR` 指定 HMM 与 `hmquant/` 的共同父目录，应与 demo 的模型目录一致。使用 `cached_results/<case>` 时直接发布到 case 根目录，显式写成 `cached_results/<case>/xh2` 时才发布到 `xh2/`。manifest 仍保存在 case 根目录；
 - build 不按数组下标关联 quant，而是按逻辑 quant artifact 路径关联，并校验 `config` 一致；
 - `ENV_*` 是 JSON 环境字段标记；框架移除 `ENV_` 前缀后注入当前 HMATC build 子进程。例如 `ENV_HMATC_BUILD_OUTPUT_DIR` 注入为 `HMATC_BUILD_OUTPUT_DIR`，且不进入 argv、YAML 或父进程环境；
-- build 成功后，从 quant `<backend>/hmquant` 递归复制 `.pt` 和整个 `hf_config` 到 compiled artifact；
-- v2 quant/build 只校验命令、通用失败标记、有效 YAML、manifest 和原子发布，不维护模型特定产物文件名；
+- build 成功后，从 quant `<backend>/hmquant` 复制 `.pt`、`hf_config/`、`runtime_meta_info.json`，以及导出清单和运行元数据声明的 host 文件。目标是 HMM 同级的 `hmquant/`，用于编译的图不随包发布；
+- build manifest 记录发布的 host 文件。采用旧布局的本地编译缓存需重新执行 compile，原有的量化缓存可继续复用；
 - v2 首版只支持 `hmquant + hmbuild + Python demo.py`，不接管 v1 的 hmdemo/compare/eval/perf。
 
 旧配置缺省使用 v1。框架不会根据 `hmquant_params` 是 object 还是 list 自动猜测版本；list case 未声明 `hmatc_flow_version: 2` 会在配置加载阶段失败。
@@ -432,7 +436,7 @@ HMATC v2 不使用 v1 inference workspace bundle：
 
 - 仅在 ASIC 且模型目录存在 `test.sh` 时执行；
 - SEPARATE_NO_INFER 不执行，DEFAULT ASIC 和 SEPARATE_INFER 执行；
-- 使用独立 workspace，不替代拆分的 get_model/quant/compile；
+- 使用独立于标准 demo 的 workspace。设为 `isolate_test_sh_cases=true` 时，每条 `test.sh` 命令另建 workspace，并在下一条开始前清理其临时产物；
 - `test.sh` 后标准 demo 会独立准备或恢复 artifact；
 - 两个阶段的失败最终合并到同一个 demo flow；
 - `enable_demo_test=false` 仅在 release 下阻止后续标准 demo。
@@ -455,7 +459,7 @@ HMATC v2 不使用 v1 inference workspace bundle：
 ```
 
 空值或未配置时等价于执行一次无额外参数的 `bash test.sh`。
-若目标是 `llm_perf` 的逗号分隔格式，应写标量 `"0,1"`，而不是空格分隔的多 token。
+若目标是 `postmo_perf` 的逗号分隔格式，应写标量 `"0,1"`，而不是空格分隔的多 token。
 
 ### 6.4 compare、eval 和 perf 校验
 

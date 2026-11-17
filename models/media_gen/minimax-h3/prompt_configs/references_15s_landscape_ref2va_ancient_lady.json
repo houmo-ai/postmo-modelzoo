@@ -1,0 +1,26 @@
+{
+  "mode": "ref2va",
+  "prompt": "subject_definitions:\n<Subject 1> is the ancient Chinese woman from <Picture 1>, with her exact face, dark hairstyle, plain robes and seated proportions. <Picture 3> guides her three-quarter facial angle with her mouth visible.\n<Subject 2> is the room from <Picture 2>: wooden window on the left, curtains and one candle on the right, soft warm interior light against a cool night courtyard.\n<Video 1> guides only the slow forward camera movement, not its performance or soundtrack.\n<Audio 1> is the enabled soundtrack of <Video 1>; reference only faint room ambience, without copying its speech or music.\n<Audio 2> provides the female voice timbre for <Subject 1> (S1), without reusing its original words.\n\nsummary:\n[reference generation + audio reference] One continuous 15-second landscape 16:9 historical-drama shot. A seated woman speaks one short sentence, then stays quiet. The entire video is clean photographic footage with no on-screen writing. Her dialogue is audible speech only, never displayed as subtitles, captions or other text.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - identity, hair, robes, seated posture and readable three-quarter face.\n<Subject 2> (appears in [Shot 1]): fully_preserved - room geometry, window, candle, materials and lighting.\n<Video 1> (camera movement): weak_reference - gentle forward pacing only, not its dialogue or performance.\n<Audio 1>: reference - quiet ambient texture only, without copying voices or music.\n<Audio 2>: reference - female timbre for the specified new spoken line only.\n\ndetailed_description:\nRealistic historical-drama photography, natural skin, restrained candlelight and a stable landscape composition. Throughout seconds 0-15, every frame contains only the woman and the physical room: keep the lower image area unobstructed and free of writing. No subtitles, captions, dialogue lettering, title cards, logos or watermarks appear at any time. The quoted dialogue below specifies sound, not visible words.\n[Shot 1] Begin with a steady medium close-up of <Subject 1> beside the left window in <Subject 2>. Her face stays in the three-quarter view from <Picture 3>, her hair clear of her lips. Her hands rest together in her lap. The candle stays on the right. Follow <Video 1> only for a tiny, smooth forward push; keep the same side and eye level without cuts or turns.\nDuring seconds 0-4, her lips stay closed while she breathes gently and looks toward the window. Only room tone and a faint candle crackle are heard.\nDuring seconds 4-7, the camera nearly stops. <Subject 1> (S1) speaks once in a restrained, low female voice, using only <Audio 2>'s timbre: <d>[Chinese] 我，画地为牢。</d> Her lips match this complete sentence. Finish by second 7. The line is heard only; the image remains free of subtitles while she speaks.\nDuring seconds 7-15, her lips close completely. She lowers her eyes slightly while keeping her head, shoulders and hands still. No more words, whispers or mouthing follow. The candle flickers gently and the camera eases to a stop. Preserve her identity and room layout continuously; the final image also contains no writing.\n\noverall_soundscape:\nFaint steady room tone and delicate candle crackle, referencing only <Audio 1>'s ambient texture. The sole spoken line is clear; no other voices, narration or singing occur.\n\nnon_diegetic_music:\nQuiet sustained low strings beneath the scene, below the voice. No vocals; fade out during seconds 14-15.",
+  "references": [
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_15s_ancient_maiden_first.png"
+    },
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_15s_ancient_maiden_second.png"
+    },
+    {
+      "kind": "image",
+      "path": "../assets/REF2VA_15s_ancient_maiden_third.png"
+    },
+    {
+      "kind": "video",
+      "path": "../assets/REF2VA_15s_ancient_maiden_video.mp4"
+    },
+    {
+      "kind": "audio",
+      "path": "../assets/REF2VA_5s_audio_fairyland_women.mp3"
+    }
+  ]
+}

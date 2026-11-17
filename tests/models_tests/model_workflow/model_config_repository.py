@@ -145,6 +145,10 @@ class ModelConfig:
         """Return whether Python demo execution is enabled."""
         return bool(self.value("enable_demo_test", True))
 
+    def installs_get_model_requirements(self) -> bool:
+        """Return whether get_model installs dependencies in its own virtualenv."""
+        return self.value("install_get_model_requirements", False) is True
+
     def supported_core_count(self, backend: str) -> Any:
         """Return whether the requested core count is supported."""
         values = self.section("support_core_num")
@@ -336,6 +340,10 @@ class ModelConfigRepository:
             raise ConfigError(f"support_platform cannot be empty in {config.path}")
         if not isinstance(config.dependencies, Mapping):
             raise ConfigError(f"dependencies must be an object in {config.path}")
+        if not isinstance(config.value("install_get_model_requirements", False), bool):
+            raise ConfigError(f"install_get_model_requirements must be a boolean in {config.path}")
+        if not isinstance(config.value("isolate_test_sh_cases", False), bool):
+            raise ConfigError(f"isolate_test_sh_cases must be a boolean in {config.path}")
 
     @staticmethod
     def _validate_backend_flows(config: ModelConfig) -> None:

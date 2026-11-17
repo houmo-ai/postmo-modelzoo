@@ -27,8 +27,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import sys
 import time
+import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,11 +37,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 
-try:
-    from tqdm import tqdm
-except ImportError:  # pragma: no cover
-    tqdm = None
-
+from .common import transfer_progress
 from .model_config import ResolvedModelConfig, list_model_specs, resolve_model_config
 from .hmm_naming import HMMNameSpec, generate_hmm_archive_name
 
@@ -254,8 +250,10 @@ def _resolve_publish_name_fields(
 
 
 def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
-    """Create a rootless ZIP containing all directories and regular files."""
+    """Create a rootless, uncompressed ZIP of directories and regular files."""
     destination = spec.archive_path
+    temporary_prefix = f".{destination.name}."
+    legacy_partial = destination.with_name(destination.name + ".partial")
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and not overwrite:
         raise ModelPublishError(
@@ -265,13 +263,19 @@ def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
     files = []
     ignored_receipts = []
     for path in sorted(spec.hmm_dir.rglob("*")):
+        if path == destination or path == legacy_partial or (
+            path.parent == destination.parent
+            and path.name.startswith(temporary_prefix)
+            and path.name.endswith(".partial")
+        ):
+            continue
         if path.is_symlink():
             raise ModelPublishError(f"HMM directory contains a symbolic link: {path}")
         if path.is_dir():
             directories.append(path)
         elif path.is_file() and path.name == DOWNLOAD_RECEIPT_NAME:
             ignored_receipts.append(path)
-        elif path.is_file() and path.resolve() != destination.resolve():
+        elif path.is_file():
             files.append(path)
     if not files:
         raise ModelPublishError(
@@ -287,17 +291,19 @@ def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
             flush=True,
         )
 
-    partial = destination.with_name(destination.name + ".partial")
-    progress = _progress(
-        sum(path.stat().st_size for path in files),
-        f"Packaging {destination.name}",
+    total = sum(path.stat().st_size for path in files)
+    partial = destination.with_name(
+        f"{temporary_prefix}{uuid.uuid4().hex}.partial"
     )
+    # Reserve the name exclusively and retain the normal output file mode.
+    partial.touch(exist_ok=False)
+    progress = None
     try:
+        progress = transfer_progress(total, f"Packaging {destination.name}")
         with zipfile.ZipFile(
             partial,
             "w",
-            compression=zipfile.ZIP_DEFLATED,
-            compresslevel=1,
+            compression=zipfile.ZIP_STORED,
             allowZip64=True,
         ) as archive:
             for path in directories:
@@ -310,12 +316,17 @@ def package_hmm_directory(spec: PublishSpec, overwrite: bool = False) -> Path:
                     path.relative_to(spec.hmm_dir).as_posix(),
                     progress,
                 )
-        os.replace(str(partial), str(destination))
-    except Exception:
-        if partial.exists():
-            partial.unlink()
-        raise
+        if overwrite:
+            os.replace(partial, destination)
+        else:
+            try:
+                os.link(partial, destination)
+            except FileExistsError as error:
+                raise ModelPublishError(
+                    f"archive already exists: {destination}; use --overwrite to replace it"
+                ) from error
     finally:
+        partial.unlink(missing_ok=True)
         if progress is not None:
             progress.close()
     return destination
@@ -330,7 +341,6 @@ def _write_zip_file(
     """Write one file in chunks so large-file progress remains responsive."""
     info = zipfile.ZipInfo.from_file(source_path, archive_name)
     info.compress_type = archive.compression
-    info._compresslevel = archive.compresslevel
     with source_path.open("rb") as source, archive.open(
         info, "w", force_zip64=True
     ) as destination:
@@ -440,7 +450,7 @@ def publish_hmm_archive(
                         flush=True,
                     )
                     sha256, md5 = upload_stream.checksums()
-                    _recover_upload_timeout(
+                    _poll_uploaded_metadata(
                         client, metadata_url, (user, secret), size, sha256, md5, error
                     )
                     return PublishResult(archive, resolved_upload_url, uploaded=True)
@@ -449,35 +459,25 @@ def publish_hmm_archive(
             finally:
                 upload_stream.close()
         print("Verifying uploaded artifact metadata...", flush=True)
-        verified = client.get(metadata_url, auth=(user, secret), timeout=15)
-        verified.raise_for_status()
-        payload = verified.json()
-        checksums = payload.get("checksums", {}) if isinstance(payload, dict) else {}
-        if int(payload.get("size", 0)) != size:
-            raise ModelPublishError(
-                f"uploaded file size verification failed: {resolved_upload_url}"
-            )
-        remote_sha256 = str(checksums.get("sha256", "")).lower()
-        remote_md5 = str(checksums.get("md5", "")).lower()
-        if remote_sha256 != sha256 and remote_md5 != md5:
-            raise ModelPublishError(
-                f"uploaded file checksum verification failed: {resolved_upload_url}"
-            )
+        _poll_uploaded_metadata(
+            client, metadata_url, (user, secret), size, sha256, md5
+        )
     except requests.RequestException as error:
         raise ModelPublishError(f"JFrog upload failed: {error}") from error
     return PublishResult(archive, resolved_upload_url, uploaded=True)
 
 
-def _recover_upload_timeout(
+def _poll_uploaded_metadata(
     client: requests.Session,
     metadata_url: str,
     auth: tuple[str, str],
     size: int,
     sha256: str,
     md5: str,
-    original_error: Exception,
+    original_error: Optional[Exception] = None,
 ) -> None:
-    """Allow a server finishing a large PUT to confirm the uploaded content."""
+    """Confirm the uploaded content without issuing another PUT."""
+    last_error = original_error
     for attempt in range(12):
         try:
             response = client.get(metadata_url, auth=auth, timeout=15)
@@ -490,17 +490,22 @@ def _recover_upload_timeout(
             ):
                 print("Upload confirmed by remote size and checksum.", flush=True)
                 return
-        except (requests.RequestException, ValueError, TypeError, AttributeError):
-            pass
+            last_error = ValueError("remote size or checksum does not match")
+        except requests.HTTPError as error:
+            if error.response is not None and error.response.status_code in (401, 403):
+                raise
+            last_error = error
+        except (requests.RequestException, ValueError, TypeError, AttributeError) as error:
+            last_error = error
         if attempt < 11:
             print(f"Waiting for JFrog metadata ({attempt + 1}/12)...", flush=True)
             time.sleep(10)
     raise ModelPublishError(
-        "upload response timed out and remote size/checksum could not be confirmed; "
+        "upload result unconfirmed: remote size/checksum could not be confirmed; "
         "the remote artifact may still be processing. Retry with --archive-path "
         "or --upload-only to check it without repackaging. "
-        f"Original error: {original_error}"
-    ) from original_error
+        f"Last verification error: {last_error}"
+    ) from last_error
 
 
 def build_publish_url(
@@ -669,7 +674,7 @@ def _checksums(path: Path, total: int) -> tuple[str, str]:
     """Calculate SHA-256 and MD5 in one pass with visible progress."""
     sha256 = hashlib.sha256()
     md5 = hashlib.md5()
-    progress = _progress(total, f"Verifying {path.name}")
+    progress = transfer_progress(total, f"Verifying {path.name}")
     try:
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
@@ -683,24 +688,11 @@ def _checksums(path: Path, total: int) -> tuple[str, str]:
     return sha256.hexdigest(), md5.hexdigest()
 
 
-def _progress(total: int, description: str) -> Any:
-    if tqdm is None or not sys.stderr.isatty():
-        return None
-    return tqdm(
-        total=total,
-        unit="B",
-        unit_scale=True,
-        unit_divisor=1024,
-        desc=description,
-        leave=True,
-    )
-
-
 class _ProgressReader:
     def __init__(self, stream: Any, total: int, description: str) -> None:
         self.stream = stream
         self.total = total
-        self.progress = _progress(total, description)
+        self.progress = transfer_progress(total, description)
         self.sha256 = hashlib.sha256()
         self.md5 = hashlib.md5()
         self.bytes_read = 0
@@ -712,6 +704,8 @@ class _ProgressReader:
         self.md5.update(chunk)
         if self.progress is not None:
             self.progress.update(len(chunk))
+        if chunk and self.bytes_read == self.total:
+            print("Upload data read; waiting for JFrog response...", flush=True)
         return chunk
 
     def __len__(self) -> int:

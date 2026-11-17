@@ -15,6 +15,7 @@
         "xh2": ["get_model", "quant", "compile", "demo"]
     },
     "support_hmatc": null,
+    "install_get_model_requirements": true,
     "get_model_params": {
         "xh2": {
             "type": ["raw", "raw", "raw", "hmm", "hmm", "hmm"],

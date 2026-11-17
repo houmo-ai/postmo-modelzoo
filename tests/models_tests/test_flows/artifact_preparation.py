@@ -453,6 +453,7 @@ class ArtifactPreparer:
 
     def _prepare_separate_infer_artifacts(self, request, services, workspace, policy):
         """Prepare artifacts for the infer half of a separate-stage run."""
+        from .hmatc_v2_flow_support import validate_hmatc_v2_local_build_cache
         from .inference_flow_support import validate_python_compiled_artifacts
 
         context = request.context
@@ -482,7 +483,9 @@ class ArtifactPreparer:
         commands.extend(model_cache_report.commands)
         failures.extend(model_cache_report.failures)
         self.backfill_referenced_demo_artifacts(request, services)
-        if not request.config.has_section("hmbuild_params"):
+        if request.config.has_hmatc_v2_cases("hmbuild_params") and not context.release:
+            failures.extend(validate_hmatc_v2_local_build_cache(request, services, workspace))
+        elif not request.config.has_section("hmbuild_params"):
             failures.extend(validate_python_compiled_artifacts(request, services))
         return PreparationReport(tuple(commands), tuple(failures))
 

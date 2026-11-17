@@ -27,6 +27,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...tests_utils.python_environment import PythonEnvironment
 from ...tests_utils.resource_lock import ModelResourceLock
 from ...tests_utils.runtime_context import TCaseType
 from ..model_workflow.artifact_cache_store import (
@@ -67,6 +68,7 @@ from ..model_workflow.parameter_matrix import (
     ParameterMatrix,
     render_case_options,
 )
+from ..model_workflow.python_environment import prepare_python_environment
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +163,11 @@ class GetModelFlowHandler:
         context.model_cache_dir.mkdir(parents=True, exist_ok=True)
         lock_file = context.model_cache_dir / "lock.lock"
         with services.workspace_manager.open(context.source_dir, phase="get_model") as workspace:
+            python = (
+                prepare_python_environment(workspace, context.log_file)
+                if request.config.installs_get_model_requirements()
+                else PythonEnvironment("python3", {})
+            )
             with ModelResourceLock(
                 str(lock_file),
                 ModelResourceLock.LockMode.WRITE,
@@ -168,7 +175,12 @@ class GetModelFlowHandler:
             ):
                 for case in cases:
                     result, error = self._execute_case(
-                        request, services, workspace, case, workspace_outputs
+                        request,
+                        services,
+                        workspace,
+                        case,
+                        workspace_outputs,
+                        python,
                     )
                     command_results.append(result)
                     if error:
@@ -187,9 +199,10 @@ class GetModelFlowHandler:
             workspace_outputs=tuple(sorted(workspace_outputs)),
         )
 
-    def _execute_case(self, request, services, workspace, case, workspace_outputs):
+    def _execute_case(self, request, services, workspace, case, workspace_outputs, python):
         """Run one get-model command and publish its produced artifact."""
         context = request.context
+        python = python if isinstance(python, PythonEnvironment) else PythonEnvironment(str(python), {})
         workspace_snapshot = snapshot_workspace_files(workspace)
         case_id = self.case_artifact_id(case)
         case = self._with_demo_output(request, case, case_id)
@@ -197,12 +210,13 @@ class GetModelFlowHandler:
             case, context.model_cache_dir, context.result_cache_dir
         )
         file_type = str(resolved_case.values.get("type", ""))
-        argv = ("python3", "get_model.py", *render_case_options(resolved_case))
+        argv = (python.executable, "get_model.py", *render_case_options(resolved_case))
         result = services.command_runner.run(
             CommandSpec(
                 name=f"get_model[{case.index}]",
                 argv=argv,
                 cwd=workspace,
+                environment=python.environment,
                 allow_nonzero_exit=True,
                 log_file=context.log_file,
                 timeout_seconds=GET_MODEL_COMMAND_TIMEOUT_SECONDS,

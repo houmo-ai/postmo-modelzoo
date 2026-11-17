@@ -1,0 +1,53 @@
+# Download/release size is independent of duration, orientation and resolution.
+default_model_name: minimax-h3
+default_model_size: 33b
+model_configs:
+  minimax-h3:
+    33b:
+      modelscope_repo:
+      - repo_id: MiniMax/MiniMax-H3
+        local_dir: ./MiniMax-H3
+      - repo_id: lightx2v/Minimax-h3-Turbo
+        local_dir: ./Minimax-h3-Turbo
+      - repo_id: FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+        local_dir: ./FastVideo-FastH3-4-step-Preview-v1-LoRA
+      - repo_id: Lightricks/LTX-2.5
+        local_dir: ./LTX-2.5
+      - repo_id: LBH-123-AI/Minimax_h3_latent_Upscaler
+        local_dir: ./Minimax_h3_latent_Upscaler
+      - repo_id: Efficient-Large-Model/H3-to-LTX-Latent-Adapter
+        local_dir: ./H3-to-LTX-Latent-Adapter
+      model_name: minimax-h3
+      model_size: 33b
+      ncore: 2
+      ndevice: 2
+      quant_type: w8a8
+      default_variant: landscape-5s-1344x768
+      # calibration_assets paths are relative to the extracted raw asset package.
+      variants:
+        landscape-5s-1344x768:
+          config_path: ./configs/sol-h3-landscape-5s-1344x768.yml
+          duration: 5
+          video_width: 1344
+          video_height: 768
+          hmm_suffix: landscape-5s-1344x768
+        landscape-15s-1344x768:
+          config_path: ./configs/sol-h3-landscape-15s-1344x768.yml
+          duration: 15
+          video_width: 1344
+          video_height: 768
+          hmm_suffix: landscape-15s-1344x768
+        portrait-5s-768x1344:
+          calibration_assets: ./assets/quant_calibration_portrait_15s
+          config_path: ./configs/sol-h3-portrait-5s-768x1344.yml
+          duration: 5
+          video_width: 768
+          video_height: 1344
+          hmm_suffix: portrait-5s-768x1344
+        portrait-15s-768x1344:
+          calibration_assets: ./assets/quant_calibration_portrait_15s
+          config_path: ./configs/sol-h3-portrait-15s-768x1344.yml
+          duration: 15
+          video_width: 768
+          video_height: 1344
+          hmm_suffix: portrait-15s-768x1344

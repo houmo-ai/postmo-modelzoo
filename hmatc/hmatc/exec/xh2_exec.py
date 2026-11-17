@@ -1613,4 +1613,4 @@ class Xh2Exec(BaseExec):
             **merged_kwargs,
         )
 
-        return os.path.join(output_dir, f"{hmm_name}.hmm")
+        return os.path.join(output_dir, f"{hmm_name}{'.hmms' if ndevice > 1 else '.hmm'}")

@@ -253,7 +253,7 @@ quant:
 
 # xh2modelzoo必须将正式、可直接消费的导出产物写入上述hmquant目录。
 # HMATC会校验build_model返回目录与请求目录一致，不再搬运、扁平化或重新组织导出产物。
-  
+
 # 编译信息
 build:
   # 顶层字段作为所有已发现组件的默认配置；组件级显式值 > 顶层显式值 > HMATC默认值
@@ -268,6 +268,7 @@ build:
   prefill_chunk_length: null  # 可选；缺省或null表示保留HMONNX原图长度；正整数表示显式修改prefill长度
   context_length: null  # 可选，默认2048；仅对prefill和decode生效；null表示不修改原图context length
   parallel_jobs: 4  # 可选，默认CPU物理核心数的一半；可在组件级覆盖
+  build_kwargs: {}  # 可选，透传到Xh2Exec.build_from_hmonnx的额外编译参数
 
   # HMATC优先读取hmquant/export_meta_info.json，只编译type为hmonnx、prefill、decode的组件
   # onnx、tokenizer、embedding、json不交给编译器；build仅校验其元数据格式与相对路径语法，不检查对应文件

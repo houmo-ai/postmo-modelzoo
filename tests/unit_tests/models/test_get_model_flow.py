@@ -55,9 +55,11 @@ from tests.models_tests.model_workflow.cache_path_resolver import (
     get_model_case_artifact_id,
 )
 from tests.models_tests.model_workflow.parameter_matrix import ParameterCase
+from tests.models_tests.test_flows import get_model_flow
 from tests.models_tests.test_flows.get_model_flow import (
     GetModelFlowHandler,
 )
+from tests.tests_utils.python_environment import PythonEnvironment
 from tests.tests_utils.runtime_context import (
     TCaseType,
 )
@@ -131,12 +133,23 @@ def test_implicit_hmm_download_uses_same_case_demo_directory(tmp_path: Path) -> 
     )
 
 
+@pytest.mark.parametrize("install_requirements", [None, False, True])
 def test_llm_get_model_flow_filters_release_cases_and_publishes_hmm(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch, install_requirements: bool | None
 ) -> None:
     source = tmp_path / "source"
     source.mkdir()
     (source / "get_model.py").write_text("# fake\n", encoding="utf-8")
+    (source / "requirements.txt").write_text("example-package==1.0\n", encoding="utf-8")
+    prepared = []
+    venv_python = PythonEnvironment("/fake/venv/bin/python3", {"PYTHONPATH": "/fake/venv/site-packages"})
+
+    def fake_prepare(workspace, log_file):
+        assert (workspace / "requirements.txt").is_file()
+        prepared.append(workspace)
+        return venv_python
+
+    monkeypatch.setattr(get_model_flow, "prepare_python_environment", fake_prepare)
     model_cache = tmp_path / "cache"
     config = ModelConfig(
         model_name="demo",
@@ -149,6 +162,7 @@ def test_llm_get_model_flow_filters_release_cases_and_publishes_hmm(
         support_backend=("xh2",),
         support_flow={"xh2": ("get_model",)},
         raw={
+            **({"install_get_model_requirements": install_requirements} if install_requirements is not None else {}),
             "model_dir": "models/llm/demo",
             "model_type": "llm",
             "get_model_params": {
@@ -207,6 +221,15 @@ def test_llm_get_model_flow_filters_release_cases_and_publishes_hmm(
     )
     assert result.validation is not None and result.validation.passed
     assert len(result.commands) == 1
+    command = result.commands[0].command
+    assert len(prepared) == (1 if install_requirements else 0)
+    if install_requirements:
+        assert command.argv[0] == venv_python.executable
+        assert command.environment == venv_python.environment
+    else:
+        assert command.argv[0] == "python3"
+        assert command.environment == {}
+    assert "--install_get_model_requirements" not in command.argv
     artifact_dir = model_cache / "release-hmm"
     inspection = ArtifactCache().inspect(
         artifact_dir,

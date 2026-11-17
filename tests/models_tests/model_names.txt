@@ -25,6 +25,7 @@ minicpm_v_4dot5
 minicpm_v_4dot6
 minicpm_v_4dot7
 minicpmo
+minimax_h3
 mobilenetv2
 moss_transcribe_diarize
 ornith1dot0

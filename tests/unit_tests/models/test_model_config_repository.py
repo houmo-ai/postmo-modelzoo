@@ -79,23 +79,40 @@ def test_all_model_configs_load() -> None:
     assert any(not config.obsolete for config in configs)
 
 
+def test_pi05_uses_standalone_quant_build_and_shared_resource_paths() -> None:
+    config = ModelConfigRepository(CONFIG_DIR).load("pi0.5")
+    assert not config.uses_hmatc_v2
+    assert config.value("support_hmatc") is None
+    assert not config.has_section("hmquant_params")
+    assert not config.has_section("hmbuild_params")
+    downloads = config.backend_section("get_model_params", "xh2")
+    quant = config.backend_section("quant_params", "xh2")
+    build = config.backend_section("compile_params", "xh2")
+    demo = config.backend_section("demo_params", "xh2")
+    raw_root = downloads["download_dir"][0]
+    assert quant["checkpoint"] == [f"{raw_root}/pi05_libero_finetuned"]
+    assert quant["tokenizer"] == [f"{raw_root}/paligemma-3b-pt-224"]
+    assert quant["calib"] == [downloads["calib-dir"][0]]
+    assert build["model_dir"] == quant["output_dir"]
+    assert build["output_dir"] == demo["model"]
+    assert downloads["extract_dir"][1] == demo["model"][0]
+
+
 def test_hmatc_versions_are_explicit_and_legacy_configs_remain_v1() -> None:
     repository = ModelConfigRepository(CONFIG_DIR)
     configs = tuple(repository.iter_configs(include_obsolete=True))
-    gemma4 = next(config for config in configs if config.model_name == "gemma4")
-    assert gemma4.hmatc_flow_version == 2
-    assert gemma4.uses_hmatc_v2
-    assert len(gemma4.hmatc_v2_cases("hmquant_params")) == 5
-    assert len(gemma4.hmatc_v2_cases("hmbuild_params")) == 5
-
+    v2_configs = [config for config in configs if config.uses_hmatc_v2]
+    assert {"gemma4", "minimax-h3"} <= {config.model_name for config in v2_configs}
+    for config in v2_configs:
+        assert config.hmatc_flow_version == 2
+        assert config.hmatc_v2_cases("hmquant_params")
+        assert config.hmatc_v2_cases("hmbuild_params")
     legacy_hmatc = [
-        config
-        for config in configs
-        if config.model_name != "gemma4" and config.raw.get("support_hmatc")
+        config for config in configs
+        if not config.uses_hmatc_v2 and config.raw.get("support_hmatc")
     ]
     assert legacy_hmatc
     assert all(config.hmatc_flow_version == 1 for config in legacy_hmatc)
-    assert all(not config.uses_hmatc_v2 for config in legacy_hmatc)
 
 
 def test_list_hmatc_cases_require_explicit_v2_version(tmp_path: Path) -> None:
@@ -206,3 +223,27 @@ def test_model_json_does_not_control_perf_extraction_rules() -> None:
         for config in repository.iter_configs(include_obsolete=True)
     )
     assert set(PERF_BEHAVIOR_OVERRIDES) == {("sdxl", "xh1"), ("wenet", "xh1")}
+
+
+def test_sol_h3_four_gears_share_quant_build_and_demo_cache_bindings():
+    config = ModelConfigRepository(CONFIG_DIR).load("minimax-h3")
+    quant = config.hmatc_v2_cases("hmquant_params")
+    build = config.hmatc_v2_cases("hmbuild_params")
+    downloads = config.backend_section("get_model_params", "xh2")
+    demos = config.backend_section("demo_params", "xh2")
+    assert len(quant) == len(build) == len(demos["script"]) == 4
+    assert downloads["type"] == ["raw"] * 4 + ["hmm"] * 4
+    assert config.supports("xh2", ModelFlow.QUANT)
+    assert config.supports("xh2", ModelFlow.COMPILE)
+    for index, (q, b) in enumerate(zip(quant, build)):
+        assert q.config == b.config
+        assert q.logical_quant_output == b.logical_quant_output
+        assert q.config == downloads["config"][index].removeprefix("./")
+        assert q.override["model"]["model_dir"] == downloads["extract_dir"][index]
+        assert "artifact-dir" not in demos
+        assert demos["hmm-dir"][index] == b.logical_build_output
+        assert downloads["extract_dir"][index + 4] == f"cached_models/{Path(b.logical_build_output).name}"
+        assert demos["script"][index] == "demo_sol_h3.py"
+        assert demos["device-ids"][index] == [0, 1]
+        source = CONFIG_DIR.parents[2] / config.model_dir
+        assert (source / demos["references-file"][index]).is_file()

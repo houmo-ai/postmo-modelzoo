@@ -5,12 +5,11 @@ third-party software, models, datasets, or tools.
 
 Each component is licensed under its own respective license.
 
-This declaration only addresses third-party components that
-require special attention, are not runtime dependencies, and
-are generally not included in the project (except for a small
-COCO 2017 sample distributed under CC BY 4.0 with attribution),
-and advises users to strictly adhere to the terms of the license
-agreements specified for those third-party dependencies.
+This declaration records selected third-party software, models, datasets
+and tools, including adapted source and separately downloaded runtime or
+model components. Each entry identifies the applicable usage and distribution
+scope. A small COCO 2017 sample is distributed under CC BY 4.0 with attribution.
+Users must follow the original terms of each third-party component.
 
 DISCLAIMER
 
@@ -1262,6 +1261,76 @@ project; recorded here for provenance tracking, not as a third-party
 obligation.
 
 ----------------------------------------------------------------------
+MiniMax Sol-H3 integration and author-source assets
+----------------------------------------------------------------------
+
+Usage Location:
+    models/media_gen/minimax-h3/
+    models/media_gen/minimax-h3/sol_h3_py/
+
+The HOUMO download/preparation scripts, HMM runtime, deployment planner,
+performance reporting and test launcher are licensed under Apache-2.0.
+This code license does not license any checkpoint or independently obtained
+third-party source tree. Model-specific terms are listed under
+"MiniMax Sol-H3 pretrained model components" below and in the example README.
+
+Hugging Face Diffusers / Transformers adapters:
+    Diffusers 0.41.0: Apache-2.0
+    https://github.com/huggingface/diffusers/blob/v0.41.0/LICENSE
+    Transformers 5.16.1: Apache-2.0
+    https://github.com/huggingface/transformers/blob/v5.16.1/LICENSE
+
+The CPU reference-VAE tiling and Qwen3-VL feature/vision adapters in
+sol_h3_py/host.py follow the upstream implementations at:
+    https://github.com/huggingface/diffusers/blob/v0.41.0/src/diffusers/models/autoencoders/autoencoder_kl_minimax_h3.py
+    https://github.com/huggingface/transformers/blob/v5.16.1/src/transformers/models/qwen3_vl/modeling_qwen3_vl.py
+Their original copyright notices are retained in that file:
+    Copyright 2026 The MiniMax and HuggingFace Teams. All rights reserved.
+    Copyright 2025 The Qwen Team and The HuggingFace Inc. team. All rights reserved.
+HOUMO modifications include CPU geometry, static exported-session I/O,
+ordered VAE tile scheduling, packed feature/cache adapters and validation.
+Native preprocessing and scheduling modules are also imported as runtime
+dependencies; they retain their own upstream notices.
+
+Sana / Sol-H3 recipe and integration source:
+    Provider: NVlabs/Sana contributors
+    Source: https://github.com/NVlabs/Sana
+    Recipe: https://github.com/NVlabs/Sana/tree/144085566a866f9784f3798d4c8d1603f3adbccf/models/minimax_h3/Sol-H3-Spark
+    License declaration: https://github.com/NVlabs/Sana/blob/144085566a866f9784f3798d4c8d1603f3adbccf/README.md#-license
+The example follows the H3 draft, latent transfer and LTX refinement recipe.
+Sana declares its integration code Apache-2.0; separately obtained weights
+and dependencies are not relicensed by that declaration. The source asset
+path is <quant-assets-dir>/reproduction/Sana/ and is indexed by
+prepare_quant_inputs.py rather than rewritten as HOUMO source.
+
+LTX author-source snapshots:
+    Source: https://github.com/Lightricks/LTX-2
+    Current code/weight boundary: https://github.com/Lightricks/LTX-2/blob/c1b4675863c07c59c92e502446cccdaedbe5889c/LICENSE-2_x
+The source asset path is <quant-assets-dir>/reproduction/LTX-2/.
+Use the LICENSE/NOTICE shipped with the selected source revision. In
+particular, snapshots containing a Community License in LICENSE.md retain
+those terms. Only source explicitly identified by Lightricks as "Apache
+Code" is covered by its separate Apache-2.0 grant; do not apply the HOUMO
+code header to an entire downloaded source snapshot or to LTX weights.
+
+LBH-123-AI H3 upscaler author source:
+    Source: https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler
+    Current source license: MIT
+    Copyright (c) 2026 LBH-123-AI
+    License text: https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler/blob/main/LICENSE
+The source asset path is <quant-assets-dir>/reproduction/upscaler-source.py.
+Retain the copyright, permission notice and disclaimer of the selected
+source revision when redistributing that software. This source-code license
+is distinct from the Apache-2.0 declaration on the author's model card for
+the upscaler weights. Original downloaded snapshots and their notices are
+not replaced by the Apache-2.0 headers of the HOUMO integration files.
+
+<quant-assets-dir> is sol-h3-models-assets by default. These author sources
+are obtained through the runtime quantization asset download; historical
+runs, downloaded model repositories and source snapshots are not relabeled
+as first-party Apache-2.0 code by this notice.
+
+----------------------------------------------------------------------
 
 2. Datasets
 ----------------------------------------------------------------------
@@ -2246,3 +2315,88 @@ The Wan2.2 and diffusers scheduler code is distributed under Apache 2.0.
 Redistributions must retain the applicable license, copyright, and
 attribution notices and must identify modified files as required by the
 license.
+
+----------------------------------------------------------------------
+MiniMax Sol-H3 pretrained model components
+----------------------------------------------------------------------
+
+Usage Location:
+    models/media_gen/minimax-h3/
+Model/download inventory:
+    models/media_gen/minimax-h3/model_specs.yml
+Review date: 2026-11-17
+
+The example downloads six pretrained model/checkpoint repositories for
+conditioning, H3 generation, latent transfer and LTX refinement. Raw weights
+are obtained separately and are not part of the example source distribution.
+The Apache-2.0 license on the HOUMO example code does not relicense model
+weights, LoRAs, quantized/compiled model artifacts or author source assets.
+Preserve each selected repository's own license and attribution notices.
+
+MiniMax-H3:
+    Provider: MiniMax
+    Source: https://www.modelscope.cn/models/MiniMax/MiniMax-H3
+    License: MiniMax H3 Community License Agreement
+    License text: https://www.modelscope.cn/models/MiniMax/MiniMax-H3/resolve/master/LICENSE
+    Downloaded license: MiniMax-H3/LICENSE
+This repository supplies the H3 model, bundled Qwen3-VL conditioners and
+reference VAEs used by the example. Its own model terms apply; a standalone
+Qwen or library license must not be substituted for the downloaded H3 terms.
+
+MiniMax-H3 Turbo Ref2VA LoRA:
+    Provider: lightx2v
+    Source: https://www.modelscope.cn/models/lightx2v/Minimax-h3-Turbo
+    License: MiniMax H3 Community License Agreement, as provided in LICENSE
+    License text: https://www.modelscope.cn/models/lightx2v/Minimax-h3-Turbo/resolve/master/LICENSE
+    Downloaded license: Minimax-h3-Turbo/LICENSE
+
+FastH3 four-step LoRA:
+    Provider: FastVideo
+    Source: https://www.modelscope.cn/models/FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA
+    License: MiniMax H3 Community License Agreement
+    License text: https://www.modelscope.cn/models/FastVideo/FastVideo-FastH3-4-step-Preview-v1-LoRA/resolve/master/LICENSE
+    Downloaded license: FastVideo-FastH3-4-step-Preview-v1-LoRA/LICENSE
+These LoRAs are used with MiniMax-H3. Retain the model-specific license and
+comply with its applicable use, commercial and redistribution conditions;
+the license of inference/training code does not replace these weight terms.
+
+LTX-2.5:
+    Provider: Lightricks
+    Source: https://www.modelscope.cn/models/Lightricks/LTX-2.5
+    Model card: https://huggingface.co/Lightricks/LTX-2.5/blob/main/README.md
+    Weight license: LTX-2.x Community License Agreement
+    License date: August 11, 2026; amended October 29, 2026
+    License text: https://github.com/Lightricks/LTX-2/blob/c1b4675863c07c59c92e502446cccdaedbe5889c/LICENSE-2_x
+The example uses the transformer, distilled LoRA, video VAE and audio VAE.
+The Community License applies to weights and derivatives. Code explicitly
+identified upstream as "Apache Code" has a separate Apache-2.0 license;
+that code license grants no rights in LTX model weights. Sections 2.1/2.2
+require entities with aggregate annual revenue of at least USD 10 million
+to obtain a paid license except for the defined Non-Commercial Purpose.
+Revenue includes entities under common control. Redistribution must follow
+Section 3, including required notices/license copies and derivative-transfer
+conditions. Consult the complete agreement for all conditions.
+
+MiniMax-H3 Latent Upscaler:
+    Provider: LBH-123-AI
+    Source: https://www.modelscope.cn/models/LBH-123-AI/Minimax_h3_latent_Upscaler
+    Weight license: Apache License, Version 2.0, as declared by the author
+    Model card: https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/blob/85a0187096046badc0a71ab6bd6be182ab06c0f4/README.md
+    License text: https://www.apache.org/licenses/LICENSE-2.0
+The example uses the 3d_conv_v1 checkpoint. The model card declares
+license: apache-2.0 and repeats Apache-2.0 in its License section. The
+separate ComfyUI node source has its own MIT declaration; see the software
+entry above. Preserve the applicable notices for each component/revision.
+
+H3-to-LTX Latent Adapter:
+    Provider: Efficient-Large-Model
+    Source: https://www.modelscope.cn/models/Efficient-Large-Model/H3-to-LTX-Latent-Adapter
+    Model card: https://huggingface.co/Efficient-Large-Model/H3-to-LTX-Latent-Adapter/blob/1792c42689a0f22de880eaf57a187c6a373a636d/README.md
+    Weight license status: not separately assigned in the author's model card
+The cited model card states that it does not assign a new weight license;
+the cited repository revision does not contain an independent LICENSE.
+MiniMax-H3 and LTX components used with this adapter remain subject to their
+own terms. Neither this notice, the Apache-2.0 license of the HOUMO example,
+nor the license of Sana integration code establishes a license grant for
+these adapter weights. Commercial-use and redistribution authorization for
+the adapter weights remains to be clarified with the original author.

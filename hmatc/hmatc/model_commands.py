@@ -26,6 +26,7 @@ _HMATC_HANDLED_PARAMETERS = {
     "output_dir",
     "device",
     "low_memory",
+    "profile",
     "precision",
     "deployment_precision",
     "quant_method",
@@ -98,6 +99,7 @@ def build_hmatc_description(summary, parameters):
         }
 
     for name in (
+        "profile",
         "low_memory",
         "precision",
         "deployment_precision",

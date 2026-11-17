@@ -1,0 +1,7 @@
+{
+    "transformer": {
+        "attention": { "k": "replicated", "q": "token", "v": "replicated" },
+        "ffn": "intermediate"
+    },
+    "version": 1
+}
