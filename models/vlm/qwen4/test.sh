@@ -22,7 +22,9 @@ NDEVICE=4
 DEVICE_IDS="0,1,2,3"
 CONFIG_PATH="${SCRIPT_DIR}/config.yaml"
 MODEL_DIR=""
-QUESTION="你好，请简要介绍一下自己。"
+QUESTION="请描述这张图片。"
+MODE="image"
+IMAGE_PATHS=()
 MAX_NEW_TOKENS=32
 RUN_GET_MODEL=false
 RUN_DEMO=false
@@ -39,7 +41,9 @@ Usage: bash test.sh [options]
   --ndevice               Number of XH2 devices. This release requires 4.
   --device_ids            Comma-separated runtime device IDs. Default: 0,1,2,3.
   --model_dir             HMM package extraction/demo directory. Default: output/xh2.
-  --question              Text prompt passed to demo.py.
+  --mode                  image (default) or text. Text mode does not load Vision HMMs.
+  --image_path            Image path; may be repeated. Default: data/pic/beach.jpeg.
+  --question              Image description instruction or text prompt passed to demo.py.
   --max-new-tokens        Maximum generated tokens. Default: 32.
   --skip_download         Skip the implicit HMM download before demo.
   -h, --help              Show this help message.
@@ -96,6 +100,15 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'." >&2; exit 2; }
             QUESTION="$2"; shift 2
             ;;
+        --mode)
+            [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'." >&2; exit 2; }
+            case "$2" in image|text) MODE="$2" ;; *) echo "Error: --mode must be image or text." >&2; exit 2 ;; esac
+            shift 2
+            ;;
+        --image_path|--image-path)
+            [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'." >&2; exit 2; }
+            IMAGE_PATHS+=("$2"); shift 2
+            ;;
         --max-new-tokens)
             [[ $# -ge 2 ]] || { echo "Error: Missing value for '$1'." >&2; exit 2; }
             MAX_NEW_TOKENS="$2"; shift 2
@@ -138,6 +151,11 @@ fi
 check_houmo_target xh2
 if [[ "${CONFIG_PATH}" != /* ]]; then CONFIG_PATH="${CALLER_DIR}/${CONFIG_PATH}"; fi
 if [[ -n "${MODEL_DIR}" && "${MODEL_DIR}" != /* ]]; then MODEL_DIR="${CALLER_DIR}/${MODEL_DIR}"; fi
+for index in "${!IMAGE_PATHS[@]}"; do
+    if [[ "${IMAGE_PATHS[index]}" != /* ]]; then
+        IMAGE_PATHS[index]="${CALLER_DIR}/${IMAGE_PATHS[index]}"
+    fi
+done
 [[ -f "${CONFIG_PATH}" ]] || { echo "Error: Config not found: ${CONFIG_PATH}" >&2; exit 1; }
 
 cd "${SCRIPT_DIR}"
@@ -166,10 +184,12 @@ if [[ "${RUN_DEMO}" == "true" ]]; then
         --ndevice 4
         --device_ids "${DEVICE_IDS}"
         --question "${QUESTION}"
+        --mode "${MODE}"
         --max-new-tokens "${MAX_NEW_TOKENS}"
         --do-argmax true
     )
     if [[ -n "${MODEL_DIR}" ]]; then demo_args+=(--model_dir "${MODEL_DIR}"); fi
+    if [[ ${#IMAGE_PATHS[@]} -gt 0 ]]; then demo_args+=(--image_path "${IMAGE_PATHS[@]}"); fi
     echo "Run Qwen3.8-Flash-Next HMM inference."
     "${PYTHON_BIN}" demo.py "${demo_args[@]}"
 fi

@@ -3,7 +3,7 @@
 #
 # File: demo.py
 # Description:
-#   Run Qwen3.8-Flash-Next text inference on HMM artifacts.
+#   Run Qwen3.8-Flash-Next image or text inference on HMM artifacts.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -33,6 +33,11 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
 DEFAULT_CONFIG_PATH = HERE / "config.yaml"
 DEFAULT_OUTPUT_DIR = HERE / "output" / "xh2"
+HOUMO_EXAMPLES_PATH = Path(os.environ.get("HOUMO_EXAMPLES_PATH", "").strip() or str(REPO_ROOT)).expanduser()
+_default_image = HOUMO_EXAMPLES_PATH / "data" / "pic" / "beach.jpeg"
+if not _default_image.is_file():
+    _default_image = REPO_ROOT / "data" / "pic" / "beach.jpeg"
+DEFAULT_IMAGE_PATHS = [str(_default_image.resolve())]
 for candidate in (REPO_ROOT / "utils/python", REPO_ROOT / "hmodel/xh2"):
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
@@ -41,6 +46,7 @@ from postmo_engine.core import EngineRequest
 from postmo_engine.sampling import SamplingParams
 
 from qwen4 import create_qwen4_engine
+from qwen4_vision import VISION_GEARS
 
 
 def _parse_device_ids(value: str) -> tuple[int, ...]:
@@ -104,6 +110,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--model_size", "--model-size", dest="model_size", default=None)
     parser.add_argument("--model_dir", "--model-dir", dest="model_dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--backend", choices=("hmm",), default="hmm")
+    parser.add_argument("--mode", choices=("image", "text"), default="image", help="default: image")
+    parser.add_argument("--image-path", "--image_path", nargs="+", default=DEFAULT_IMAGE_PATHS)
+    parser.add_argument("--vision-path", "--vision_path", nargs="+", type=Path, default=None,
+                        help="Vision HMM gear paths; default: discover available gears")
     parser.add_argument(
         "--prefill_path", "--prefill-path", dest="prefill_path", type=Path, default=None,
         help="Prefill HMM path (default: discover under output/xh2)",
@@ -122,12 +132,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--ple_path", "--ple-path", dest="ple_path", type=Path,
-        default=DEFAULT_OUTPUT_DIR / "qwen4_exp_text.ple1",
-        help="PLE table file prefix; packed/exponent suffixes are appended (default: output/xh2/qwen4_exp_text.ple1)",
+        default=None,
+        help="PLE table file prefix; packed/exponent suffixes are appended (default: <model_dir>/qwen3.8-flash-next_text.ple1)",
     )
     parser.add_argument("--ndevice", type=int, default=None, help="number of inference devices")
     parser.add_argument("--device_ids", "--device-ids", dest="device_ids", type=_parse_device_ids, default=None)
-    parser.add_argument("--question", type=str, default="请介绍一下存算一体技术的优势。", help="text prompt; omit for interactive mode")
+    parser.add_argument("--question", type=str, default="请描述这张图片。", help="image description instruction or text prompt")
     parser.add_argument(
         "--max-new-tokens",
         type=int,
@@ -162,7 +172,8 @@ def _run(engine, prompt: str, args: argparse.Namespace, request_index: int) -> N
     )
     print(f"Q: {prompt}\nA: ", end="", flush=True)
     start = time.perf_counter()
-    for chunk in engine.generate(request, enable_thinking=args.enable_thinking):
+    for chunk in engine.generate(request, enable_thinking=args.enable_thinking,
+                                 images=args.image_path if args.mode == "image" else ()):
         if chunk.text_delta:
             print(chunk.text_delta, end="", flush=True)
     elapsed_ms = (time.perf_counter() - start) * 1000
@@ -195,6 +206,23 @@ def main(argv: list[str] | None = None) -> None:
         args.config_path.expanduser().resolve(), args.model_name, args.model_size
     )
     model_dir = args.model_dir.expanduser().resolve()
+    vision_paths = ()
+    if args.mode == "image":
+        args.image_path = [str(Path(path).expanduser().resolve()) for path in args.image_path]
+        for path in args.image_path:
+            if not Path(path).is_file():
+                raise FileNotFoundError(f"Image does not exist: {path}")
+        if args.vision_path:
+            vision_paths = tuple(path.expanduser().resolve() for path in args.vision_path)
+        else:
+            prefix = f"{args.model_name}-{args.model_size}"
+            vision_paths = tuple(path for gear in VISION_GEARS
+                                 for path in [model_dir / f"{prefix}_visual_m{gear}.hmm"] if path.is_file())
+        if not vision_paths:
+            raise FileNotFoundError(f"No Vision HMM gears found under {model_dir}; pass --vision-path")
+        for path in vision_paths:
+            if not path.is_file():
+                raise FileNotFoundError(path)
     if args.ndevice is None:
         args.ndevice = int(model_config.get("ndevice", 1))
     if args.ndevice <= 0:
@@ -209,6 +237,8 @@ def main(argv: list[str] | None = None) -> None:
     if not model_dir.is_dir():
         raise FileNotFoundError(f"Model directory does not exist: {model_dir}")
     model_artifacts = model_dir / "hmquant" if (model_dir / "hmquant").is_dir() else model_dir
+    ple_path = (args.ple_path.expanduser().resolve() if args.ple_path
+                else model_dir / "qwen3.8-flash-next_text.ple1")
     model_prefix = f"{args.model_name}-{args.model_size}"
     prefill = args.prefill_path.expanduser().resolve() if args.prefill_path else _find_graph(
         model_dir, "prefill", model_prefix
@@ -222,7 +252,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"[load] prefill={prefill}")
     print(f"[load] decode={decode}")
     print(f"[load] HMM Host PLE resources={prefill.parent}")
-    print(f"[load] PLE table prefix={args.ple_path.expanduser().resolve()}")
+    print(f"[load] PLE table prefix={ple_path}")
     print(f"[load] model metadata/tokenizer resources={model_artifacts}")
     params = SamplingParams(
         do_argmax=args.do_argmax,
@@ -241,10 +271,11 @@ def main(argv: list[str] | None = None) -> None:
         model_dir=model_dir,
         tokenizer_dir=args.tokenizer_dir.expanduser().resolve() if args.tokenizer_dir else None,
         embedding_path=args.embedding_path.expanduser().resolve() if args.embedding_path else None,
-        ple_path=args.ple_path.expanduser().resolve(),
+        ple_path=ple_path,
         device_ids=device_ids,
         perf_enabled=args.perf,
         sampling_params=params,
+        vision_paths=vision_paths,
     )
     print(f"[load] model, embedding, tokenizer, and PLE tables ready ({time.perf_counter() - start:.2f}s)")
     print(

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -160,11 +161,29 @@ def _resource_path(root: Path, relative: str) -> Path:
     return path
 
 
+@lru_cache(maxsize=1)
+def _sefp4_decode_table() -> np.ndarray:
+    """Cache exact FP16 multiply results for every int16 exponent/nibble pair.
+
+    Preserve the original power-then-multiply rounding, including subnormals,
+    overflow and 0 * inf. A shared 2 MiB table replaces per-token FP16 math.
+    """
+    exponents = np.arange(65536, dtype=np.uint16).view(np.int16)
+    mantissas = np.arange(16, dtype=np.int16)
+    mantissas[8:] -= 16
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        scales = np.power(np.float16(2), exponents.astype(np.float16))
+        table = scales[:, None] * mantissas.astype(np.float16)[None, :]
+    table.flags.writeable = False
+    return table
+
+
 class HostPLETable:
     """Open packed/exponent PLE arrays read-only and dequantize requested rows."""
 
     def __init__(self, root: str | Path, spec: dict[str, Any]) -> None:
         self.spec = spec
+        self._decode_table = _sefp4_decode_table()
         embedding_dim = int(spec["embedding_dim"])
         groups = (embedding_dim + 63) // 64
         arrays = []
@@ -199,10 +218,12 @@ class HostPLETable:
         selected = self.packed[ids]
         exponent = self.exponent[ids]
         raw = selected.view(np.uint8)
-        nibbles = np.stack((raw & 15, raw >> 4), axis=-1).reshape(*raw.shape[:-1], 64)
-        mantissa = np.where(nibbles < 8, nibbles.astype(np.int16), nibbles.astype(np.int16) - 16)
-        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-            values = mantissa.astype(np.float16) * np.power(np.float16(2), exponent.astype(np.float16))
+        # Gather compressed rows first; write low/high nibbles directly into
+        # the final interleaved FP16 storage without int16 mantissa arrays.
+        values = np.empty((*raw.shape[:-1], 64), dtype=np.float16)
+        exp_indices = exponent.astype(np.uint16, copy=False)
+        values[..., 0::2] = self._decode_table[exp_indices, raw & 15]
+        values[..., 1::2] = self._decode_table[exp_indices, raw >> 4]
         head_embeddings = values.reshape(*ids.shape, -1)[..., : int(self.spec["embedding_dim"])]
         input_shape = tuple(int(value) for value in self.spec["input_shape"])
         current_shape = (int(ids.shape[0]), int(ids.shape[1]), *input_shape[2:])
@@ -247,6 +268,27 @@ def compute_ngram_ids(
     valid_ids = ids.astype(np.int64, copy=True)
     valid_ids[:, int(current_length):] = eos
     full = np.concatenate((old.astype(np.int64), valid_ids), axis=1)
+    if ids.shape[1] > 8:
+        # Compute all sequence positions together. A previous EOS excludes
+        # itself and every earlier token from subsequent n-grams.
+        positions = np.arange(full.shape[1], dtype=np.int64)[None, :]
+        boundaries = np.maximum.accumulate(np.where(full == eos, positions + 1, 0), axis=1)
+        starts = boundaries[:, ngram - 2:-1]
+        current = full[:, ngram - 1:]
+        mixed = current.view(np.uint64) * np.uint64(multipliers[0] & _MASK64)
+        result = np.empty((*ids.shape, len(vocab)), dtype=np.int64)
+        for shift in range(1, ngram):
+            prior_positions = positions[:, ngram - 1:] - shift
+            prior = np.where(prior_positions >= starts,
+                             full[:, ngram - 1 - shift:full.shape[1] - shift], eos)
+            mixed ^= prior.view(np.uint64) * np.uint64(multipliers[shift] & _MASK64)
+            begin = (shift - 1) * heads
+            result[..., begin:begin + heads] = (
+                mixed.view(np.int64)[..., None] % np.asarray(vocab[begin:begin + heads], dtype=np.int64)
+                + np.asarray(offsets[begin:begin + heads], dtype=np.int64)
+            )
+        return result
+
     result = np.empty((*ids.shape, len(vocab)), dtype=np.int64)
     mask = (1 << 64) - 1
     for batch, row in enumerate(full):
