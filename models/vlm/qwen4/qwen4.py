@@ -657,7 +657,7 @@ class Qwen4Module(PostMoModule):
                 item["path"] = resource.name
             prefill_tables_list.append((spec, HostPLETable(ple_root, spec)))
         prefill_tables = tuple(prefill_tables_list)
-        for phase in ("prefill", "decode"):
+        for phase in self.signatures:
             graph_inputs = set(self.signatures[phase]["inputs"])
             missing = {spec["input_name"] for spec, _ in prefill_tables} - graph_inputs
             if missing:
@@ -680,7 +680,7 @@ class Qwen4Module(PostMoModule):
                     )
         # The exported Prefill, Decode, and Decode-M2 sidecar tables are
         # byte-identical. Reuse the Prefill mmap table for both runtime stages.
-        result = {"prefill": prefill_tables, "decode": prefill_tables}
+        result = {phase: prefill_tables for phase in self.signatures}
         if self.pad_token_id is None:
             first = next((spec for spec, _ in prefill_tables), None)
             if first is None:
@@ -689,7 +689,7 @@ class Qwen4Module(PostMoModule):
         for spec, table in prefill_tables:
             print(
                 f"[load] Host PLE layer={spec['layer_idx']} packed={table.packed_path} "
-                f"exponent={table.exponent_path} (shared by Prefill/Decode)"
+                f"exponent={table.exponent_path} (shared across loaded stages)"
             )
         return result
 

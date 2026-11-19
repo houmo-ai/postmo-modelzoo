@@ -41,6 +41,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model_size")
     parser.add_argument("--type", dest="file_type", choices=("raw", "hmm"), default="hmm")
     parser.add_argument("--download_dir", default=".", help="download directory")
+    parser.add_argument("--raw-model-dir", "--raw_model_dir", dest="raw_model_dir",
+                        help="exact destination directory for the raw HF checkpoint")
     parser.add_argument("--extract_dir", help="HMM extraction directory; defaults to output/xh2")
     parser.add_argument("--source_type", choices=("jfrog", "modelscope"))
     parser.add_argument("--repo_id", help="ModelScope repository ID for raw weights")
@@ -95,7 +97,8 @@ def main(argv: list[str] | None = None) -> None:
         # Keep the list empty for --type hmm to avoid downloading the HF snapshot.
         "modelscope_repo": {
             "repo_ids": repos if args.file_type == "raw" else [],
-            "local_dirs": [str(Path(args.download_dir).expanduser() / model_name)]
+            "local_dirs": [str(Path(args.raw_model_dir).expanduser() if args.raw_model_dir else
+                              Path(args.download_dir).expanduser() / repos[0].rsplit("/", 1)[-1])]
             if args.file_type == "raw" else [],
         },
     }

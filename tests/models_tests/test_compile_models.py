@@ -710,6 +710,19 @@ def test_llm_qwen3dot5_compile(setup_logging) -> None:
     _compile_func("qwen3.5", setup_logging)
 
 
+@pytest.mark.qwen3dot8_flash_next
+@pytest.mark.ndevice_4
+@pytest.mark.dev_mem_48g
+@pytest.mark.compile
+@pytest.mark.dependency(
+    name="test_compile_models.py::test_vlm_qwen3dot8_flash_next_compile",
+    depends_on=["test_quant_models.py::test_vlm_qwen3dot8_flash_next_quant"],
+)
+def test_vlm_qwen3dot8_flash_next_compile(setup_logging) -> None:
+    """test_vlm_qwen3dot8_flash_next_compile"""
+    _compile_func("qwen3.8-flash-next", setup_logging)
+
+
 @pytest.mark.qwen3
 @pytest.mark.ndevice_2
 @pytest.mark.dev_mem_24g
