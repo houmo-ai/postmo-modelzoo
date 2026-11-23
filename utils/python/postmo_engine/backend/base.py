@@ -165,6 +165,17 @@ class PostMoBackend(ABC):
             host_output = self._copy_output_to_host(raw_model, normalized_name)
         return self._normalize_host_output(host_output)
 
+    def get_output_roi(self, model: ModelHandle, name: str, *, start: Sequence[int], shape: Sequence[int]) -> Any:
+        """Copy only a rectangular output region from device to Host."""
+        raw_model = self._unwrap_model(model)
+        normalized_name = self._normalize_name(name, name=_OUTPUT_NAME)
+        info = self._output_info(raw_model, normalized_name)
+        start = self._validate_roi(info.shape, start, shape, name="output ROI")
+        shape = self._normalize_integer_sequence(shape, name="ROI shape")
+        with self._perf.scope(self._scope_path(model, "get_output")):
+            host_output = self._copy_output_roi_to_host(raw_model, normalized_name, start=start, shape=shape)
+        return self._normalize_host_output(host_output)
+
     def input_names(self, model: ModelHandle) -> tuple[str, ...]:
         return self._input_names(self._unwrap_model(model))
 
@@ -470,6 +481,9 @@ class PostMoBackend(ABC):
     def _tensor_to_host(self, tensor: Any) -> Any:
         """Copy a Runtime tensor to Host without assigning model semantics."""
         raise NotImplementedError("tensor-to-host copy is not supported by this backend")
+
+    def _copy_output_roi_to_host(self, model: Any, name: str, *, start: tuple[int, ...], shape: tuple[int, ...]) -> Any:
+        raise NotImplementedError("output ROI copy is not supported by this backend")
 
     def _copy_tensor_roi(
         self,

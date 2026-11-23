@@ -419,6 +419,10 @@ class Qwen4Module(PostMoModule):
             flush=True,
         )
         self._validate_signatures()
+        prefill_logits_shape = self.prefill_signature["outputs"]["logits"].shape
+        self._prefill_logits_roi_shape = (
+            (1, 1, prefill_logits_shape[2]) if prefill_logits_shape[1] > 1 else None
+        )
         self.state_names = tuple(name for name in self.prefill_signature["inputs"] if _state_input(name))
         print(f"[load] graph signatures validated; state inputs={len(self.state_names)}", flush=True)
         started = time.perf_counter()
@@ -487,6 +491,10 @@ class Qwen4Module(PostMoModule):
             outputs = signature["outputs"]
             if "inputs_embeds" not in inputs or "logits" not in outputs:
                 raise ValueError(f"{stage_name} graph does not expose inputs_embeds/logits")
+            logits_shape = outputs["logits"].shape
+            if (len(logits_shape) != 3 or logits_shape[0] != 1 or logits_shape[2] <= 0
+                    or logits_shape[1] not in (1, inputs["inputs_embeds"].shape[1])):
+                raise ValueError(f"{stage_name} logits must have shape [1,1,vocab] or [1,sequence,vocab]: {logits_shape}")
             if "past_position_ids" not in inputs:
                 sequence_length = inputs["inputs_embeds"].shape[1]
                 for axis in ("time", "height", "width"):
@@ -772,6 +780,8 @@ class Qwen4Module(PostMoModule):
                     None,
                 )
                 value.fill(int(layer_spec["eos_token_id"]) if layer_spec is not None else self.pad_token_id)
+                if phase == "prefill":
+                    self._ple_history[name] = value.copy()
             if name in self._state_buffers:
                 for index, buffer in enumerate(self._state_buffers[name]):
                     self._bind_state_tensor(phase, name, actual_inputs[name], buffer, output=False, index=index)
@@ -794,6 +804,7 @@ class Qwen4Module(PostMoModule):
     def clear_session(self) -> None:
         self.session_state.status = SessionStatus.EXECUTING
         try:
+            self._ple_history: dict[str, np.ndarray] = {}
             self._reset_stage("prefill")
             self._reset_stage("decode", reset_states=False)
             self._copy_state_phase = None
@@ -804,7 +815,7 @@ class Qwen4Module(PostMoModule):
             self._mark_invalid()
             raise
 
-    def _run_stage(self, phase: str, *, token_ids: np.ndarray, embeddings: np.ndarray, valid_length: int, positions=None) -> np.ndarray:
+    def _run_stage(self, phase: str, *, token_ids: np.ndarray, embeddings: np.ndarray, valid_length: int, positions=None, collect_logits: bool = True) -> np.ndarray | None:
         if self._copy_state_phase is not None and self._copy_state_phase != phase:
             self._transfer_copied_states(self._copy_state_phase, phase)
         model = self.models[phase]
@@ -895,9 +906,9 @@ class Qwen4Module(PostMoModule):
             next_ple_history: dict[str, np.ndarray] = {}
             for spec, table in self.tables[phase]:
                 history_name = f"ple_ngram_history_{int(spec['layer_idx'])}"
-                history = self.backend.tensor_to_host(
-                    self.backend.get_device_input(model, actual_inputs[history_name])
-                )
+                # History is host-owned; use the last successfully committed
+                # window across both Prefill chunks and Decode steps.
+                history = self._ple_history[history_name]
                 indices = compute_ngram_ids(sequence, history, spec, valid_length)
                 values[str(spec["input_name"])] = table.lookup(indices)
                 history = np.asarray(history, dtype=inputs[history_name].dtype)
@@ -914,13 +925,22 @@ class Qwen4Module(PostMoModule):
             raise ValueError(f"{phase} inputs have no value or state binding: {sorted(missing)}")
         self.backend.set_host_inputs(model, runtime_values)
         self.backend.run(model)
-        logits = self.backend.get_output(model, actual_outputs["logits"])
-        logits = np.asarray(logits)
-        if logits.ndim != 3 or logits.shape[0] != 1:
-            raise ValueError(f"Unexpected {phase} logits shape: {logits.shape}")
-        row = 0 if logits.shape[1] == 1 else valid_length - 1
-        if not 0 <= row < logits.shape[1]:
-            raise ValueError(f"{phase} valid length {valid_length} exceeds logits sequence {logits.shape[1]}")
+        result = None
+        if collect_logits:
+            if phase == "prefill" and self._prefill_logits_roi_shape is not None:
+                logits = self.backend.get_output_roi(
+                    model, actual_outputs["logits"],
+                    start=(0, valid_length - 1, 0), shape=self._prefill_logits_roi_shape,
+                )
+            else:
+                logits = self.backend.get_output(model, actual_outputs["logits"])
+            logits = np.asarray(logits)
+            if logits.ndim != 3 or logits.shape[0] != 1:
+                raise ValueError(f"Unexpected {phase} logits shape: {logits.shape}")
+            row = 0 if logits.shape[1] == 1 else valid_length - 1
+            if not 0 <= row < logits.shape[1]:
+                raise ValueError(f"{phase} valid length {valid_length} exceeds logits sequence {logits.shape[1]}")
+            result = np.array(logits[:, row, :], copy=True)
         # Explicit outputs already reside in the inactive input-compatible
         # buffer. Advance only after successful execution and output validation.
         self._commit_shared_states(phase, valid_length, capacity)
@@ -933,10 +953,11 @@ class Qwen4Module(PostMoModule):
                 model,
                 {actual_inputs[name]: value for name, value in next_ple_history.items()},
             )
+        self._ple_history.update(next_ple_history)
         self._copy_state_phase = phase
         if "past_position_ids" not in inputs:
             self._rope_group_start = next_group
-        return np.array(logits[:, row, :], copy=True)
+        return result
 
     def prefill(self, inputs: PrefillInputs) -> PrefillOutputs:
         if inputs.embeddings is None:
@@ -974,6 +995,7 @@ class Qwen4Module(PostMoModule):
                 ids[:, :length] = np.asarray(token_chunk)[0, start:start + length]
                 logits = self._run_stage(
                     "prefill", token_ids=ids, embeddings=padded_embeddings, valid_length=length,
+                    collect_logits=start + length == inputs.input_length,
                     positions=None if inputs.positions is None else np.asarray(inputs.positions)[:, start:start + length],
                 )
                 self.session_state.context_length += length

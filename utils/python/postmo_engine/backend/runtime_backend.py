@@ -133,6 +133,11 @@ class RuntimeBackend(PostMoBackend):
     def _tensor_to_host(self, tensor: Any) -> np.ndarray:
         return self._to_host(tensor, copy=True)
 
+    def _copy_output_roi_to_host(self, model: Any, name: str, *, start: tuple[int, ...], shape: tuple[int, ...]) -> Any:
+        output = model.get_dev_output(name)
+        region = output.select_roi(list(start), list(shape))
+        return region.to_host(True)
+
     def _copy_tensor_roi(
         self,
         source: Any,
