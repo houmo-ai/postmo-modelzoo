@@ -4,7 +4,7 @@ PyYAML
 flash-linear-attention==0.5.2
 fla-core==0.5.2
 transformers==5.16.1
-kernels==0.12.3
+kernels==0.12.2
 torchao==0.17.0
 py-cpuinfo
 accelerate==1.13.0
