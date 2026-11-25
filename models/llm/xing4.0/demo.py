@@ -70,17 +70,22 @@ class HmXing4_0:
             embedding_path=args.embedding_path,
             ndevice=args.ndevice,
             ncore=args.ncore,
-            sampling_params=SamplingParams(
-                do_argmax=args.do_argmax,
-                temperature=args.temperature,
-                top_k=args.top_k,
-                top_p=args.top_p,
-                presence_penalty=args.presence_penalty,
-                repetition_penalty=args.repetition_penalty,
-                seed=args.seed,
-            ),
             perf=args.perf,
             backend=backend,
+        )
+        # The reference forces greedy generation but otherwise inherits the
+        # artifact's GenerationConfig. Explicit CLI options take precedence.
+        generation = self.engine.process.generation_config
+        greedy = args.do_argmax
+        self.engine.sampling_params = SamplingParams(
+            do_argmax=greedy,
+            temperature=args.temperature if args.temperature is not None else generation.get("temperature", 1.0),
+            top_k=None if greedy else (args.top_k if args.top_k is not None else generation.get("top_k", 50)) or None,
+            top_p=1.0 if greedy else (args.top_p if args.top_p is not None else generation.get("top_p", 1.0)),
+            presence_penalty=args.presence_penalty,
+            repetition_penalty=(args.repetition_penalty if args.repetition_penalty is not None
+                                else generation.get("repetition_penalty", 1.0)),
+            seed=args.seed,
         )
 
     def generate(
@@ -122,7 +127,7 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--question", dest="question", type=str, default="请介绍一下存算一体技术的优势。", help="question or instruction")
     parser.add_argument("--system_prompt", dest="system_prompt", type=str, default=None, help="system prompt")
     parser.add_argument(
-        "--enable-thinking", dest="enable_thinking", type=_parse_bool, default=False,
+        "--enable-thinking", dest="enable_thinking", type=_parse_bool, default=True,
         nargs="?", const=True, help="enable thinking mode when supported by the tokenizer",
     )
     parser.add_argument("--model_dir", dest="model_dir", type=str, default=None, help="model artifact directory")
@@ -135,18 +140,18 @@ def get_args() -> argparse.ArgumentParser:
     parser.add_argument("--batch", dest="batch", type=int, default=1, help="inference batch size (Xing supports 1)")
     parser.add_argument(
         "--max-new-tokens", dest="max_new_tokens", type=int, default=None,
-        help="maximum generated tokens; omit to generate until EOS or context capacity",
+        help="maximum generated tokens; omit to generate until EOS or model context capacity",
     )
     parser.add_argument(
-        "--do-argmax", dest="do_argmax", type=_parse_bool, default=False,
+        "--do-argmax", dest="do_argmax", type=_parse_bool, default=True,
         nargs="?", const=True, help="use deterministic argmax instead of sampling",
     )
     parser.add_argument("--seed", dest="seed", type=int, default=42, help="random sampling seed")
-    parser.add_argument("--temperature", dest="temperature", type=float, default=1.0, help="sampling temperature")
-    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=20, help="top-k filtering")
-    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=0.95, help="top-p filtering")
+    parser.add_argument("--temperature", dest="temperature", type=float, default=None, help="sampling temperature")
+    parser.add_argument("--topk", "--top-k", dest="top_k", type=int, default=None, help="top-k filtering")
+    parser.add_argument("--topp", "--top-p", dest="top_p", type=float, default=None, help="top-p filtering")
     parser.add_argument("--presence-penalty", dest="presence_penalty", type=float, default=0.0, help="presence penalty")
-    parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=1.0, help="repetition penalty")
+    parser.add_argument("--repetition-penalty", dest="repetition_penalty", type=float, default=None, help="repetition penalty")
     parser.add_argument("--perf", dest="perf", type=_parse_bool, default=True, nargs="?", const=True, help="enable performance reporting")
     parser.add_argument("--it", dest="it", type=_parse_bool, default=False, nargs="?", const=True, help="interactive mode")
     parser.add_argument("--history", dest="history", type=_parse_bool, default=False, nargs="?", const=True, help="retain history in interactive mode")

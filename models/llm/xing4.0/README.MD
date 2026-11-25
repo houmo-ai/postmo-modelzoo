@@ -187,7 +187,14 @@ python demo.py \
   --ndevice 1 --question "请介绍一下 Xing4.0。" --max-new-tokens 128
 ```
 
-`--config` 可切换配置文件，`--model_name`、`--model_size`、`--ndevice` 可覆盖默认值；`--prefill_path`、`--decode_path`、`--embedding_path` 和 `--tokenizer_dir` 可单独指定资产。`--it true` 开启交互模式，`--history true` 在交互模式保留上下文。`--max-new-tokens` 不指定时生成到 EOS 或上下文上限。HMM 与 HMONNX 推理都通过目录内的 PostMo Engine 执行。
+`--config` 可切换配置文件，`--model_name`、`--model_size`、`--ndevice` 可覆盖默认值；`--prefill_path`、`--decode_path`、`--embedding_path` 和 `--tokenizer_dir` 可单独指定资产。`--it true` 开启交互模式，`--history true` 在交互模式保留上下文。`--max-new-tokens` 默认 `None`，未指定时生成到 EOS 或模型上下文容量上限。HMM 与 HMONNX 推理都通过目录内的 PostMo Engine 执行。
+
+前后处理与 xh2modelzoo Xing HMONNX Demo 对齐：默认启用思考模式并使用 argmax，
+保留 tokenizer 默认 BOS；重复惩罚读取产物 `hf_config/generation_config.json`
+（当前产物为 1.05），作用于提示词及已生成 token。`--enable-thinking false`、
+`--do-argmax false`、`--repetition-penalty` 等显式参数仍可覆盖默认值。
+输出解码关闭空格清理并去除首尾空白。比较两入口时，应使用完全相同的提示词、
+产物、生成上限，并在 xh2modelzoo 命令前设置 `ENABLE_HMINFERENCE_V2=1`。
 
 Prefill 与 Decode 共享 KV cache 输入缓冲区，使用图中 KVCache 算子的原地更新语义。当前推理入口读取 `logits` 输出，不要求显式 cache 输出。
 

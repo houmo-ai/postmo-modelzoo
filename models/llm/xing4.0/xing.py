@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 import json
+import errno
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +71,7 @@ class XingRequest:
     max_new_tokens: int | None
     keep_history: bool = False
     system_prompt: str | None = None
-    enable_thinking: bool = False
+    enable_thinking: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.request_id, str) or not self.request_id:
@@ -143,7 +144,12 @@ class XingProcess(PostMoProcessor):
         if self.embedding.ndim != 2:
             raise ValueError(f"Xing embedding must be rank 2, got {self.embedding.shape}")
         self.sampler = sampler or TokenSampler()
-        eos = self.tokenizer.eos_token_id
+        generation_path = self.tokenizer_path / "generation_config.json"
+        self.generation_config = (
+            json.loads(generation_path.read_text(encoding="utf-8"))
+            if generation_path.is_file() else {}
+        )
+        eos = self.generation_config.get("eos_token_id", self.tokenizer.eos_token_id)
         eos_values = eos if isinstance(eos, (list, tuple, set)) else (eos,)
         self.eos_token_ids = frozenset(
             int(value) for value in eos_values if value is not None
@@ -154,10 +160,19 @@ class XingProcess(PostMoProcessor):
         prompt: str,
         *,
         system_prompt: str | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool = True,
     ) -> np.ndarray:
         if not isinstance(prompt, str) or not prompt:
             raise ValueError("prompt must be a non-empty string")
+        path = Path(prompt)
+        try:
+            is_file = path.is_file()
+        except OSError as error:
+            if error.errno != errno.ENAMETOOLONG:
+                raise
+            is_file = False
+        if is_file:
+            prompt = path.read_text(encoding="utf-8")
         messages = [{"role": "user", "content": prompt}]
         if system_prompt:
             messages.insert(0, {"role": "system", "content": system_prompt})
@@ -173,7 +188,7 @@ class XingProcess(PostMoProcessor):
                 raise ValueError("Xing tokenizer has no chat template for enable_thinking")
             if system_prompt:
                 prompt = f"{system_prompt}\n{prompt}"
-        encoded = self.tokenizer(prompt, return_tensors="np", add_special_tokens=False)
+        encoded = self.tokenizer([prompt], return_tensors="np")
         ids = np.asarray(encoded["input_ids"], dtype=np.int64)
         if ids.ndim != 2 or ids.shape[0] != 1 or ids.shape[1] == 0:
             raise ValueError("Xing tokenizer must return non-empty batch-1 input_ids")
@@ -197,15 +212,22 @@ class XingProcess(PostMoProcessor):
         return self.sampler.sample(outputs.logits, context)
 
     def decode_text(self, token_ids: tuple[int, ...], emitted_text: str, *, final: bool = False) -> str:
-        text = self.tokenizer.decode(list(token_ids), skip_special_tokens=True)
+        text = self.tokenizer.decode(
+            list(token_ids), skip_special_tokens=True, clean_up_tokenization_spaces=False
+        ).lstrip()
+        # Withhold trailing whitespace until more text arrives, matching the
+        # reference's final strip() without retracting already streamed text.
+        text = text.rstrip()
+        if not final:
+            # Only trailing replacement characters may be incomplete UTF-8.
+            # Once followed by decoded text, retain them so a malformed byte
+            # sequence cannot block every subsequent streaming chunk.
+            text = text.rstrip("\ufffd").rstrip()
         if not text.startswith(emitted_text):
             if final:
                 raise ValueError("final decoded text differs from the already emitted prefix")
             return ""
         delta = text[len(emitted_text):]
-        # Incomplete byte tokens can temporarily decode to replacement characters.
-        if not final and "\ufffd" in delta:
-            return ""
         return delta
 
 
@@ -484,7 +506,7 @@ class XingEngine(PostMoEngine):
         elif isinstance(request, EngineRequest):
             keep_history = False
             system_prompt = None
-            enable_thinking = False
+            enable_thinking = True
         else:
             raise TypeError("request must be an EngineRequest or XingRequest")
         self.last_result = None
@@ -510,6 +532,8 @@ class XingEngine(PostMoEngine):
             )
             with self.perf.scope("llm.prefill"):
                 prefill = self.module.prefill(self.process.build_prefill_inputs(ids))
+            prompt_tokens = tuple(int(token) for token in ids.reshape(-1))
+            sampling = sampling.with_previous_tokens(prompt_tokens)
             token = self.process.sample_prefill_outputs(prefill, sampling).token_id
             self.perf.end("llm.ttft")
             ttft_open = False
@@ -537,7 +561,7 @@ class XingEngine(PostMoEngine):
                     break
                 with self.perf.scope("llm.decode"):
                     outputs = self.module.decode(self.process.build_decode_inputs(token))
-                sampling = sampling.with_previous_tokens(tuple(visible))
+                sampling = sampling.with_previous_tokens(prompt_tokens + tuple(visible))
                 token = self.process.sample_decode_outputs(outputs, sampling).token_id
             tail = self.process.decode_text(tuple(visible), emitted_text, final=True)
             if tail:
